@@ -1,0 +1,33 @@
+region        = "eu-west-3"
+operator_cidr = "203.0.113.10/32" # your.ip/32 — find it with: curl ifconfig.me
+ssh_public_key = "ssh-ed25519 AAAA... you@example.com"
+
+# Optional overrides:
+# aws_profile       = "my-profile"
+# instance_type     = "t3.large"
+# db_instance_class = "db.t3.medium"
+# qod_version       = "0.3.2-SNAPSHOT"
+# admin_username    = "admin@localhost.local,admin"  # comma-separated for multiple
+# admin_password    = "choose-a-strong-one"          # empty = auto-generate; defaults to "admin"
+
+# --- Storage -----------------------------------------------------------------
+# Where DuckLake parquet data lives:
+#   "nvme" (default) - local instance-store NVMe (fast, EPHEMERAL: lost on
+#                      stop/terminate/replace). Choose an instance type that has
+#                      instance-store NVMe, e.g. r6id.* / i4i.* / i3.* / *d.
+#                      No S3 bucket is created. Spill/temp + jar cache also on NVMe.
+#   "s3"             - durable S3 bucket (network-backed).
+# ducklake_storage = "nvme"
+
+# --- First-boot seeding (runs ONCE on the first boot; not on restarts) -------
+# TPC-H and TPC-DS are independent and optional: 0 skips that benchmark.
+# nuke_on_first_boot = false   # wipe state before first start
+# load_tpch_scale    = 0       # >0 loads TPC-H  into acme/acme_tpch  at this SF
+# load_tpcds_scale   = 0       # >0 loads TPC-DS into globex/globex_tpcds at this SF
+
+# --- Examples ----------------------------------------------------------------
+# TPC-H smoke (cheap):     instance_type = "t3.large",  load_tpch_scale = 1
+# TPC-DS only, mid-size:   instance_type = "r6id.2xlarge", load_tpcds_scale = 10
+# TPC-H stress on NVMe:    instance_type = "r6id.8xlarge" (256 GB RAM, ~1.7 TB NVMe),
+#                          ducklake_storage = "nvme", load_tpch_scale = 1000,
+#                          db_instance_class = "db.m5.xlarge"

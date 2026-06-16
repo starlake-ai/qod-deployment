@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+# ---------------------------------------------------------------------------
+# quack-on-demand single-node bootstrap (Ubuntu 22.04)
+# Installs Java 21 + postgres client, clones the repo, writes the env file, and
+# runs scripts/run-jar.sh under systemd. run-jar.sh self-installs the DuckDB CLI
+# (for spawned nodes / seeders) + libduckdb (for the manager's libquackwire JNI
+# bridge), ABI-matched to libquackwire, on PATH/LD_LIBRARY_PATH at startup.
+# ---------------------------------------------------------------------------
+
+export DEBIAN_FRONTEND=noninteractive
+QOD_HOME=/opt/quack-on-demand
+QOD_USER=qod
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates curl unzip bash git wget gnupg postgresql-client
+
+# --- Amazon Corretto 21 ----------------------------------------------------
+wget -qO /usr/share/keyrings/corretto.gpg.key https://apt.corretto.aws/corretto.key
+gpg --no-default-keyring --keyring /usr/share/keyrings/corretto-keyring.gpg \
+  --import /usr/share/keyrings/corretto.gpg.key
+echo "deb [signed-by=/usr/share/keyrings/corretto-keyring.gpg] https://apt.corretto.aws stable main" \
+  > /etc/apt/sources.list.d/corretto.list
+apt-get update
+apt-get install -y java-21-amazon-corretto-jdk
+
+# --- DuckDB ----------------------------------------------------------------
+# No manual install: scripts/run-jar.sh's ensure_duckdb() downloads the DuckDB
+# CLI + libduckdb pinned to the libquackwire ABI version and exposes them via
+# PATH + LD_LIBRARY_PATH for the JVM and its spawned-node children. curl + unzip
+# (installed above) are its only host prerequisites.
+
+# --- Service user + repo ---------------------------------------------------
+id -u "$${QOD_USER}" >/dev/null 2>&1 || useradd --system --create-home --shell /bin/bash "$${QOD_USER}"
+mkdir -p "$${QOD_HOME}" /var/lib/quack-on-demand
+git clone --depth 1 "${qod_repo_url}" "$${QOD_HOME}"
+chown -R "$${QOD_USER}:$${QOD_USER}" "$${QOD_HOME}" /var/lib/quack-on-demand
+
+# --- Local NVMe instance-store for scratch / spill --------------------------
+# DuckDB spills dbgen() and large queries to its temp_directory; put that, the
+# spawned-node spill, and the jar cache on fast ephemeral instance-store NVMe
+# when the instance type provides it (r6id / i3 / i4i / *d). No-ops on types
+# without it (e.g. t3.*), falling back to the root disk. Instance-store is
+# ephemeral by design, which is fine here: durable data lives in S3 (DuckLake)
+# and RDS (catalog); only regenerable scratch goes here.
+SCRATCH=/var/lib/quack-on-demand/scratch
+# Enumerate PHYSICAL instance-store disks via lsblk (one row per device, by
+# model). Globbing /dev/disk/by-id is unreliable: a single instance-store disk
+# is exposed under multiple aliases (e.g. ..._1), which would be mistaken for
+# multiple disks and sent to a (failing) RAID0.
+mapfile -t NVME < <(lsblk -dpno NAME,MODEL 2>/dev/null | grep 'Amazon EC2 NVMe Instance Storage' | awk '{print $1}' || true)
+if [ "$${#NVME[@]}" -ge 1 ]; then
+  if [ "$${#NVME[@]}" -eq 1 ]; then
+    DEV="$${NVME[0]}"
+  else
+    # Multiple ephemeral drives (i3en/i4i) -> RAID0 for aggregate throughput.
+    apt-get install -y --no-install-recommends mdadm
+    mdadm --create --verbose /dev/md0 --level=0 --raid-devices="$${#NVME[@]}" "$${NVME[@]}"
+    mdadm --detail --scan >> /etc/mdadm/mdadm.conf
+    update-initramfs -u
+    DEV=/dev/md0
+  fi
+  mkfs.ext4 -F "$DEV"
+  mkdir -p /mnt/nvme
+  mount "$DEV" /mnt/nvme
+  # Remount on plain reboots (instance-store survives reboot; lost on stop/start).
+  echo "UUID=$(blkid -s UUID -o value "$DEV") /mnt/nvme ext4 defaults,nofail 0 2" >> /etc/fstab
+  SCRATCH=/mnt/nvme
+  echo "scratch on instance-store NVMe: $DEV -> /mnt/nvme"
+fi
+mkdir -p "$${SCRATCH}/duckdb-tmp" "$${SCRATCH}/cache" "$${SCRATCH}/ducklake"
+# Spawned quack nodes spill to a cwd-relative ./.tmp (cwd = repo) -> send to NVMe.
+ln -sfn "$${SCRATCH}/duckdb-tmp" "$${QOD_HOME}/.tmp"
+chown -R "$${QOD_USER}:$${QOD_USER}" "$${SCRATCH}"
+chown -h "$${QOD_USER}:$${QOD_USER}" "$${QOD_HOME}/.tmp"
+
+# --- Env file --------------------------------------------------------------
+cat > /etc/quack-on-demand.env <<EOF
+QOD_VERSION=${qod_version}
+JAR_CACHE_DIR=$${SCRATCH}/cache
+TEMP_DIR=$${SCRATCH}/duckdb-tmp
+QOD_PG_HOST=${pg_host}
+QOD_PG_PORT=${pg_port}
+QOD_PG_USER=${pg_user}
+QOD_PG_PASSWORD=${pg_password}
+QOD_PG_DBNAME=qod
+QOD_PG_SCHEMA=main
+%{ if ducklake_storage == "s3" ~}
+QOD_DUCKLAKE_DATA_PATH=s3://${s3_bucket}/qod
+QOD_S3_ENDPOINT=https://s3.${region}.amazonaws.com
+QOD_S3_REGION=${region}
+QOD_S3_URL_STYLE=vhost
+QOD_S3_USE_SSL=true
+QOD_S3_ACCESS_KEY_ID=${s3_access_key_id}
+QOD_S3_SECRET_ACCESS_KEY=${s3_secret_access_key}
+%{ else ~}
+QOD_DUCKLAKE_DATA_PATH=$${SCRATCH}/ducklake/data
+%{ endif ~}
+QOD_API_KEY=${api_key}
+QOD_SESSION_JWT_SECRET=${session_jwt_secret}
+QOD_ADMIN_USERNAME=${admin_username}
+QOD_ADMIN_PASSWORD=${admin_password}
+EOF
+chmod 600 /etc/quack-on-demand.env
+
+# --- First-boot wrapper -----------------------------------------------------
+# NUKE / LOAD_TPCH / LOAD_TPCDS must run ONCE (first boot), not on every systemd restart, or
+# a crash-loop would repeatedly wipe + reseed. A marker file gates them; once
+# touched, subsequent starts run the manager normally. Re-applies that replace
+# the instance get a fresh box with no marker, so seeding happens again.
+cat > /usr/local/bin/qod-manager-start <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+MARKER=/var/lib/quack-on-demand/.first-boot-done
+if [ ! -e "$MARKER" ]; then
+%{ if nuke_on_first_boot ~}
+  export NUKE=1
+%{ endif ~}
+%{ if load_tpch_scale > 0 ~}
+  export LOAD_TPCH=${load_tpch_scale}
+%{ endif ~}
+%{ if load_tpcds_scale > 0 ~}
+  export LOAD_TPCDS=${load_tpcds_scale}
+%{ endif ~}
+  touch "$MARKER"
+fi
+exec /bin/bash /opt/quack-on-demand/scripts/run-jar.sh
+WRAPPER
+chmod +x /usr/local/bin/qod-manager-start
+
+# --- systemd unit ----------------------------------------------------------
+cat > /etc/systemd/system/quack-on-demand.service <<EOF
+[Unit]
+Description=quack-on-demand manager
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$${QOD_USER}
+WorkingDirectory=$${QOD_HOME}
+EnvironmentFile=/etc/quack-on-demand.env
+Environment=BUILD=0
+# Spawned quack nodes run duckdb, which needs HOME for its extension cache.
+Environment=HOME=/home/$${QOD_USER}
+ExecStart=/usr/local/bin/qod-manager-start
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=70
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now quack-on-demand.service
