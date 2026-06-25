@@ -1,0 +1,106 @@
+variable "region" {
+  description = "AWS region"
+  type        = string
+  default     = "eu-west-3"
+}
+
+variable "aws_profile" {
+  description = "AWS CLI profile name; empty uses the default credential chain"
+  type        = string
+  default     = ""
+}
+
+variable "name_prefix" {
+  description = "Prefix for all resource names and the EKS cluster name"
+  type        = string
+  default     = "qod"
+}
+
+variable "operator_cidr" {
+  description = "CIDR allowed to reach the public EKS API endpoint (your kubectl/helm client). Set to your.ip/32."
+  type        = string
+}
+
+variable "vpc_cidr" {
+  description = "VPC CIDR block"
+  type        = string
+  default     = "10.42.0.0/16"
+}
+
+variable "cluster_version" {
+  description = "EKS Kubernetes minor version"
+  type        = string
+  default     = "1.31"
+}
+
+variable "node_instance_types" {
+  description = "Instance-store-NVMe node types. Default r6id.4xlarge (16 vCPU / 128 GB / ~950 GB NVMe)."
+  type        = list(string)
+  default     = ["r6id.4xlarge"]
+}
+
+variable "node_count" {
+  description = "Fixed node count (no autoscaler). 3 x r6id.4xlarge holds ~10 SF=100 node pods."
+  type        = number
+  default     = 3
+}
+
+variable "db_instance_class" {
+  description = "RDS instance class (heavier than single-node for SF=100 + 10 clients)"
+  type        = string
+  default     = "db.r6g.large"
+}
+
+variable "db_username" {
+  description = "RDS master username"
+  type        = string
+  default     = "qodadmin"
+}
+
+variable "db_skip_final_snapshot" {
+  description = "Skip the RDS final snapshot on destroy (true = fast teardown, data lost)"
+  type        = bool
+  default     = true
+}
+
+variable "chart_path" {
+  description = "Local path to the quack-on-demand Helm chart (defaults to the sibling app repo)"
+  type        = string
+  default     = ""
+}
+
+variable "manager_image_tag" {
+  description = "Pinned quack-on-demand manager image tag"
+  type        = string
+  default     = "0.1.0"
+}
+
+variable "node_image" {
+  description = "Pinned Quack node image (repository:tag). No 0.1.0 node release exists yet; override for a reproducible tag."
+  type        = string
+  default     = "starlakeai/quack-on-demand-node:latest-snapshot"
+}
+
+variable "admin_username" {
+  description = "Manager admin username(s) seeded on boot. Comma-separated for multiple."
+  type        = string
+  default     = "admin@localhost.local,admin"
+}
+
+variable "admin_password" {
+  description = "Manager admin (UI/API) password. Empty auto-generates a random one."
+  type        = string
+  default     = ""
+}
+
+variable "node_default_cpu" {
+  description = "LimitRange default CPU request for requestless Quack node pods"
+  type        = string
+  default     = "3"
+}
+
+variable "node_default_memory" {
+  description = "LimitRange default memory request for requestless Quack node pods"
+  type        = string
+  default     = "32Gi"
+}
