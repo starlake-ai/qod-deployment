@@ -14,7 +14,7 @@ app repo at `../../../../quack-on-demand/charts/quack-on-demand`.
 | Module | Resources |
 |---|---|
 | `network` | VPC `10.42.0.0/16`, 2 public + 2 private subnets (2 AZs), IGW, NAT gateway, route tables, EKS subnet tags |
-| `eks` | EKS cluster + OIDC provider, IAM roles, launch template (`setup-local-disks raid0`), managed node group (3 x `r6id.4xlarge`) |
+| `eks` | EKS cluster + OIDC provider, IAM roles, launch template (`setup-local-disks raid0`), managed node group (4 x `r6id.4xlarge`) |
 | `rds` | RDS PostgreSQL 16 (`db.r6g.large`), database `qod`, private |
 | `s3` | DuckLake bucket (private, encrypted) + scoped IAM user + static access key |
 | `qod-release` | Namespace, 4 Secrets, a `LimitRange`, and the Helm release (manager Deployment, SA + Role, 2 LoadBalancer Services -> 2 NLBs) |
@@ -58,24 +58,48 @@ terraform output -raw api_key
 
 Drive ~10 concurrent clients, then confirm the node pods spread rather than stack:
 ```bash
-kubectl -n quack-on-demand get pods -o wide          # node pods across all 3 nodes
+kubectl -n quack-on-demand get pods -o wide          # node pods across all 4 nodes
 ```
-If pods stay `Pending` for lack of capacity, raise `node_count` or move to
-`r6id.8xlarge`; if they co-schedule and OOM, raise `node_default_memory`. Spill
-lands on each node's NVMe (containerd relocated there by `setup-local-disks`).
+4 x r6id.4xlarge provides ~12 pod slots at the 32Gi default request, which covers
+the ~10 SF=100 target with two slots of headroom. If pods stay `Pending` for lack
+of capacity, raise `node_count` or move to `r6id.8xlarge`; if they co-schedule
+and OOM, raise `node_default_memory`. Spill lands on each node's NVMe (containerd
+relocated there by `setup-local-disks`).
 
 ## Teardown
+
+The two `type=LoadBalancer` Services cause AWS to create NLBs and attach ENIs to
+the VPC. These resources are managed by Kubernetes, not Terraform, so they are not
+tracked in the Terraform state. If you run `terraform destroy` without removing them
+first, Terraform deletes the Helm release and then races to delete the VPC while
+those NLB ENIs are still attached, resulting in a `DependencyViolation` that stalls
+the destroy.
+
+**Step 1 - delete the LoadBalancer Services and wait for the NLBs to be removed:**
+
+```bash
+kubectl -n quack-on-demand delete svc quack-on-demand quack-on-demand-flightsql
+```
+
+Wait approximately 1-2 minutes for AWS to delete the NLBs and detach their ENIs
+(watch with `aws ec2 describe-network-interfaces --filters Name=description,Values='*quack*'`
+until the list is empty).
+
+**Step 2 - destroy the remaining infrastructure:**
 
 ```bash
 terraform destroy
 ```
+
 RDS drops with no final snapshot by default (`db_skip_final_snapshot = true`);
-set it to `false` to keep one. The NLBs are removed with the Helm release. If
-`destroy` stalls on the VPC, ensure the Services were deleted first (they own
-the NLBs and their ENIs).
+set it to `false` to keep one.
 
 ## Notes
 
+- **Instance store required:** `node_instance_types` MUST be an instance-store NVMe
+  family (a `d`-suffixed type such as `r6id` or `i4i`). The node launch template
+  runs `setup-local-disks raid0` on first boot; on an instance type without NVMe
+  instance store the node will fail to bootstrap. This is fail-fast by design.
 - **Exposure:** both NLBs are internet-facing and open to `0.0.0.0/0` by design;
   front them with your own controls for real use. Only the EKS API endpoint is
   locked to `operator_cidr`.

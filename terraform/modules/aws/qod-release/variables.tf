@@ -1,11 +1,13 @@
 variable "namespace" {
-  type    = string
-  default = "quack-on-demand"
+  description = "Kubernetes namespace to create and install the Helm release into"
+  type        = string
+  default     = "quack-on-demand"
 }
 
 variable "release_name" {
-  type    = string
-  default = "quack-on-demand"
+  description = "Helm release name for the quack-on-demand chart"
+  type        = string
+  default     = "quack-on-demand"
 }
 
 variable "chart_path" {
@@ -14,8 +16,9 @@ variable "chart_path" {
 }
 
 variable "manager_image_repository" {
-  type    = string
-  default = "starlakeai/quack-on-demand"
+  description = "Container image repository for the quack-on-demand manager"
+  type        = string
+  default     = "starlakeai/quack-on-demand"
 }
 
 variable "manager_image_tag" {
@@ -29,59 +32,71 @@ variable "node_image" {
 }
 
 variable "pg_host" {
-  type = string
+  description = "PostgreSQL host (RDS endpoint)"
+  type        = string
 }
 
 variable "pg_port" {
-  type    = number
-  default = 5432
+  description = "PostgreSQL port"
+  type        = number
+  default     = 5432
 }
 
 variable "pg_user" {
-  type = string
+  description = "PostgreSQL username"
+  type        = string
 }
 
 variable "pg_password" {
-  type      = string
-  sensitive = true
+  description = "PostgreSQL password"
+  type        = string
+  sensitive   = true
 }
 
 variable "pg_dbname" {
-  type    = string
-  default = "qod"
+  description = "PostgreSQL database name used by the manager"
+  type        = string
+  default     = "qod"
 }
 
 variable "s3_bucket" {
-  type = string
+  description = "S3 bucket name for DuckLake parquet data"
+  type        = string
 }
 
 variable "s3_region" {
-  type = string
+  description = "AWS region of the S3 bucket"
+  type        = string
 }
 
 variable "s3_access_key_id" {
-  type      = string
-  sensitive = true
+  description = "AWS access key ID for the scoped S3 IAM user"
+  type        = string
+  sensitive   = true
 }
 
 variable "s3_secret_access_key" {
-  type      = string
-  sensitive = true
+  description = "AWS secret access key for the scoped S3 IAM user"
+  type        = string
+  sensitive   = true
 }
 
 variable "admin_username" {
-  type    = string
-  default = "admin@localhost.local,admin"
+  description = "Manager admin username(s) seeded on boot; comma-separated for multiple"
+  type        = string
+  default     = "admin@localhost.local,admin"
 }
 
 variable "admin_password" {
-  type      = string
-  sensitive = true
+  description = "Manager admin password for the UI and API"
+  type        = string
+  sensitive   = true
 }
 
 variable "api_key" {
-  type      = string
-  sensitive = true
+  description = "API key pre-seeded into the manager on first boot"
+  type        = string
+  sensitive   = true
 }
 
 variable "nlb_annotations" {

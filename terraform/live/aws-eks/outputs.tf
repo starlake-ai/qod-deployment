@@ -1,9 +1,11 @@
 output "cluster_name" {
-  value = module.eks.cluster_name
+  description = "EKS cluster name"
+  value       = module.eks.cluster_name
 }
 
 output "namespace" {
-  value = module.qod_release.namespace
+  description = "Kubernetes namespace the release is installed into"
+  value       = module.qod_release.namespace
 }
 
 output "kubeconfig_command" {
@@ -22,11 +24,13 @@ output "flightsql_service" {
 }
 
 output "rds_host" {
-  value = module.rds.host
+  description = "RDS PostgreSQL endpoint host (private)"
+  value       = module.rds.host
 }
 
 output "ducklake_bucket" {
-  value = module.s3.bucket
+  description = "S3 bucket holding DuckLake parquet data"
+  value       = module.s3.bucket
 }
 
 output "admin_password" {
