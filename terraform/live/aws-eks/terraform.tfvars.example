@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars (gitignored) and edit.
+
+region        = "eu-west-3"
+operator_cidr = "203.0.113.10/32" # your.ip/32 - reaches the EKS API + the NLBs are open to all
+
+# --- Optional overrides (defaults shown) ---
+# name_prefix         = "qod"
+# aws_profile         = "my-profile"
+# cluster_version     = "1.31"
+# node_instance_types = ["r6id.4xlarge"]   # instance-store NVMe; ~950 GB local per node
+# node_count          = 4                   # fixed; no autoscaler
+# db_instance_class   = "db.r6g.large"
+# manager_image_tag   = "0.1.0"
+# node_image          = "starlakeai/quack-on-demand-node:latest-snapshot"
+# admin_password      = ""                  # empty auto-generates
+# node_default_cpu    = "3"                 # LimitRange default request per node pod
+# node_default_memory = "32Gi"
