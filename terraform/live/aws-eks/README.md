@@ -44,6 +44,7 @@ kubectl -n quack-on-demand get svc                   # NLB hostnames appear afte
 
 REST=$(eval "$(terraform output -raw rest_ui_service)")
 curl "http://$REST:20900/health"                     # -> OK
+FSQL=$(eval "$(terraform output -raw flightsql_service)")   # FlightSQL NLB host for your client
 
 terraform output -raw admin_password
 terraform output -raw api_key
