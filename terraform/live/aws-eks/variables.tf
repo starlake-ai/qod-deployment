@@ -40,9 +40,9 @@ variable "node_instance_types" {
 }
 
 variable "node_count" {
-  description = "Fixed node count (no autoscaler). 3 x r6id.4xlarge holds ~10 SF=100 node pods."
+  description = "Fixed node count (no autoscaler). 4 x r6id.4xlarge holds ~12 node pods (>= the ~10 SF=100 target) at the 32Gi default request."
   type        = number
-  default     = 3
+  default     = 4
 }
 
 variable "db_instance_class" {
