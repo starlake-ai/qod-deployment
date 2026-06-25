@@ -1,3 +1,11 @@
+terraform {
+  required_version = ">= 1.5"
+  required_providers {
+    aws = { source = "hashicorp/aws" }
+    tls = { source = "hashicorp/tls" }
+  }
+}
+
 data "aws_partition" "current" {}
 
 # ---- Cluster IAM role ------------------------------------------------------
@@ -85,17 +93,17 @@ resource "aws_launch_template" "node" {
   }
 
   user_data = base64encode(<<-EOT
-    MIME-Version: 1.0
-    Content-Type: multipart/mixed; boundary="BOUNDARY"
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY"
 
-    --BOUNDARY
-    Content-Type: text/x-shellscript; charset="us-ascii"
+--BOUNDARY
+Content-Type: text/x-shellscript; charset="us-ascii"
 
-    #!/bin/bash
-    set -euo pipefail
-    setup-local-disks raid0
-    --BOUNDARY--
-  EOT
+#!/bin/bash
+set -euo pipefail
+setup-local-disks raid0
+--BOUNDARY--
+EOT
   )
 
   tag_specifications {

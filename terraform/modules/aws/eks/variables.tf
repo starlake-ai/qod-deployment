@@ -1,5 +1,6 @@
 variable "name" {
-  type = string
+  description = "Name prefix for all resources in this module"
+  type        = string
 }
 
 variable "cluster_version" {
