@@ -76,7 +76,7 @@ Add any of these to Environment Variables to change the default full demo:
 - `LOAD_TPCH` / `LOAD_TPCDS` override one benchmark; set either to `0` to
   skip just that one.
 
-## Direct (recommended)
+## Option 1: Direct (start here)
 
 The manager terminates FlightSQL TLS (self-signed) and the edge is published
 straight on the host at `:31338`. No Traefik in the FlightSQL path; the
@@ -115,7 +115,7 @@ REST/UI still gets Coolify's managed HTTPS.
 Optional: to serve a real (non-self-signed) cert, mount your chain + key into
 the `certs` volume as `server-cert.pem` / `server-key.pem`.
 
-## Offload (h2c, TLS at Traefik)
+## Option 2: Offload (h2c, TLS at Traefik)
 
 The manager serves plaintext h2c; Coolify's Traefik terminates a Let's Encrypt
 cert on the shared `:443` and forwards h2c. Auto-renewed certs, no host port to
@@ -149,7 +149,7 @@ open.
    export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
    ```
 
-## Passthrough (TCP by SNI)
+## Option 3: Passthrough (TCP by SNI)
 
 The manager terminates TLS; Traefik forwards raw TCP by SNI without decrypting,
 so several Flight backends can share one port. This is the only approach that
