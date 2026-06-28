@@ -1,0 +1,19 @@
+# coolify/traefik/flightsql-entrypoint.yml
+# B2 prerequisite. Coolify's Traefik does not expose a TCP entrypoint for
+# FlightSQL out of the box. Add one, then restart the Coolify proxy.
+#
+# Apply EITHER as a static-config fragment (Coolify: Server > Proxy >
+# Dynamic/Static Configuration) merged into traefik.yml:
+entryPoints:
+  flightsql:
+    address: ":31338"
+#
+# OR as an equivalent command flag on the Coolify `coolify-proxy` container
+# (Server > Proxy > Configuration), adding:
+#   - "--entrypoints.flightsql.address=:31338"
+# and publishing the port on the proxy container:
+#   - "31338:31338"
+#
+# After either change, restart the Coolify proxy so the entrypoint binds.
+# Then the `traefik.tcp.routers.flight.entrypoints=flightsql` label in
+# compose.b2-tcp-passthrough.yml routes FlightSQL by SNI with TLS passthrough.
