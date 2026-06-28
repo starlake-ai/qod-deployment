@@ -1,5 +1,5 @@
-# coolify/compose.b1-direct.yml
-# Approach B1 - Direct publish (recommended start).
+# coolify/compose.direct.yml
+# Approach Direct - publish the FlightSQL port straight on the host (recommended start).
 # The manager terminates FlightSQL TLS (self-signed); the edge is published
 # straight on the host at :31338, bypassing Traefik. REST/UI rides Coolify's
 # Traefik over HTTPS via the SERVICE_FQDN_QUACK_20900 magic var.
@@ -109,7 +109,7 @@ services:
       QOD_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@localhost.local,admin}
       QOD_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       QOD_API_KEY: ${API_KEY:-}
-      # B1: manager terminates FlightSQL TLS (self-signed cert auto-generated).
+      # Direct: manager terminates FlightSQL TLS (self-signed cert auto-generated).
       PROXY_TLS_ENABLED: ${TLS:-true}
       QOD_MIN_PORT: "21900"
       QOD_MAX_PORT: "22500"
@@ -119,7 +119,7 @@ services:
       QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
       QOD_S3_URL_STYLE: path
       QOD_S3_USE_SSL: "false"
-    # B1: publish the FlightSQL edge straight on the host (bypasses Traefik).
+    # Direct: publish the FlightSQL edge straight on the host (bypasses Traefik).
     ports:
       - "31338:31338"
     sysctls:
