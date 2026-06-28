@@ -90,17 +90,21 @@ REST/UI still gets Coolify's managed HTTPS.
    QUACK_UI_FQDN=qod.example.com    # optional; leave blank for a Coolify-generated HTTPS domain
    TLS=true
    ```
-3. Open the FlightSQL port on the host so clients can reach it. On the Coolify
-   host:
+3. Open inbound `31338/tcp` on the **server where this resource runs** - the
+   same machine you will use as `<host>` below. In a single-server Coolify
+   install that is the Coolify server itself; with remote destination servers
+   it is whichever one you deployed onto. Open it in BOTH the host OS firewall
+   and any cloud network firewall / security group in front of the VM. On that
+   server:
    ```bash
-   sudo ufw allow 31338/tcp        # or open :31338 in your cloud security group
+   sudo ufw allow 31338/tcp        # host firewall; ALSO open :31338 in your cloud security group
    ```
 4. **(Coolify UI)** Click **Deploy**. First boot bootstraps the acme/globex
    tenants and loads TPC-H + TPC-DS (SF=1); the seeders are idempotent, so a
    re-deploy skips already-loaded data.
 5. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
-   export FLIGHT_URI="grpc+tls://<host>:31338"
+   export FLIGHT_URI="grpc+tls://<host>:31338"   # <host> = public IP/DNS of the server this resource runs on
    export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
    ```
 
