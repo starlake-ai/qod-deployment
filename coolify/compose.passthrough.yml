@@ -1,10 +1,11 @@
-# coolify/compose.a-h2c.yml
-# Approach A - h2c (TLS at Traefik on shared 443).
-# The manager serves plaintext h2c gRPC; Traefik terminates Let's Encrypt TLS
-# on :443 and routes by Host to the manager over h2c. REST/UI rides Coolify's
-# Traefik over HTTPS via the SERVICE_FQDN_QUACK_20900 magic var.
-# Prerequisite: set FLIGHT_FQDN to a DNS name pointing at the Coolify host.
-# NOTE: approach A requires a non-empty FLIGHT_FQDN; a blank value yields an invalid Traefik Host() rule.
+# coolify/compose.passthrough.yml
+# Approach Passthrough - Traefik TCP passthrough by SNI.
+# The manager terminates FlightSQL TLS; Traefik forwards raw TCP (no decrypt)
+# on a dedicated `flightsql` entrypoint, demuxing backends by SNI hostname.
+# REST/UI rides Coolify's Traefik over HTTPS via SERVICE_FQDN_QUACK_20900.
+# Prerequisite: apply coolify/traefik/flightsql-entrypoint.yml to Coolify's
+# Traefik (adds the :31338 `flightsql` entrypoint) and set FLIGHT_FQDN.
+# NOTE: approach Passthrough requires a non-empty FLIGHT_FQDN; a blank value yields an invalid Traefik HostSNI() rule.
 
 services:
 
@@ -111,8 +112,8 @@ services:
       QOD_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@localhost.local,admin}
       QOD_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       QOD_API_KEY: ${API_KEY:-}
-      # A: Traefik terminates TLS; the manager serves plaintext h2c on :31338.
-      PROXY_TLS_ENABLED: "false"
+      # Passthrough: manager terminates FlightSQL TLS; Traefik passes it through unmodified.
+      PROXY_TLS_ENABLED: ${TLS:-true}
       QOD_MIN_PORT: "21900"
       QOD_MAX_PORT: "22500"
       QOD_S3_ENDPOINT: seaweedfs:8333
@@ -121,18 +122,14 @@ services:
       QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
       QOD_S3_URL_STYLE: path
       QOD_S3_USE_SSL: "false"
-    # A: no host publish; Traefik routes FlightSQL by Host on :443 and speaks
-    # h2c to the manager. certresolver name must match your Coolify Traefik
-    # (Coolify's default is `letsencrypt`).
+    # Passthrough: Traefik TCP router, SNI match, passthrough (Traefik never decrypts).
+    # Requires the `flightsql` entrypoint from traefik/flightsql-entrypoint.yml.
     labels:
       - traefik.enable=true
-      - traefik.http.routers.flight.rule=Host(`${FLIGHT_FQDN}`)
-      - traefik.http.routers.flight.entrypoints=https
-      - traefik.http.routers.flight.tls=true
-      - traefik.http.routers.flight.tls.certresolver=letsencrypt
-      - traefik.http.routers.flight.service=flight
-      - traefik.http.services.flight.loadbalancer.server.port=31338
-      - traefik.http.services.flight.loadbalancer.server.scheme=h2c
+      - traefik.tcp.routers.flight.rule=HostSNI(`${FLIGHT_FQDN}`)
+      - traefik.tcp.routers.flight.entrypoints=flightsql
+      - traefik.tcp.routers.flight.tls.passthrough=true
+      - traefik.tcp.services.flight.loadbalancer.server.port=31338
     sysctls:
       - net.ipv6.conf.all.disable_ipv6=1
       - net.ipv6.conf.default.disable_ipv6=1
