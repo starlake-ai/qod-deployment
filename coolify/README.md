@@ -47,8 +47,12 @@ You need:
   HTTPS domain for the UI), while `FLIGHT_FQDN` is required for Offload and
   Passthrough.
 
-Generate strong secrets once and keep the output handy - you will paste these
-into Coolify's Environment Variables for whichever approach you pick:
+**Secrets are optional but strongly recommended.** Every credential has a
+working default baked into the compose file (`admin`/`admin`, `azizam`,
+`quackquack`), so the stack boots and runs the full demo with no env vars set.
+Those defaults are public and weak, so for anything reachable beyond a trusted
+network, generate strong secrets and paste them into Coolify's Environment
+Variables. For a quick private trial you can skip this and use the defaults.
 
 ```bash
 # Run locally; copy each line into Coolify > your resource > Environment Variables
@@ -58,7 +62,8 @@ printf 'QOD_S3_SECRET_ACCESS_KEY=%s\n' "$(openssl rand -base64 24)"
 printf 'API_KEY=%s\n'                  "$(openssl rand -hex 32)"
 ```
 
-Then pick ONE approach below and follow it top to bottom.
+Then pick ONE approach below and follow it top to bottom. (If you skipped the
+secrets, just omit them from the Environment Variables in each approach.)
 
 ### Demo seeding knobs (apply to every approach)
 
