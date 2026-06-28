@@ -5,6 +5,7 @@
 # REST/UI rides Coolify's Traefik over HTTPS via SERVICE_FQDN_QUACK_20900.
 # Prerequisite: apply coolify/traefik/flightsql-entrypoint.yml to Coolify's
 # Traefik (adds the :31338 `flightsql` entrypoint) and set FLIGHT_FQDN.
+# NOTE: approach B2 requires a non-empty FLIGHT_FQDN; a blank value yields an invalid Traefik HostSNI() rule.
 
 services:
 
@@ -111,7 +112,7 @@ services:
       QOD_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@localhost.local,admin}
       QOD_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
       QOD_API_KEY: ${API_KEY:-}
-      # B1: manager terminates FlightSQL TLS (self-signed cert auto-generated).
+      # B2: manager terminates FlightSQL TLS; Traefik passes it through unmodified.
       PROXY_TLS_ENABLED: ${TLS:-true}
       QOD_MIN_PORT: "21900"
       QOD_MAX_PORT: "22500"
