@@ -132,6 +132,8 @@ A non-zero count on both confirms the proxy path AND the auto-loaded data.
 
 ## Verification before a live deploy (offline)
 
+Run these from the repo root:
+
 ```bash
 docker compose -f coolify/compose.b1-direct.yml --env-file coolify/.env.example config -q
 FLIGHT_FQDN=flight.example.com docker compose -f coolify/compose.a-h2c.yml --env-file coolify/.env.example config -q
