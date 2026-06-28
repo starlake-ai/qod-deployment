@@ -102,7 +102,11 @@ REST/UI still gets Coolify's managed HTTPS.
 4. **(Coolify UI)** Click **Deploy**. First boot bootstraps the acme/globex
    tenants and loads TPC-H + TPC-DS (SF=1); the seeders are idempotent, so a
    re-deploy skips already-loaded data.
-5. Smoke test - set these, then run the script under "FlightSQL smoke test":
+5. Point your browser at the admin UI: `https://<QUACK_UI_FQDN>` (or the domain
+   Coolify generated for the resource, shown on its page). Log in with username
+   `admin` (from `ADMIN_USERNAME`) and your `ADMIN_PASSWORD` (default `admin`).
+   You should see the seeded `acme` and `globex` tenants.
+6. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
    export FLIGHT_URI="grpc+tls://<host>:31338"   # <host> = public IP/DNS of the server this resource runs on
    export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
@@ -135,7 +139,11 @@ open.
    `compose.offload.yml`.
 5. **(Coolify UI)** Click **Deploy**. Traefik issues the cert for `FLIGHT_FQDN`
    on the first request.
-6. Smoke test - set these, then run the script under "FlightSQL smoke test":
+6. Point your browser at the admin UI: `https://<QUACK_UI_FQDN>` (or the domain
+   Coolify generated for the resource, shown on its page). Log in with username
+   `admin` (from `ADMIN_USERNAME`) and your `ADMIN_PASSWORD` (default `admin`).
+   You should see the seeded `acme` and `globex` tenants.
+7. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
    export FLIGHT_URI="grpc+tls://flight.example.com:443"
    export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
@@ -170,7 +178,11 @@ needs a one-time edit to Coolify's proxy.
    TLS=true
    ```
 5. **(Coolify UI)** Click **Deploy**.
-6. Smoke test - set these, then run the script under "FlightSQL smoke test":
+6. Point your browser at the admin UI: `https://<QUACK_UI_FQDN>` (or the domain
+   Coolify generated for the resource, shown on its page). Log in with username
+   `admin` (from `ADMIN_USERNAME`) and your `ADMIN_PASSWORD` (default `admin`).
+   You should see the seeded `acme` and `globex` tenants.
+7. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
    export FLIGHT_URI="grpc+tls://flight.example.com:31338"
    export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
