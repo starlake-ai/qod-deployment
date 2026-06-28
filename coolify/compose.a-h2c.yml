@@ -4,6 +4,7 @@
 # on :443 and routes by Host to the manager over h2c. REST/UI rides Coolify's
 # Traefik over HTTPS via the SERVICE_FQDN_QUACK_20900 magic var.
 # Prerequisite: set FLIGHT_FQDN to a DNS name pointing at the Coolify host.
+# NOTE: approach A requires a non-empty FLIGHT_FQDN; a blank value yields an invalid Traefik Host() rule.
 
 services:
 
