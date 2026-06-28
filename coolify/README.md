@@ -36,20 +36,32 @@ Traefik to manage auto-renewed Let's Encrypt certs on a shared 443. Reach for
 **Passthrough** only when you genuinely need SNI multiplexing of several
 Flight backends on one port.
 
-## Common setup (all approaches)
+## Before you start
 
-1. In Coolify, create a new **Docker Compose** resource pointing at this
-   repo (or paste the chosen `compose.*.yml`).
-2. Copy `.env.example` into the resource's environment (or set the keys as
-   Coolify env vars). **Rotate `ADMIN_PASSWORD` and the `QOD_S3_*` keys
-   before exposing anything beyond a private host.**
-3. Set `QUACK_UI_FQDN` to the domain you want the REST/UI on (or leave it
-   blank for a Coolify-generated domain). Coolify provisions HTTPS for it.
-4. Deploy. First boot bootstraps the `acme`/`globex` tenants and the two
-   one-shot seed services load TPC-H + TPC-DS at `LOAD_TPC` scale (default
-   1). The seeders are idempotent - a re-deploy skips already-loaded data.
+You need:
+- a running Coolify host;
+- this repo connected to Coolify as a Git source (Coolify will clone it);
+- a terminal with `openssl` (secret generation) and `python3` (smoke test);
+- DNS A records pointing at the Coolify host for any domains you plan to use
+  (`QUACK_UI_FQDN` for the UI always; plus `FLIGHT_FQDN` for Offload and
+  Passthrough).
 
-### Demo seeding knobs
+Generate strong secrets once and keep the output handy - you will paste these
+into Coolify's Environment Variables for whichever approach you pick:
+
+```bash
+# Run locally; copy each line into Coolify > your resource > Environment Variables
+printf 'PG_PASSWORD=%s\n'              "$(openssl rand -base64 24)"
+printf 'ADMIN_PASSWORD=%s\n'           "$(openssl rand -base64 24)"
+printf 'QOD_S3_SECRET_ACCESS_KEY=%s\n' "$(openssl rand -base64 24)"
+printf 'API_KEY=%s\n'                  "$(openssl rand -hex 32)"
+```
+
+Then pick ONE approach below and follow it top to bottom.
+
+### Demo seeding knobs (apply to every approach)
+
+Add any of these to Environment Variables to change the default full demo:
 
 - `QOD_BOOTSTRAP_YAML=classpath:bootstrap-demo.yaml` (default) creates the
   demo tenants + RBAC. Set it empty to boot a clean, tenant-less manager.
@@ -60,42 +72,99 @@ Flight backends on one port.
 
 ## Direct (recommended)
 
-Uses `compose.direct.yml`. The manager terminates FlightSQL TLS with a
-self-signed cert (auto-generated into the `certs` volume on first boot);
-the edge is published straight on the host at `:31338`, bypassing Traefik.
+The manager terminates FlightSQL TLS (self-signed) and the edge is published
+straight on the host at `:31338`. No Traefik in the FlightSQL path; the
+REST/UI still gets Coolify's managed HTTPS.
 
-1. Deploy `compose.direct.yml` with `TLS=true` (default).
-2. Ensure the Coolify host's firewall allows inbound `:31338`.
-3. Connect a Flight client to `grpc+tls://<host>:31338`, skipping cert
-   verification (self-signed) or trusting a cert you mounted into `certs`.
+1. **(Coolify UI)** New Resource -> **Docker Compose** -> connect this repo ->
+   set **Docker Compose Location** to `/coolify/compose.direct.yml`.
+2. **(Coolify UI)** Environment Variables -> paste the four secrets from
+   "Before you start", then add:
+   ```
+   QUACK_UI_FQDN=qod.example.com
+   TLS=true
+   ```
+3. Open the FlightSQL port on the host so clients can reach it. On the Coolify
+   host:
+   ```bash
+   sudo ufw allow 31338/tcp        # or open :31338 in your cloud security group
+   ```
+4. **(Coolify UI)** Click **Deploy**. First boot bootstraps the acme/globex
+   tenants and loads TPC-H + TPC-DS (SF=1); the seeders are idempotent, so a
+   re-deploy skips already-loaded data.
+5. Smoke test - set these, then run the script under "FlightSQL smoke test":
+   ```bash
+   export FLIGHT_URI="grpc+tls://<host>:31338"
+   export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
+   ```
 
-To swap in a real certificate, mount your chain + key into the `certs`
-volume as `server-cert.pem` / `server-key.pem`.
+Optional: to serve a real (non-self-signed) cert, mount your chain + key into
+the `certs` volume as `server-cert.pem` / `server-key.pem`.
 
 ## Offload (h2c, TLS at Traefik)
 
-Uses `compose.offload.yml`. The manager serves plaintext h2c; Traefik
-terminates Let's Encrypt TLS on the shared `:443` and forwards h2c.
+The manager serves plaintext h2c; Coolify's Traefik terminates a Let's Encrypt
+cert on the shared `:443` and forwards h2c. Auto-renewed certs, no host port to
+open.
 
-1. Point a DNS record (e.g. `flight.example.com`) at the Coolify host and
-   set `FLIGHT_FQDN` to it.
-2. Confirm your Coolify Traefik cert resolver is named `letsencrypt` (the
-   default). If not, edit the `certresolver` label in `compose.offload.yml`.
-3. Deploy. Traefik issues a cert for `FLIGHT_FQDN` on first request.
-4. Connect to `grpc+tls://<FLIGHT_FQDN>:443`.
+1. Confirm your FlightSQL DNS record resolves to the Coolify host:
+   ```bash
+   dig +short flight.example.com   # must print the Coolify host's public IP
+   ```
+2. **(Coolify UI)** New Resource -> **Docker Compose** -> connect this repo ->
+   set **Docker Compose Location** to `/coolify/compose.offload.yml`.
+3. **(Coolify UI)** Environment Variables -> paste the four secrets from
+   "Before you start", then add (the `TLS` knob is unused here - the compose
+   pins the manager to h2c):
+   ```
+   QUACK_UI_FQDN=qod.example.com
+   FLIGHT_FQDN=flight.example.com   # REQUIRED; a blank value yields an invalid Traefik rule
+   ```
+4. **(Coolify UI)** Confirm your Traefik cert resolver is named `letsencrypt`
+   (Coolify's default). If it differs, edit the `certresolver` label in
+   `compose.offload.yml`.
+5. **(Coolify UI)** Click **Deploy**. Traefik issues the cert for `FLIGHT_FQDN`
+   on the first request.
+6. Smoke test - set these, then run the script under "FlightSQL smoke test":
+   ```bash
+   export FLIGHT_URI="grpc+tls://flight.example.com:443"
+   export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
+   ```
 
 ## Passthrough (TCP by SNI)
 
-Uses `compose.passthrough.yml` + `traefik/flightsql-entrypoint.yml`.
-The manager terminates TLS; Traefik forwards raw TCP by SNI without
-decrypting, so several Flight backends can share one port.
+The manager terminates TLS; Traefik forwards raw TCP by SNI without decrypting,
+so several Flight backends can share one port. This is the only approach that
+needs a one-time edit to Coolify's proxy.
 
-1. Add the `flightsql` entrypoint to Coolify's Traefik using
-   `traefik/flightsql-entrypoint.yml` (static config or a `--entrypoints`
-   command flag), publish `:31338` on the proxy, and restart the proxy.
-2. Set `FLIGHT_FQDN` to the SNI hostname (DNS pointing at the host).
-3. Deploy `compose.passthrough.yml` with `TLS=true`.
-4. Connect to `grpc+tls://<FLIGHT_FQDN>:31338`.
+1. Confirm your FlightSQL DNS record resolves to the Coolify host:
+   ```bash
+   dig +short flight.example.com   # must print the Coolify host's public IP
+   ```
+2. Add a dedicated `flightsql` TCP entrypoint to Coolify's Traefik, then
+   restart the proxy. Using `coolify/traefik/flightsql-entrypoint.yml` as the
+   reference, in the Coolify UI go to **Server -> Proxy -> Configuration** and
+   add `--entrypoints.flightsql.address=:31338` to the `coolify-proxy` command
+   plus a `31338:31338` port publish. Then, on the Coolify host:
+   ```bash
+   docker restart coolify-proxy
+   ss -tln | grep -q ':31338' && echo "proxy entrypoint listening on :31338"
+   ```
+3. **(Coolify UI)** New Resource -> **Docker Compose** -> connect this repo ->
+   set **Docker Compose Location** to `/coolify/compose.passthrough.yml`.
+4. **(Coolify UI)** Environment Variables -> paste the four secrets from
+   "Before you start", then add:
+   ```
+   QUACK_UI_FQDN=qod.example.com
+   FLIGHT_FQDN=flight.example.com   # REQUIRED; SNI hostname Traefik matches on
+   TLS=true
+   ```
+5. **(Coolify UI)** Click **Deploy**.
+6. Smoke test - set these, then run the script under "FlightSQL smoke test":
+   ```bash
+   export FLIGHT_URI="grpc+tls://flight.example.com:31338"
+   export ADMIN_PASSWORD="<the ADMIN_PASSWORD you generated>"
+   ```
 
 ## FlightSQL smoke test
 
