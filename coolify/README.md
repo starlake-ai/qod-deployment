@@ -20,7 +20,7 @@ the manual configuration gRPC needs. Pick one approach below.
 
 ## Decision table
 
-|                                        | B1 - Direct publish         | A - h2c (TLS at Traefik)        | B2 - TCP passthrough            |
+|                                        | Direct                      | Offload (h2c at Traefik)        | Passthrough (TCP by SNI)        |
 |----------------------------------------|-----------------------------|---------------------------------|---------------------------------|
 | TLS terminated by                      | QoD (self-signed)           | Traefik (Let's Encrypt)         | QoD                             |
 | Traefik in the path                    | No                          | Yes (decrypts, forwards h2c)    | Yes (TCP only, no decrypt)      |
@@ -28,13 +28,13 @@ the manual configuration gRPC needs. Pick one approach below.
 | Certificate source                     | You provide / self-signed   | Let's Encrypt (auto-renew)      | You provide / self-signed       |
 | Multiplex many Flight backends on one port | No                      | No (Host-based on 443)          | Yes (by SNI)                    |
 | Client URI                             | `grpc+tls://host:31338`     | `grpc+tls://flight.host:443`    | `grpc+tls://flight.host:31338`  |
-| Compose file                           | `compose.b1-direct.yml`     | `compose.a-h2c.yml`             | `compose.b2-tcp-passthrough.yml`|
+| Compose file                           | `compose.direct.yml`        | `compose.offload.yml`           | `compose.passthrough.yml`       |
 | Complexity                             | star                        | star star                       | star star star                  |
 
-**Recommendation:** start with **B1**. Move to **A** if you want Traefik to
-manage auto-renewed Let's Encrypt certs on a shared 443. Reach for **B2**
-only when you genuinely need SNI multiplexing of several Flight backends on
-one port.
+**Recommendation:** start with **Direct**. Move to **Offload** if you want
+Traefik to manage auto-renewed Let's Encrypt certs on a shared 443. Reach for
+**Passthrough** only when you genuinely need SNI multiplexing of several
+Flight backends on one port.
 
 ## Common setup (all approaches)
 
@@ -58,13 +58,13 @@ one port.
 - `LOAD_TPCH` / `LOAD_TPCDS` override one benchmark; set either to `0` to
   skip just that one.
 
-## Approach B1 - Direct publish (recommended)
+## Direct (recommended)
 
-Uses `compose.b1-direct.yml`. The manager terminates FlightSQL TLS with a
+Uses `compose.direct.yml`. The manager terminates FlightSQL TLS with a
 self-signed cert (auto-generated into the `certs` volume on first boot);
 the edge is published straight on the host at `:31338`, bypassing Traefik.
 
-1. Deploy `compose.b1-direct.yml` with `TLS=true` (default).
+1. Deploy `compose.direct.yml` with `TLS=true` (default).
 2. Ensure the Coolify host's firewall allows inbound `:31338`.
 3. Connect a Flight client to `grpc+tls://<host>:31338`, skipping cert
    verification (self-signed) or trusting a cert you mounted into `certs`.
@@ -72,21 +72,21 @@ the edge is published straight on the host at `:31338`, bypassing Traefik.
 To swap in a real certificate, mount your chain + key into the `certs`
 volume as `server-cert.pem` / `server-key.pem`.
 
-## Approach A - h2c (TLS at Traefik)
+## Offload (h2c, TLS at Traefik)
 
-Uses `compose.a-h2c.yml`. The manager serves plaintext h2c; Traefik
+Uses `compose.offload.yml`. The manager serves plaintext h2c; Traefik
 terminates Let's Encrypt TLS on the shared `:443` and forwards h2c.
 
 1. Point a DNS record (e.g. `flight.example.com`) at the Coolify host and
    set `FLIGHT_FQDN` to it.
 2. Confirm your Coolify Traefik cert resolver is named `letsencrypt` (the
-   default). If not, edit the `certresolver` label in `compose.a-h2c.yml`.
+   default). If not, edit the `certresolver` label in `compose.offload.yml`.
 3. Deploy. Traefik issues a cert for `FLIGHT_FQDN` on first request.
 4. Connect to `grpc+tls://<FLIGHT_FQDN>:443`.
 
-## Approach B2 - TCP passthrough by SNI
+## Passthrough (TCP by SNI)
 
-Uses `compose.b2-tcp-passthrough.yml` + `traefik/flightsql-entrypoint.yml`.
+Uses `compose.passthrough.yml` + `traefik/flightsql-entrypoint.yml`.
 The manager terminates TLS; Traefik forwards raw TCP by SNI without
 decrypting, so several Flight backends can share one port.
 
@@ -94,7 +94,7 @@ decrypting, so several Flight backends can share one port.
    `traefik/flightsql-entrypoint.yml` (static config or a `--entrypoints`
    command flag), publish `:31338` on the proxy, and restart the proxy.
 2. Set `FLIGHT_FQDN` to the SNI hostname (DNS pointing at the host).
-3. Deploy `compose.b2-tcp-passthrough.yml` with `TLS=true`.
+3. Deploy `compose.passthrough.yml` with `TLS=true`.
 4. Connect to `grpc+tls://<FLIGHT_FQDN>:31338`.
 
 ## FlightSQL smoke test
@@ -110,14 +110,14 @@ pip install adbc-driver-flightsql pyarrow
 import os
 from adbc_driver_flightsql import dbapi, DatabaseOptions
 
-# B1/B2: grpc+tls://<host>:31338   |   A: grpc+tls://<FLIGHT_FQDN>:443
+# Direct/Passthrough: grpc+tls://<host>:31338   |   Offload: grpc+tls://<FLIGHT_FQDN>:443
 URI = os.environ["FLIGHT_URI"]
 conn = dbapi.connect(
     URI,
     db_kwargs={
         "username": "admin",
         "password": os.environ.get("ADMIN_PASSWORD", "admin"),
-        # self-signed (B1/B2): skip server cert verification
+        # self-signed (Direct/Passthrough): skip server cert verification
         DatabaseOptions.TLS_SKIP_VERIFY.value: "true",
     },
 )
@@ -135,9 +135,9 @@ A non-zero count on both confirms the proxy path AND the auto-loaded data.
 Run these from the repo root:
 
 ```bash
-docker compose -f coolify/compose.b1-direct.yml --env-file coolify/.env.example config -q
-FLIGHT_FQDN=flight.example.com docker compose -f coolify/compose.a-h2c.yml --env-file coolify/.env.example config -q
-FLIGHT_FQDN=flight.example.com docker compose -f coolify/compose.b2-tcp-passthrough.yml --env-file coolify/.env.example config -q
+docker compose -f coolify/compose.direct.yml --env-file coolify/.env.example config -q
+FLIGHT_FQDN=flight.example.com docker compose -f coolify/compose.offload.yml --env-file coolify/.env.example config -q
+FLIGHT_FQDN=flight.example.com docker compose -f coolify/compose.passthrough.yml --env-file coolify/.env.example config -q
 ```
 
 All three should exit 0. A live deploy onto a Coolify host (real DNS +
