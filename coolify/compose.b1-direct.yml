@@ -1,0 +1,191 @@
+# coolify/compose.b1-direct.yml
+# Approach B1 - Direct publish (recommended start).
+# The manager terminates FlightSQL TLS (self-signed); the edge is published
+# straight on the host at :31338, bypassing Traefik. REST/UI rides Coolify's
+# Traefik over HTTPS via the SERVICE_FQDN_QUACK_20900 magic var.
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-azizam}
+      POSTGRES_DB: ${PG_DBNAME:-qod}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_USER:-postgres} -d ${PG_DBNAME:-qod}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  seaweedfs-config:
+    image: alpine:3
+    environment:
+      S3_ACCESS_KEY_ID: ${QOD_S3_ACCESS_KEY_ID:-quack}
+      S3_SECRET_ACCESS_KEY: ${QOD_S3_SECRET_ACCESS_KEY:-quackquack}
+    volumes:
+      - seaweedfs_config:/etc/seaweedfs
+    command:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        cat > /etc/seaweedfs/s3.json <<JSON
+        {
+          "identities": [
+            {
+              "name": "quack",
+              "credentials": [
+                { "accessKey": "$${S3_ACCESS_KEY_ID}", "secretKey": "$${S3_SECRET_ACCESS_KEY}" }
+              ],
+              "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+            }
+          ]
+        }
+        JSON
+        echo "wrote /etc/seaweedfs/s3.json"
+
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    depends_on:
+      seaweedfs-config:
+        condition: service_completed_successfully
+    command:
+      - server
+      - -dir=/data
+      - -s3
+      - -s3.config=/etc/seaweedfs/s3.json
+    volumes:
+      - seaweedfs:/data
+      - seaweedfs_config:/etc/seaweedfs
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:9333/cluster/status >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:latest
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-ducklake}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        echo "ensuring bucket s3://$${S3_BUCKET}/ on seaweedfs:8333..."
+        echo "s3.bucket.create -name $${S3_BUCKET}" | weed shell -master=seaweedfs:9333 \
+          || echo "bucket create returned non-zero (already exists?); continuing."
+        echo "seaweedfs bucket ready: $${S3_BUCKET}"
+
+  quack:
+    image: starlakeai/quack-on-demand:${QOD_VERSION:-latest}
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs-init:
+        condition: service_completed_successfully
+    environment:
+      # REST/UI via Coolify Traefik + Let's Encrypt. Set QUACK_UI_FQDN in
+      # Coolify (or leave blank for a generated domain).
+      SERVICE_FQDN_QUACK_20900: ${QUACK_UI_FQDN:-}
+      QOD_PG_HOST: postgres
+      QOD_PG_PORT: "5432"
+      QOD_PG_USER: ${PG_USER:-postgres}
+      QOD_PG_PASSWORD: ${PG_PASSWORD:-azizam}
+      QOD_PG_DBNAME: ${PG_DBNAME:-qod}
+      QOD_PG_SCHEMA: ${PG_SCHEMA:-main}
+      QOD_DUCKLAKE_DATA_PATH: s3://${S3_BUCKET:-ducklake}/qod
+      QOD_BOOTSTRAP_YAML: ${QOD_BOOTSTRAP_YAML:-classpath:bootstrap-demo.yaml}
+      QOD_AUTH_DB_ENABLED: ${AUTH:-true}
+      QOD_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@localhost.local,admin}
+      QOD_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+      QOD_API_KEY: ${API_KEY:-}
+      # B1: manager terminates FlightSQL TLS (self-signed cert auto-generated).
+      PROXY_TLS_ENABLED: ${TLS:-true}
+      QOD_MIN_PORT: "21900"
+      QOD_MAX_PORT: "22500"
+      QOD_S3_ENDPOINT: seaweedfs:8333
+      QOD_S3_ACCESS_KEY_ID: ${QOD_S3_ACCESS_KEY_ID:-quack}
+      QOD_S3_SECRET_ACCESS_KEY: ${QOD_S3_SECRET_ACCESS_KEY:-quackquack}
+      QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
+      QOD_S3_URL_STYLE: path
+      QOD_S3_USE_SSL: "false"
+    # B1: publish the FlightSQL edge straight on the host (bypasses Traefik).
+    ports:
+      - "31338:31338"
+    sysctls:
+      - net.ipv6.conf.all.disable_ipv6=1
+      - net.ipv6.conf.default.disable_ipv6=1
+    volumes:
+      - ducklake:/app/ducklake
+      - certs:/app/certs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:20900/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  tpch-seed:
+    image: starlakeai/quack-on-demand:${QOD_VERSION:-latest}
+    restart: "no"
+    depends_on:
+      quack:
+        condition: service_healthy
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASS: ${PG_PASSWORD:-azizam}
+      DB_NAME: acme_tpch
+      SCHEMA_NAME: tpch1
+      DATA_PATH: s3://${S3_BUCKET:-ducklake}/acme_tpch
+      TEMP_DIR: /app/ducklake/.tmp
+      SF: ${LOAD_TPCH:-${LOAD_TPC:-1}}
+      QOD_S3_ENDPOINT: seaweedfs:8333
+      QOD_S3_ACCESS_KEY_ID: ${QOD_S3_ACCESS_KEY_ID:-quack}
+      QOD_S3_SECRET_ACCESS_KEY: ${QOD_S3_SECRET_ACCESS_KEY:-quackquack}
+      QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
+      QOD_S3_URL_STYLE: path
+      QOD_S3_USE_SSL: "false"
+    command: ["/app/scripts/load-tpch-dbgen.sh"]
+
+  tpcds-seed:
+    image: starlakeai/quack-on-demand:${QOD_VERSION:-latest}
+    restart: "no"
+    depends_on:
+      quack:
+        condition: service_healthy
+    environment:
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_USER: ${PG_USER:-postgres}
+      PG_PASS: ${PG_PASSWORD:-azizam}
+      DB_NAME: globex_tpcds
+      SCHEMA_NAME: tpcds1
+      DATA_PATH: s3://${S3_BUCKET:-ducklake}/globex_tpcds
+      TEMP_DIR: /app/ducklake/.tmp
+      SF: ${LOAD_TPCDS:-${LOAD_TPC:-1}}
+      QOD_S3_ENDPOINT: seaweedfs:8333
+      QOD_S3_ACCESS_KEY_ID: ${QOD_S3_ACCESS_KEY_ID:-quack}
+      QOD_S3_SECRET_ACCESS_KEY: ${QOD_S3_SECRET_ACCESS_KEY:-quackquack}
+      QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
+      QOD_S3_URL_STYLE: path
+      QOD_S3_USE_SSL: "false"
+    command: ["/app/scripts/load-tpcds-dbgen.sh"]
+
+volumes:
+  pgdata:
+  seaweedfs:
+  seaweedfs_config:
+  ducklake:
+  certs:
