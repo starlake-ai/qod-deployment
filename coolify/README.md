@@ -42,9 +42,10 @@ You need:
 - a running Coolify host;
 - this repo connected to Coolify as a Git source (Coolify will clone it);
 - a terminal with `openssl` (secret generation) and `python3` (smoke test);
-- DNS A records pointing at the Coolify host for any domains you plan to use
-  (`QUACK_UI_FQDN` for the UI always; plus `FLIGHT_FQDN` for Offload and
-  Passthrough).
+- DNS A records pointing at the Coolify host only for the custom domains you
+  choose to set: `QUACK_UI_FQDN` is optional (blank gets a Coolify-generated
+  HTTPS domain for the UI), while `FLIGHT_FQDN` is required for Offload and
+  Passthrough.
 
 Generate strong secrets once and keep the output handy - you will paste these
 into Coolify's Environment Variables for whichever approach you pick:
@@ -81,7 +82,7 @@ REST/UI still gets Coolify's managed HTTPS.
 2. **(Coolify UI)** Environment Variables -> paste the four secrets from
    "Before you start", then add:
    ```
-   QUACK_UI_FQDN=qod.example.com
+   QUACK_UI_FQDN=qod.example.com    # optional; leave blank for a Coolify-generated HTTPS domain
    TLS=true
    ```
 3. Open the FlightSQL port on the host so clients can reach it. On the Coolify
@@ -117,7 +118,7 @@ open.
    "Before you start", then add (the `TLS` knob is unused here - the compose
    pins the manager to h2c):
    ```
-   QUACK_UI_FQDN=qod.example.com
+   QUACK_UI_FQDN=qod.example.com    # optional; leave blank for a Coolify-generated HTTPS domain
    FLIGHT_FQDN=flight.example.com   # REQUIRED; a blank value yields an invalid Traefik rule
    ```
 4. **(Coolify UI)** Confirm your Traefik cert resolver is named `letsencrypt`
@@ -155,7 +156,7 @@ needs a one-time edit to Coolify's proxy.
 4. **(Coolify UI)** Environment Variables -> paste the four secrets from
    "Before you start", then add:
    ```
-   QUACK_UI_FQDN=qod.example.com
+   QUACK_UI_FQDN=qod.example.com    # optional; leave blank for a Coolify-generated HTTPS domain
    FLIGHT_FQDN=flight.example.com   # REQUIRED; SNI hostname Traefik matches on
    TLS=true
    ```
