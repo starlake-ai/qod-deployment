@@ -15,3 +15,15 @@ operator_cidr = "203.0.113.10/32" # your.ip/32 - reaches the EKS API + the NLBs 
 # admin_password      = ""                  # empty auto-generates
 # node_default_cpu    = "3"                 # LimitRange default request per node pod
 # node_default_memory = "32Gi"
+
+# --- FlightSQL edge TLS (optional CA-signed cert) ---
+# Default: TLS on with a self-signed cert (clients connect with verification off).
+# To serve a CA-signed cert instead, pre-create a Secret in the release namespace,
+# then set its name here. Empty = keep self-signed.
+#   kubectl -n quack-on-demand create secret generic qod-flightsql-tls \
+#     --from-file=server-cert.pem=chain.pem --from-file=server-key.pem=key.pem
+# NOTE: requires chart support that mounts flightsql.tls.existingSecret (not yet
+# wired in the chart), so this is inert until that lands.
+# flightsql_tls_existing_secret = ""                  # e.g. "qod-flightsql-tls"
+# flightsql_tls_cert_key        = "server-cert.pem"
+# flightsql_tls_key_key         = "server-key.pem"

@@ -123,7 +123,17 @@ resource "helm_release" "this" {
       existingSecretKey = "apiKey"
     }
     flightsql = {
-      tls = { enabled = true }
+      tls = merge(
+        { enabled = true },
+        # Opt-in CA-signed cert. Empty existingSecret => self-signed (the
+        # chart auto-generates one at boot). certKey/keyKey are only meaningful
+        # alongside an existingSecret, so they ride in the same conditional.
+        var.flightsql_tls_existing_secret != "" ? {
+          existingSecret = var.flightsql_tls_existing_secret
+          certKey        = var.flightsql_tls_cert_key
+          keyKey         = var.flightsql_tls_key_key
+        } : {}
+      )
     }
     metrics = { sink = "prometheus" }
   })]
