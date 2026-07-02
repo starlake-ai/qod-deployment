@@ -75,7 +75,7 @@ ssh_public_key = "ssh-ed25519 AAAA... qod-aws"
 # aws_profile       = "my-profile"   # if you use a named AWS profile
 # instance_type     = "t3.large"
 # db_instance_class = "db.t3.medium"
-# qod_version       = "0.3.1"         # quack-on-demand release pulled from Maven Central
+# qod_version       = "0.3.4"         # quack-on-demand release pulled from Maven Central
 ```
 
 > `terraform.tfvars` holds your IP + public key and is **gitignored** — it is never committed.
