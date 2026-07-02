@@ -97,4 +97,8 @@ module "qod_release" {
 
   node_default_cpu    = var.node_default_cpu
   node_default_memory = var.node_default_memory
+
+  flightsql_tls_existing_secret = var.flightsql_tls_existing_secret
+  flightsql_tls_cert_key        = var.flightsql_tls_cert_key
+  flightsql_tls_key_key         = var.flightsql_tls_key_key
 }

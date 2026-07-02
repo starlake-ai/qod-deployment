@@ -109,6 +109,24 @@ variable "nlb_annotations" {
   }
 }
 
+variable "flightsql_tls_existing_secret" {
+  description = "Name of a pre-created Kubernetes Secret holding a CA-signed FlightSQL cert + key. Empty (default) keeps the manager's auto-generated self-signed cert. NOTE: requires chart support that mounts flightsql.tls.existingSecret; the chart declares these values but does not yet wire the volume mount, so this is inert until that lands."
+  type        = string
+  default     = ""
+}
+
+variable "flightsql_tls_cert_key" {
+  description = "Key within flightsql_tls_existing_secret holding the PEM cert chain (chart default: server-cert.pem). Ignored when flightsql_tls_existing_secret is empty."
+  type        = string
+  default     = "server-cert.pem"
+}
+
+variable "flightsql_tls_key_key" {
+  description = "Key within flightsql_tls_existing_secret holding the PEM private key (chart default: server-key.pem). Ignored when flightsql_tls_existing_secret is empty."
+  type        = string
+  default     = "server-key.pem"
+}
+
 variable "node_default_cpu" {
   description = "LimitRange default CPU request injected into requestless Quack node pods"
   type        = string
