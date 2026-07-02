@@ -103,8 +103,14 @@ set it to `false` to keep one.
 - **Exposure:** both NLBs are internet-facing and open to `0.0.0.0/0` by design;
   front them with your own controls for real use. Only the EKS API endpoint is
   locked to `operator_cidr`.
-- **TLS:** REST/UI is plain HTTP; FlightSQL is self-signed. Mounting a CA cert
-  via `flightsql.tls.existingSecret` is a follow-up.
+- **TLS:** REST/UI is plain HTTP; FlightSQL is TLS with a self-signed cert by
+  default (clients connect with verification disabled). To serve a CA-signed
+  cert instead, pre-create a Secret in the release namespace and set
+  `flightsql_tls_existing_secret` (plus `flightsql_tls_cert_key` /
+  `flightsql_tls_key_key` to override the key names). Empty keeps the
+  self-signed cert. **Caveat:** the chart declares `flightsql.tls.existingSecret`
+  but does not yet mount it, so this pass-through is inert until that chart
+  wiring lands (tracked as an app-repo follow-up).
 - **State:** local and gitignored; it holds generated secrets. Migrate to an S3
   backend for team use.
 - **Single manager:** `replicaCount = 1` by design (no active-active yet).
