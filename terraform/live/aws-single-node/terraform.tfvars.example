@@ -10,6 +10,13 @@ ssh_public_key = "ssh-ed25519 AAAA... you@example.com"
 # admin_username    = "admin@localhost.local,admin"  # comma-separated for multiple
 # admin_password    = "choose-a-strong-one"          # empty = auto-generate; defaults to "admin"
 
+# --- Metrics sink (optional CloudWatch) --------------------------------------
+# Default "prometheus" exposes /metrics. Set "aws" to push to CloudWatch; that
+# attaches an EC2 instance profile granting the box cloudwatch:PutMetricData.
+# metrics_sink          = "prometheus"       # prometheus | aws | azure | gcp | none
+# metrics_aws_namespace = "quack-on-demand"  # CloudWatch namespace when sink=aws
+# metrics_aws_step_sec  = 60                 # publish interval seconds when sink=aws
+
 # --- Storage -----------------------------------------------------------------
 # Where DuckLake parquet data lives:
 #   "nvme" (default) - local instance-store NVMe (fast, EPHEMERAL: lost on

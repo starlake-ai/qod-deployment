@@ -93,6 +93,28 @@ variable "admin_password" {
   default     = ""
 }
 
+variable "metrics_sink" {
+  description = "Manager metrics sink: prometheus | aws | azure | gcp | none. Default prometheus exposes /metrics. Set 'aws' to push to CloudWatch; that also provisions an IRSA role granting the manager cloudwatch:PutMetricData."
+  type        = string
+  default     = "prometheus"
+  validation {
+    condition     = contains(["prometheus", "aws", "azure", "gcp", "none"], var.metrics_sink)
+    error_message = "metrics_sink must be one of: prometheus, aws, azure, gcp, none."
+  }
+}
+
+variable "metrics_aws_namespace" {
+  description = "CloudWatch namespace when metrics_sink=aws. Ignored otherwise."
+  type        = string
+  default     = "quack-on-demand"
+}
+
+variable "metrics_aws_step_sec" {
+  description = "CloudWatch publish interval (seconds) when metrics_sink=aws. Ignored otherwise."
+  type        = number
+  default     = 60
+}
+
 variable "flightsql_tls_existing_secret" {
   description = "Opt-in: name of a pre-created Kubernetes Secret (in the release namespace) holding a CA-signed FlightSQL cert + key. Empty (default) keeps the self-signed cert. Requires chart support that mounts flightsql.tls.existingSecret (not yet wired), so this is inert until that lands."
   type        = string

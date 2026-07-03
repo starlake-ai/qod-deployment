@@ -111,6 +111,12 @@ set it to `false` to keep one.
   self-signed cert. **Caveat:** the chart declares `flightsql.tls.existingSecret`
   but does not yet mount it, so this pass-through is inert until that chart
   wiring lands (tracked as an app-repo follow-up).
+- **Metrics:** defaults to Prometheus (`/metrics` on the REST service). To push
+  to CloudWatch instead, set `metrics_sink = "aws"` (optionally
+  `metrics_aws_namespace` / `metrics_aws_step_sec`). That provisions an IRSA role
+  granting the manager ServiceAccount `cloudwatch:PutMetricData` and binds it via
+  the `eks.amazonaws.com/role-arn` annotation. One sink at a time: with `aws` the
+  Prometheus `/metrics` endpoint is disabled. Off by default (no IAM created).
 - **State:** local and gitignored; it holds generated secrets. Migrate to an S3
   backend for team use.
 - **Single manager:** `replicaCount = 1` by design (no active-active yet).

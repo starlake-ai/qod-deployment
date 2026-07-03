@@ -78,8 +78,16 @@ resource "helm_release" "this" {
     quackNode = {
       image = var.node_image
     }
-    serviceAccount = { create = true }
-    rbac           = { create = true }
+    serviceAccount = {
+      create = true
+      name   = var.service_account_name
+      # IRSA: annotate the manager SA so its pods assume the CloudWatch role.
+      # Empty role arn => no annotation (default credential chain / no push).
+      annotations = var.service_account_role_arn != "" ? {
+        "eks.amazonaws.com/role-arn" = var.service_account_role_arn
+      } : {}
+    }
+    rbac = { create = true }
     service = {
       rest = {
         type        = "LoadBalancer"
@@ -135,7 +143,15 @@ resource "helm_release" "this" {
         } : {}
       )
     }
-    metrics = { sink = "prometheus" }
+    metrics = { sink = var.metrics_sink }
+
+    # CloudWatch tuning is passed through the chart's generic env map (the
+    # configmap only wires QOD_METRICS_SINK directly). Only inject when the
+    # aws sink is active so other sinks stay clean.
+    env = var.metrics_sink == "aws" ? {
+      QOD_METRICS_AWS_NAMESPACE = var.metrics_aws_namespace
+      QOD_METRICS_AWS_STEP_SEC  = tostring(var.metrics_aws_step_sec)
+    } : {}
   })]
 
   depends_on = [

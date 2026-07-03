@@ -102,6 +102,13 @@ QOD_API_KEY=${api_key}
 QOD_SESSION_JWT_SECRET=${session_jwt_secret}
 QOD_ADMIN_USERNAME=${admin_username}
 QOD_ADMIN_PASSWORD=${admin_password}
+%{ if metrics_sink != "prometheus" ~}
+QOD_METRICS_SINK=${metrics_sink}
+%{ endif ~}
+%{ if metrics_sink == "aws" ~}
+QOD_METRICS_AWS_NAMESPACE=${metrics_aws_namespace}
+QOD_METRICS_AWS_STEP_SEC=${metrics_aws_step_sec}
+%{ endif ~}
 EOF
 chmod 600 /etc/quack-on-demand.env
 

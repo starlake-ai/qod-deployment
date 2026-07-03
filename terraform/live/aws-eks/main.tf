@@ -3,6 +3,60 @@ locals {
   admin_password = var.admin_password != "" ? var.admin_password : random_password.admin.result
   # The app repo is a sibling of this repo; the chart lives inside it.
   chart_path = var.chart_path != "" ? var.chart_path : abspath("${path.root}/../../../../quack-on-demand/charts/quack-on-demand")
+
+  # Deterministic namespace + ServiceAccount name so the IRSA trust policy can
+  # target the exact manager SA. Kept in locals because both the release module
+  # and the IRSA trust condition below must agree.
+  qod_namespace = "quack-on-demand"
+  qod_sa_name   = "${local.name}-manager"
+
+  # CloudWatch metrics are opt-in: only the "aws" sink needs an IRSA role that
+  # can PutMetricData. Everything below is count-gated on this.
+  cloudwatch_enabled = var.metrics_sink == "aws"
+}
+
+# ---- IRSA role for the manager to push CloudWatch metrics (opt-in) ---------
+data "aws_iam_policy_document" "cw_assume" {
+  count = local.cloudwatch_enabled ? 1 : 0
+
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [module.eks.oidc_provider_arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${module.eks.oidc_provider_url}:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "${module.eks.oidc_provider_url}:sub"
+      values   = ["system:serviceaccount:${local.qod_namespace}:${local.qod_sa_name}"]
+    }
+  }
+}
+
+resource "aws_iam_role" "cloudwatch" {
+  count              = local.cloudwatch_enabled ? 1 : 0
+  name               = "${local.name}-manager-cloudwatch"
+  assume_role_policy = data.aws_iam_policy_document.cw_assume[0].json
+}
+
+resource "aws_iam_role_policy" "cloudwatch" {
+  count = local.cloudwatch_enabled ? 1 : 0
+  name  = "cloudwatch-put-metric-data"
+  role  = aws_iam_role.cloudwatch[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "cloudwatch:PutMetricData"
+      Resource = "*"
+    }]
+  })
 }
 
 module "network" {
@@ -77,6 +131,7 @@ resource "random_password" "admin" {
 module "qod_release" {
   source = "../../modules/aws/qod-release"
 
+  namespace         = local.qod_namespace
   chart_path        = local.chart_path
   manager_image_tag = var.manager_image_tag
   node_image        = var.node_image
@@ -101,4 +156,10 @@ module "qod_release" {
   flightsql_tls_existing_secret = var.flightsql_tls_existing_secret
   flightsql_tls_cert_key        = var.flightsql_tls_cert_key
   flightsql_tls_key_key         = var.flightsql_tls_key_key
+
+  metrics_sink             = var.metrics_sink
+  metrics_aws_namespace    = var.metrics_aws_namespace
+  metrics_aws_step_sec     = var.metrics_aws_step_sec
+  service_account_name     = local.qod_sa_name
+  service_account_role_arn = local.cloudwatch_enabled ? aws_iam_role.cloudwatch[0].arn : ""
 }

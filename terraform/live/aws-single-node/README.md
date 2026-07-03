@@ -358,6 +358,12 @@ instance's NVMe for the dataset **plus** spill headroom.
 - **TLS:** REST/UI on :20900 is plain HTTP. Only the FlightSQL edge on :31338 carries
   TLS (self-signed by default; clients must disable cert verification). Mounting a
   CA-signed cert is a follow-up.
+- **Metrics:** defaults to Prometheus (`/metrics` on :20900). To push to CloudWatch
+  instead, set `metrics_sink = "aws"` (optionally `metrics_aws_namespace` /
+  `metrics_aws_step_sec`). That attaches an EC2 instance profile granting the box
+  `cloudwatch:PutMetricData` and sets `QOD_METRICS_SINK=aws` in the env file. One
+  sink at a time: with `aws` the Prometheus `/metrics` endpoint is disabled. Off by
+  default (no IAM created). Changing it recreates the instance (user-data change).
 - **State:** Terraform state is local (`terraform.tfstate`) and gitignored. Do not
   commit it; it contains generated secrets. Migrate to a remote backend (S3 +
   DynamoDB) for team use.

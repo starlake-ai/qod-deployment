@@ -16,6 +16,13 @@ operator_cidr = "203.0.113.10/32" # your.ip/32 - reaches the EKS API + the NLBs 
 # node_default_cpu    = "3"                 # LimitRange default request per node pod
 # node_default_memory = "32Gi"
 
+# --- Metrics sink (optional CloudWatch) ---
+# Default "prometheus" exposes /metrics. Set "aws" to push to CloudWatch; that
+# provisions an IRSA role granting the manager cloudwatch:PutMetricData.
+# metrics_sink          = "prometheus"       # prometheus | aws | azure | gcp | none
+# metrics_aws_namespace = "quack-on-demand"  # CloudWatch namespace when sink=aws
+# metrics_aws_step_sec  = 60                 # publish interval seconds when sink=aws
+
 # --- FlightSQL edge TLS (optional CA-signed cert) ---
 # Default: TLS on with a self-signed cert (clients connect with verification off).
 # To serve a CA-signed cert instead, pre-create a Secret in the release namespace,

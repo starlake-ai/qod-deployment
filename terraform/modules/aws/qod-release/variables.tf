@@ -127,6 +127,40 @@ variable "flightsql_tls_key_key" {
   default     = "server-key.pem"
 }
 
+variable "metrics_sink" {
+  description = "Manager metrics sink: prometheus | aws | azure | gcp | none. Default prometheus exposes /metrics; aws pushes to CloudWatch (requires service_account_role_arn for IRSA)."
+  type        = string
+  default     = "prometheus"
+  validation {
+    condition     = contains(["prometheus", "aws", "azure", "gcp", "none"], var.metrics_sink)
+    error_message = "metrics_sink must be one of: prometheus, aws, azure, gcp, none."
+  }
+}
+
+variable "metrics_aws_namespace" {
+  description = "CloudWatch namespace when metrics_sink=aws (QOD_METRICS_AWS_NAMESPACE). Ignored for other sinks."
+  type        = string
+  default     = "quack-on-demand"
+}
+
+variable "metrics_aws_step_sec" {
+  description = "CloudWatch publish interval in seconds when metrics_sink=aws (QOD_METRICS_AWS_STEP_SEC). Ignored for other sinks."
+  type        = number
+  default     = 60
+}
+
+variable "service_account_name" {
+  description = "Explicit name for the manager ServiceAccount. Set a fixed value so an IRSA trust policy can target it deterministically. Empty lets the chart default to the release fullname."
+  type        = string
+  default     = ""
+}
+
+variable "service_account_role_arn" {
+  description = "IAM role ARN to bind to the manager ServiceAccount via the eks.amazonaws.com/role-arn annotation (IRSA). Empty (default) adds no annotation. Set this to a role granting cloudwatch:PutMetricData when metrics_sink=aws."
+  type        = string
+  default     = ""
+}
+
 variable "node_default_cpu" {
   description = "LimitRange default CPU request injected into requestless Quack node pods"
   type        = string

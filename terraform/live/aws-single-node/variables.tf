@@ -16,6 +16,28 @@ variable "name_prefix" {
   default     = "qod"
 }
 
+variable "metrics_sink" {
+  description = "Manager metrics sink: prometheus | aws | azure | gcp | none. Default prometheus exposes /metrics. Set 'aws' to push to CloudWatch; that also attaches an EC2 instance profile granting cloudwatch:PutMetricData."
+  type        = string
+  default     = "prometheus"
+  validation {
+    condition     = contains(["prometheus", "aws", "azure", "gcp", "none"], var.metrics_sink)
+    error_message = "metrics_sink must be one of: prometheus, aws, azure, gcp, none."
+  }
+}
+
+variable "metrics_aws_namespace" {
+  description = "CloudWatch namespace when metrics_sink=aws. Ignored otherwise."
+  type        = string
+  default     = "quack-on-demand"
+}
+
+variable "metrics_aws_step_sec" {
+  description = "CloudWatch publish interval (seconds) when metrics_sink=aws. Ignored otherwise."
+  type        = number
+  default     = 60
+}
+
 variable "operator_cidr" {
   description = "CIDR allowed to reach SSH (22). Set to your.ip/32."
   type        = string

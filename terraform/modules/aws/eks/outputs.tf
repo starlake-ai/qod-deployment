@@ -22,3 +22,9 @@ output "node_security_group_id" {
 output "oidc_provider_arn" {
   value = aws_iam_openid_connect_provider.this.arn
 }
+
+# Issuer host+path without the https:// scheme; used as the prefix for IRSA
+# trust-policy condition keys (e.g. "<url>:sub", "<url>:aud").
+output "oidc_provider_url" {
+  value = replace(aws_iam_openid_connect_provider.this.url, "https://", "")
+}
