@@ -2,10 +2,12 @@
 
 Deploy the published `starlakeai/quack-on-demand` manager on an existing
 [Coolify](https://coolify.io) host as a self-contained Docker Compose
-resource: bundled Postgres + bundled SeaweedFS (S3), on Coolify-managed
-named volumes. The stack comes up as a **full working demo by default** -
-the `acme` (TPC-H) and `globex` (TPC-DS) tenants are seeded at scale
-factor 1, so the UI and FlightSQL are immediately queryable.
+resource: bundled Postgres for the catalog, tenant parquet on a disk-backed
+volume (optionally on bundled SeaweedFS S3 - see "Storage backend"). The
+stack comes up as a **working minimal demo by default** - one tenant `acme`
+seeded with TPC-H at scale factor 1, so the UI and FlightSQL are immediately
+queryable. The full two-tenant demo (acme + globex, federation) is one env
+var away.
 
 REST/UI (`:20900`) is plain HTTP and rides Coolify's Traefik with automatic
 Let's Encrypt HTTPS. The one non-trivial part is **FlightSQL** (`:31338`),
@@ -58,7 +60,7 @@ Variables. For a quick private trial you can skip this and use the defaults.
 # Run locally; copy each line into Coolify > your resource > Environment Variables
 printf 'PG_PASSWORD=%s\n'              "$(openssl rand -base64 24)"
 printf 'ADMIN_PASSWORD=%s\n'           "$(openssl rand -base64 24)"
-printf 'QOD_S3_SECRET_ACCESS_KEY=%s\n' "$(openssl rand -base64 24)"
+printf 'QOD_S3_SECRET_ACCESS_KEY=%s\n' "$(openssl rand -base64 24)"   # only used with COMPOSE_PROFILES=seaweedfs
 printf 'API_KEY=%s\n'                  "$(openssl rand -hex 32)"
 ```
 
@@ -67,14 +69,37 @@ secrets, just omit them from the Environment Variables in each approach.)
 
 ### Demo seeding knobs (apply to every approach)
 
-Add any of these to Environment Variables to change the default full demo:
+Add any of these to Environment Variables to change the default minimal demo:
 
-- `QOD_BOOTSTRAP_YAML=classpath:bootstrap-demo.yaml` (default) creates the
-  demo tenants + RBAC. Set it empty to boot a clean, tenant-less manager.
-- `LOAD_TPC=1` (default) sets the scale factor for **both** benchmarks.
-  `LOAD_TPC=0` skips auto-loading data (tenant structure still created).
-- `LOAD_TPCH` / `LOAD_TPCDS` override one benchmark; set either to `0` to
-  skip just that one.
+- `QOD_BOOTSTRAP_YAML=classpath:bootstrap-demo-minimal.yaml` (default) creates
+  one tenant (`acme`), one pool (`bi`), one dual node - the single-database
+  shape. Needs image 0.3.7+. For the full two-tenant demo (acme + globex,
+  three pools, federation) set it to `classpath:bootstrap-demo.yaml` and pair
+  it with `LOAD_TPCDS=1`. Set it empty to boot a clean, tenant-less manager.
+- `LOAD_TPCH=1` (default) seeds TPC-H at that scale factor into `acme`;
+  `LOAD_TPCDS=0` (default) skips TPC-DS data (the minimal manifest has no
+  `globex` tenant to serve it).
+- `LOAD_TPC=N` is the legacy single knob for both benchmarks; the
+  per-benchmark vars above override it.
+
+### Storage backend (apply to every approach)
+
+By default tenant parquet lands on the disk-backed `ducklake` volume - no
+extra services. Knobs (all in `.env.example`):
+
+- `DUCKLAKE_VOLUME=ducklake` (default) keeps a Coolify-managed named volume.
+  Set an absolute host path instead (e.g. `/mnt/data/ducklake`, a mounted
+  disk on the Coolify server) to bind-mount that disk into the stack.
+- To use the bundled SeaweedFS S3 instead of a disk, set both:
+  ```
+  COMPOSE_PROFILES=seaweedfs
+  DUCKLAKE_ROOT=s3://ducklake
+  ```
+  (`s3://<S3_BUCKET>` if you changed the bucket name.)
+
+Pick the backend before the first deploy: DuckLake stores absolute data
+paths in the catalog, so switching later requires wiping the Postgres and
+data volumes and re-seeding.
 
 ## Option 1: Direct (start here)
 
@@ -99,13 +124,13 @@ REST/UI still gets Coolify's managed HTTPS.
    ```bash
    sudo ufw allow 31338/tcp        # host firewall; ALSO open :31338 in your cloud security group
    ```
-4. **(Coolify UI)** Click **Deploy**. First boot bootstraps the acme/globex
-   tenants and loads TPC-H + TPC-DS (SF=1); the seeders are idempotent, so a
+4. **(Coolify UI)** Click **Deploy**. First boot bootstraps the `acme`
+   tenant and loads TPC-H (SF=1); the seeders are idempotent, so a
    re-deploy skips already-loaded data.
 5. Point your browser at the admin UI: `https://<QUACK_UI_FQDN>` (or the domain
    Coolify generated for the resource, shown on its page). Log in with username
    `admin` (from `ADMIN_USERNAME`) and your `ADMIN_PASSWORD` (default `admin`).
-   You should see the seeded `acme` and `globex` tenants.
+   You should see the seeded `acme` tenant.
 6. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
    export FLIGHT_URI="grpc+tls://<host>:31338"   # <host> = public IP/DNS of the server this resource runs on
@@ -142,7 +167,7 @@ open.
 6. Point your browser at the admin UI: `https://<QUACK_UI_FQDN>` (or the domain
    Coolify generated for the resource, shown on its page). Log in with username
    `admin` (from `ADMIN_USERNAME`) and your `ADMIN_PASSWORD` (default `admin`).
-   You should see the seeded `acme` and `globex` tenants.
+   You should see the seeded `acme` tenant.
 7. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
    export FLIGHT_URI="grpc+tls://flight.example.com:443"
@@ -181,7 +206,7 @@ needs a one-time edit to Coolify's proxy.
 6. Point your browser at the admin UI: `https://<QUACK_UI_FQDN>` (or the domain
    Coolify generated for the resource, shown on its page). Log in with username
    `admin` (from `ADMIN_USERNAME`) and your `ADMIN_PASSWORD` (default `admin`).
-   You should see the seeded `acme` and `globex` tenants.
+   You should see the seeded `acme` tenant.
 7. Smoke test - set these, then run the script under "FlightSQL smoke test":
    ```bash
    export FLIGHT_URI="grpc+tls://flight.example.com:31338"
@@ -191,7 +216,10 @@ needs a one-time edit to Coolify's proxy.
 ## FlightSQL smoke test
 
 After deploying, verify both the proxy path and the seeded demo data. This
-uses Python with the ADBC FlightSQL driver:
+uses Python with the ADBC FlightSQL driver. The edge authenticates every
+connection from gRPC call headers: `tenant` + `pool` scope it to one
+tenant's pool, and `superuser: true` lets the system `admin` user
+authenticate against the global realm while targeting that pool.
 
 ```bash
 pip install adbc-driver-flightsql pyarrow
@@ -203,23 +231,31 @@ from adbc_driver_flightsql import dbapi, DatabaseOptions
 
 # Direct/Passthrough: grpc+tls://<host>:31338   |   Offload: grpc+tls://<FLIGHT_FQDN>:443
 URI = os.environ["FLIGHT_URI"]
+hdr = DatabaseOptions.RPC_CALL_HEADER_PREFIX.value
 conn = dbapi.connect(
     URI,
     db_kwargs={
         "username": "admin",
         "password": os.environ.get("ADMIN_PASSWORD", "admin"),
+        hdr + "tenant": "acme",
+        hdr + "pool": "bi",
+        hdr + "superuser": "true",
         # self-signed (Direct/Passthrough): skip server cert verification
         DatabaseOptions.TLS_SKIP_VERIFY.value: "true",
     },
+    autocommit=True,
 )
 cur = conn.cursor()
 cur.execute("SELECT count(*) FROM acme_tpch.tpch1.lineitem")
 print("TPC-H lineitem rows:", cur.fetchone()[0])        # ~6,001,215 at SF=1
-cur.execute("SELECT count(*) FROM globex_tpcds.tpcds1.store_sales")
-print("TPC-DS store_sales rows:", cur.fetchone()[0])    # ~2,880,404 at SF=1
+conn.close()
 ```
 
-A non-zero count on both confirms the proxy path AND the auto-loaded data.
+A non-zero count confirms the proxy path AND the auto-loaded data. With the
+full demo (`classpath:bootstrap-demo.yaml` + `LOAD_TPCDS=1`), repeat with a
+second connection scoped to `tenant: globex` / `pool: bi` and query
+`globex_tpcds.tpcds1.store_sales` (~2,880,404 rows at SF=1) - a connection
+only sees the catalogs of the tenant-db behind its pool.
 
 ## Verification before a live deploy (offline)
 
@@ -236,12 +272,14 @@ Let's Encrypt) is an operator action and is not covered by these checks.
 
 ## Notes and limits
 
-- State lives on named volumes (`pgdata`, `seaweedfs`, `seaweedfs_config`,
-  `ducklake`, `certs`). Back these up; deleting them wipes the catalog and
-  data.
-- In-cluster S3 traffic to SeaweedFS is plaintext (`QOD_S3_USE_SSL=false`)
-  and never leaves the compose network.
-- TPC-DS structure is always created; its data loads by default too. Set
-  `LOAD_TPCDS=0` to skip just the TPC-DS data.
+- State lives on named volumes: `pgdata`, `ducklake` (or your
+  `DUCKLAKE_VOLUME` host path), `certs`, plus `seaweedfs` +
+  `seaweedfs_config` when the seaweedfs profile is on. Back these up;
+  deleting them wipes the catalog and data.
+- With `COMPOSE_PROFILES=seaweedfs`, in-cluster S3 traffic to SeaweedFS is
+  plaintext (`QOD_S3_USE_SSL=false`) and never leaves the compose network.
+- The `tpcds-seed` container always runs; at `LOAD_TPCDS=0` (the minimal
+  default) it only creates the empty `globex_tpcds` structure, which the
+  minimal manifest leaves unserved.
 - Single manager process (no HA/autoscaling). Observability profile,
   external managed Postgres/S3, and OIDC are out of scope for this guide.
