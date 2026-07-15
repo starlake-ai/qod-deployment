@@ -21,8 +21,13 @@ services:
       timeout: 3s
       retries: 20
 
+  # The three seaweedfs* services live behind the `seaweedfs` compose profile
+  # and are OFF by default: parquet lands on the disk-backed DuckLake volume.
+  # Opt in to the bundled S3 stack with COMPOSE_PROFILES=seaweedfs plus
+  # DUCKLAKE_ROOT=s3://<bucket> (see .env.example "Storage backend").
   seaweedfs-config:
     image: alpine:3
+    profiles: ["seaweedfs"]
     environment:
       S3_ACCESS_KEY_ID: ${QOD_S3_ACCESS_KEY_ID:-quack}
       S3_SECRET_ACCESS_KEY: ${QOD_S3_SECRET_ACCESS_KEY:-quackquack}
@@ -50,6 +55,7 @@ services:
 
   seaweedfs:
     image: chrislusf/seaweedfs:latest
+    profiles: ["seaweedfs"]
     restart: unless-stopped
     depends_on:
       seaweedfs-config:
@@ -70,6 +76,7 @@ services:
 
   seaweedfs-init:
     image: chrislusf/seaweedfs:latest
+    profiles: ["seaweedfs"]
     depends_on:
       seaweedfs:
         condition: service_healthy
@@ -91,8 +98,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # required: false -> ignored when the seaweedfs profile is off (disk mode).
       seaweedfs-init:
         condition: service_completed_successfully
+        required: false
     environment:
       # REST/UI via Coolify Traefik + Let's Encrypt. Set QUACK_UI_FQDN in
       # Coolify (or leave blank for a generated domain).
@@ -103,8 +112,11 @@ services:
       QOD_PG_PASSWORD: ${PG_PASSWORD:-azizam}
       QOD_PG_DBNAME: ${PG_DBNAME:-qod}
       QOD_PG_SCHEMA: ${PG_SCHEMA:-main}
-      QOD_DUCKLAKE_DATA_PATH: s3://${S3_BUCKET:-ducklake}/qod
-      QOD_BOOTSTRAP_YAML: ${QOD_BOOTSTRAP_YAML:-classpath:bootstrap-demo.yaml}
+      # DUCKLAKE_ROOT picks the storage backend: /app/ducklake (disk-backed
+      # volume, the default) or s3://<bucket> (bundled SeaweedFS - also set
+      # COMPOSE_PROFILES=seaweedfs).
+      QOD_DUCKLAKE_DATA_PATH: ${DUCKLAKE_ROOT:-/app/ducklake}/qod
+      QOD_BOOTSTRAP_YAML: ${QOD_BOOTSTRAP_YAML:-classpath:bootstrap-demo-minimal.yaml}
       QOD_AUTH_DB_ENABLED: ${AUTH:-true}
       QOD_ADMIN_USERNAME: ${ADMIN_USERNAME:-admin@localhost.local,admin}
       QOD_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
@@ -126,10 +138,14 @@ services:
       - net.ipv6.conf.all.disable_ipv6=1
       - net.ipv6.conf.default.disable_ipv6=1
     volumes:
-      - ducklake:/app/ducklake
+      # DUCKLAKE_VOLUME: named volume (default) or an absolute host path to a
+      # mounted disk (e.g. /mnt/data/ducklake) for a bind mount.
+      - ${DUCKLAKE_VOLUME:-ducklake}:/app/ducklake
       - certs:/app/certs
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://localhost:20900/health || exit 1"]
+      # wget, not curl: the runtime image purges curl after build (Dockerfile
+      # `apt-get purge curl`), but keeps wget from the Ubuntu base.
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:20900/health >/dev/null || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 30
@@ -148,7 +164,7 @@ services:
       PG_PASS: ${PG_PASSWORD:-azizam}
       DB_NAME: acme_tpch
       SCHEMA_NAME: tpch1
-      DATA_PATH: s3://${S3_BUCKET:-ducklake}/acme_tpch
+      DATA_PATH: ${DUCKLAKE_ROOT:-/app/ducklake}/acme_tpch
       TEMP_DIR: /app/ducklake/.tmp
       SF: ${LOAD_TPCH:-${LOAD_TPC:-1}}
       QOD_S3_ENDPOINT: seaweedfs:8333
@@ -157,6 +173,14 @@ services:
       QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
       QOD_S3_URL_STYLE: path
       QOD_S3_USE_SSL: "false"
+    # Share the manager's DuckLake volume: in disk mode the loader MUST write
+    # into the same /app/ducklake the manager reads (paths are stored verbatim
+    # in the catalog); in S3 mode only the .tmp spill dir lands here.
+    volumes:
+      - ${DUCKLAKE_VOLUME:-ducklake}:/app/ducklake
+    # The image ENTRYPOINT launches the manager JVM and treats `command` as
+    # program arguments, so override it to run the loader script directly.
+    entrypoint: ["/usr/bin/tini", "--"]
     command: ["/app/scripts/load-tpch-dbgen.sh"]
 
   tpcds-seed:
@@ -172,7 +196,7 @@ services:
       PG_PASS: ${PG_PASSWORD:-azizam}
       DB_NAME: globex_tpcds
       SCHEMA_NAME: tpcds1
-      DATA_PATH: s3://${S3_BUCKET:-ducklake}/globex_tpcds
+      DATA_PATH: ${DUCKLAKE_ROOT:-/app/ducklake}/globex_tpcds
       TEMP_DIR: /app/ducklake/.tmp
       SF: ${LOAD_TPCDS:-${LOAD_TPC:-1}}
       QOD_S3_ENDPOINT: seaweedfs:8333
@@ -181,6 +205,12 @@ services:
       QOD_S3_REGION: ${QOD_S3_REGION:-us-east-1}
       QOD_S3_URL_STYLE: path
       QOD_S3_USE_SSL: "false"
+    # Share the manager's DuckLake volume (see tpch-seed).
+    volumes:
+      - ${DUCKLAKE_VOLUME:-ducklake}:/app/ducklake
+    # The image ENTRYPOINT launches the manager JVM and treats `command` as
+    # program arguments, so override it to run the loader script directly.
+    entrypoint: ["/usr/bin/tini", "--"]
     command: ["/app/scripts/load-tpcds-dbgen.sh"]
 
 volumes:
