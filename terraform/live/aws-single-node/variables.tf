@@ -76,9 +76,9 @@ variable "db_skip_final_snapshot" {
 }
 
 variable "qod_version" {
-  description = "quack-on-demand release to download from Maven Central"
+  description = "quack-on-demand release to download from GitHub releases: an exact version (e.g. \"0.6.0\"), \"latest\" (newest GitHub release), or the run-jar.sh passthrough modes \"BUILD\" / \"LOCAL\""
   type        = string
-  default     = "0.3.2-SNAPSHOT"
+  default     = "latest"
 }
 
 variable "qod_repo_url" {
