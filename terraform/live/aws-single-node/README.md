@@ -3,8 +3,8 @@
 Provisions **one EC2 instance** that runs the quack-on-demand manager jar
 (`LocalQuackBackend` — quack nodes run as on-box child processes), backed by a
 managed **RDS PostgreSQL** (DuckLake catalog + `qodstate_*` control plane) and an
-**S3** bucket (DuckLake data). The jar is downloaded from Maven Central on first
-boot; nothing is built on the box.
+**S3** bucket (DuckLake data). The jar is downloaded from the app repo's GitHub
+releases on first boot (sha256-verified); nothing is built on the box.
 
 ## What gets created
 
@@ -75,7 +75,7 @@ ssh_public_key = "ssh-ed25519 AAAA... qod-aws"
 # aws_profile       = "my-profile"   # if you use a named AWS profile
 # instance_type     = "t3.large"
 # db_instance_class = "db.t3.medium"
-# qod_version       = "0.3.4"         # quack-on-demand release pulled from Maven Central
+# qod_version       = "0.6.0"         # quack-on-demand GitHub release (or "latest")
 ```
 
 > `terraform.tfvars` holds your IP + public key and is **gitignored** — it is never committed.
@@ -101,8 +101,9 @@ ssh -i ~/.ssh/qod-aws ubuntu@"$IP" 'sudo cloud-init status --wait'
 ```
 
 First boot takes a few minutes: apt installs Java 21 + the postgres client, the app
-repo is cloned, then `run-jar.sh` self-installs the DuckDB CLI + `libduckdb` (ABI-matched
-to the manager), downloads the manager jar from Maven Central, and runs Liquibase.
+repo is cloned, the manager jar is downloaded from GitHub releases (sha256-verified)
+into `distrib/`, then `run-jar.sh` self-installs the DuckDB CLI + `libduckdb`
+(ABI-matched to the manager) and runs Liquibase.
 
 ## Step 6 — Verify the service
 

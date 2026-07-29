@@ -38,6 +38,42 @@ mkdir -p "$${QOD_HOME}" /var/lib/quack-on-demand
 git clone --depth 1 "${qod_repo_url}" "$${QOD_HOME}"
 chown -R "$${QOD_USER}:$${QOD_USER}" "$${QOD_HOME}" /var/lib/quack-on-demand
 
+# --- Release jar (GitHub releases) -------------------------------------------
+# Jars moved off Maven Central after 0.4.0; releases are now GitHub release
+# assets. run-jar.sh still only knows Central (and would silently fall back to
+# an sbt source build of main), so fetch the requested release into distrib/
+# here and run it with QOD_VERSION=LOCAL (newest distrib/ jar as-is: no Central
+# lookup, no build fallback).
+QOD_RUN_MODE=LOCAL
+VERSION="${qod_version}"
+case "$${VERSION}" in
+  BUILD|LOCAL)
+    QOD_RUN_MODE="$${VERSION}" # passthrough: source build / pre-seeded distrib jar
+    ;;
+  *)
+    OWNER_REPO="$(echo "${qod_repo_url}" | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
+    if [ "$${VERSION}" = "latest" ]; then
+      VERSION="$(curl -fsSL "https://api.github.com/repos/$${OWNER_REPO}/releases/latest" \
+        | grep -o '"tag_name": *"[^"]*"' | head -n1 | cut -d'"' -f4)"
+      VERSION="$${VERSION#v}"
+    fi
+    ASSET="quack-on-demand-assembly-$${VERSION}.jar"
+    BASE="https://github.com/$${OWNER_REPO}/releases/download/v$${VERSION}"
+    mkdir -p "$${QOD_HOME}/distrib"
+    # Resume loop, not --retry: the jar is ~300 MB and curl's --retry restarts
+    # from byte 0 on each attempt (and skips exit 18 "partial file" entirely),
+    # while -C - picks up where the previous attempt died.
+    for attempt in 1 2 3 4 5; do
+      curl -fSL -C - -o "$${QOD_HOME}/distrib/$${ASSET}" "$${BASE}/$${ASSET}" && break
+      [ "$${attempt}" -eq 5 ] && { echo "ERROR: failed to download $${BASE}/$${ASSET}" >&2; exit 1; }
+      sleep 5
+    done
+    curl -fsSL --retry 3 -o "$${QOD_HOME}/distrib/$${ASSET}.sha256" "$${BASE}/$${ASSET}.sha256"
+    (cd "$${QOD_HOME}/distrib" && sha256sum -c "$${ASSET}.sha256")
+    chown -R "$${QOD_USER}:$${QOD_USER}" "$${QOD_HOME}/distrib"
+    ;;
+esac
+
 # --- Local NVMe instance-store for scratch / spill --------------------------
 # DuckDB spills dbgen() and large queries to its temp_directory; put that, the
 # spawned-node spill, and the jar cache on fast ephemeral instance-store NVMe
@@ -78,7 +114,7 @@ chown -h "$${QOD_USER}:$${QOD_USER}" "$${QOD_HOME}/.tmp"
 
 # --- Env file --------------------------------------------------------------
 cat > /etc/quack-on-demand.env <<EOF
-QOD_VERSION=${qod_version}
+QOD_VERSION=$${QOD_RUN_MODE}
 JAR_CACHE_DIR=$${SCRATCH}/cache
 TEMP_DIR=$${SCRATCH}/duckdb-tmp
 QOD_PG_HOST=${pg_host}

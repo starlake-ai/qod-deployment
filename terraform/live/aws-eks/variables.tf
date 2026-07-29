@@ -76,7 +76,7 @@ variable "manager_image_tag" {
 }
 
 variable "node_image" {
-  description = "Pinned Quack node image (repository:tag). No 0.1.0 node release exists yet; override for a reproducible tag."
+  description = "Pinned Quack node image (repository:tag or repository:tag@digest). Node release tags stopped at 0.3.8; snapshot tags are mutable, so pin a digest for reproducibility."
   type        = string
   default     = "starlakeai/quack-on-demand-node:latest-snapshot"
 }
