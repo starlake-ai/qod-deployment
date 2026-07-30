@@ -102,4 +102,6 @@ module "qod_release" {
   flightsql_tls_existing_secret = var.flightsql_tls_existing_secret
   flightsql_tls_cert_key        = var.flightsql_tls_cert_key
   flightsql_tls_key_key         = var.flightsql_tls_key_key
+
+  routing_cache_aware = var.routing_cache_aware
 }

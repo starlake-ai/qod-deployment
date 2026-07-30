@@ -128,3 +128,9 @@ variable "s3_access_logging" {
   type        = bool
   default     = false
 }
+
+variable "routing_cache_aware" {
+  description = "Toggle QoD cache-aware routing (false = least-loaded). Flipped by the benchmark campaign runner."
+  type        = bool
+  default     = true
+}

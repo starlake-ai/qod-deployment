@@ -78,6 +78,9 @@ resource "helm_release" "this" {
     quackNode = {
       image = var.node_image
     }
+    env = {
+      QOD_ROUTING_CACHE_AWARE = tostring(var.routing_cache_aware)
+    }
     serviceAccount = { create = true }
     rbac           = { create = true }
     service = {

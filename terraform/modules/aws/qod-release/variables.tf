@@ -138,3 +138,9 @@ variable "node_default_memory" {
   type        = string
   default     = "32Gi"
 }
+
+variable "routing_cache_aware" {
+  description = "QOD_ROUTING_CACHE_AWARE: true = directory-lite cache-aware routing (0.6.0 default), false = least-loaded. The benchmark A/B toggle."
+  type        = bool
+  default     = true
+}
