@@ -60,8 +60,9 @@ module "rds" {
 }
 
 module "s3" {
-  source = "../../modules/aws/s3"
-  name   = local.name
+  source         = "../../modules/aws/s3"
+  name           = local.name
+  access_logging = var.s3_access_logging
 }
 
 resource "random_password" "api_key" {

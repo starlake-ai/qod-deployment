@@ -38,3 +38,7 @@ output "api_key" {
   value       = random_password.api_key.result
   sensitive   = true
 }
+
+output "s3_logs_bucket" {
+  value = var.ducklake_storage == "s3" ? module.s3[0].logs_bucket : ""
+}
