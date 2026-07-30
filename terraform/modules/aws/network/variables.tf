@@ -17,3 +17,9 @@ variable "cluster_name" {
   type        = string
   default     = ""
 }
+
+variable "enable_s3_endpoint" {
+  description = "Attach a free S3 gateway VPC endpoint to all route tables so S3 traffic bypasses the NAT gateway."
+  type        = bool
+  default     = true
+}

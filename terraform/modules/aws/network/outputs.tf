@@ -9,3 +9,7 @@ output "public_subnet_ids" {
 output "private_subnet_ids" {
   value = aws_subnet.private[*].id
 }
+
+output "s3_endpoint_id" {
+  value = var.enable_s3_endpoint ? aws_vpc_endpoint.s3[0].id : ""
+}

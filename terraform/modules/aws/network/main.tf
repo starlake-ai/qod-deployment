@@ -92,3 +92,20 @@ resource "aws_route_table_association" "private" {
   subnet_id      = aws_subnet.private[count.index].id
   route_table_id = aws_route_table.private[0].id
 }
+
+# S3 gateway endpoint: free, and keeps S3 traffic off the NAT gateway
+# (per-GB cost + a ~5-10 Gbps ceiling that would confound any S3-heavy
+# workload, e.g. the DuckLake benchmark).
+data "aws_region" "current" {}
+
+resource "aws_vpc_endpoint" "s3" {
+  count             = var.enable_s3_endpoint ? 1 : 0
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${data.aws_region.current.name}.s3"
+  vpc_endpoint_type = "Gateway"
+  route_table_ids = concat(
+    [aws_route_table.public.id],
+    aws_route_table.private[*].id,
+  )
+  tags = { Name = "${var.name}-s3-endpoint" }
+}
