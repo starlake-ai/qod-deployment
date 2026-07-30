@@ -54,6 +54,10 @@ terraform output -raw api_key
 - **FlightSQL:** connect a client to `<flightsql-nlb>:31338` over TLS with
   verification **disabled** (self-signed edge cert).
 
+## Upgrades
+
+Upgrading an existing stack across the bench-infra changes: the next `terraform apply` adds the free S3 gateway endpoint and updates the Helm release (new QOD_ROUTING_CACHE_AWARE env var), which rolls the manager pod once. No behavior change at defaults; node pods and data are unaffected.
+
 ## Stress test (SF=100, 10 clients)
 
 Drive ~10 concurrent clients, then confirm the node pods spread rather than stack:
