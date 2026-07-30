@@ -32,9 +32,10 @@ module "rds" {
 # DuckLake parquet storage. Only provisioned when ducklake_storage = "s3";
 # with "nvme" (the default) data lives on the instance's local NVMe / root disk.
 module "s3" {
-  source = "../../modules/aws/s3"
-  count  = var.ducklake_storage == "s3" ? 1 : 0
-  name   = local.name
+  source         = "../../modules/aws/s3"
+  count          = var.ducklake_storage == "s3" ? 1 : 0
+  name           = local.name
+  access_logging = var.s3_access_logging
 }
 
 resource "random_password" "api_key" {

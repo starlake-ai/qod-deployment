@@ -106,11 +106,17 @@ variable "load_tpcds_scale" {
 }
 
 variable "ducklake_storage" {
-  description = "Where DuckLake parquet data lives: \"nvme\" (local instance-store/root-disk scratch — fast but EPHEMERAL, lost on stop/terminate/replace; suited to load-and-destroy stress tests) or \"s3\" (durable, network-backed)."
+  description = "Where DuckLake parquet data lives: \"nvme\" (local instance-store/root-disk scratch - fast but EPHEMERAL, lost on stop/terminate/replace; suited to load-and-destroy stress tests) or \"s3\" (durable, network-backed)."
   type        = string
   default     = "nvme"
   validation {
     condition     = contains(["nvme", "s3"], var.ducklake_storage)
     error_message = "ducklake_storage must be \"nvme\" or \"s3\"."
   }
+}
+
+variable "s3_access_logging" {
+  description = "Enable S3 server access logging on the DuckLake bucket (used by the benchmark harness)."
+  type        = bool
+  default     = false
 }

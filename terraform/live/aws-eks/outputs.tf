@@ -42,3 +42,7 @@ output "api_key" {
   value     = random_password.api_key.result
   sensitive = true
 }
+
+output "s3_logs_bucket" {
+  value = module.s3.logs_bucket
+}

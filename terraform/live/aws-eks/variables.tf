@@ -122,3 +122,9 @@ variable "node_default_memory" {
   type        = string
   default     = "32Gi"
 }
+
+variable "s3_access_logging" {
+  description = "Enable S3 server access logging on the DuckLake bucket (used by the benchmark harness)."
+  type        = bool
+  default     = false
+}
