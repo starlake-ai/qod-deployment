@@ -339,13 +339,21 @@ and mounts at `/mnt/nvme`. Reboots remount via `/etc/fstab` (instance-store
 survives reboots); **stop/start wipes instance-store**, so treat such a box as
 disposable.
 
-## First-boot seeding (`nuke_on_first_boot`, `load_tpch_scale`, `load_tpcds_scale`)
+## First-boot seeding (`nuke_on_first_boot`, `demo_profile`, `load_tpch_scale`, `load_tpcds_scale`)
 
 TPC-H and TPC-DS are **independent and optional**:
 
 - `load_tpch_scale = N` (>0) loads TPC-H into `acme/acme_tpch` at scale factor `N`.
 - `load_tpcds_scale = N` (>0) loads TPC-DS into `globex/globex_tpcds` at scale factor `N`.
 - `0` (the default) skips that benchmark; set either, both, or neither.
+
+`demo_profile` picks which bundled bootstrap manifest the seed imports
+(run-jar.sh `DEMO`). The default `"full"` creates tenants `acme` (pools `bi` +
+`etl`) and `globex`, 2 nodes per pool — 4 of those 6 nodes sit idle unless you
+drive them. `"minimal"` creates tenant `acme` only, one pool `bi` with a single
+dual node; use it for benchmark boxes so no idle pools compete for RAM and
+page cache. `"minimal"` has no `globex` tenant, so keep `load_tpcds_scale = 0`
+with it (run-jar.sh warns and skips the TPC-DS load otherwise).
 
 Seeding runs on the **first boot only** — a marker file at
 `/var/lib/quack-on-demand/.first-boot-done` prevents re-seeding on systemd
