@@ -154,6 +154,9 @@ if [ ! -e "$MARKER" ]; then
 %{ if nuke_on_first_boot ~}
   export NUKE=1
 %{ endif ~}
+%{ if demo_profile != "full" ~}
+  export DEMO=${demo_profile}
+%{ endif ~}
 %{ if load_tpch_scale > 0 ~}
   export LOAD_TPCH=${load_tpch_scale}
 %{ endif ~}

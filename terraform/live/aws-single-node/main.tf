@@ -78,6 +78,7 @@ module "instance" {
     admin_username       = var.admin_username
     admin_password       = local.admin_password
     nuke_on_first_boot   = var.nuke_on_first_boot
+    demo_profile         = var.demo_profile
     load_tpch_scale      = var.load_tpch_scale
     load_tpcds_scale     = var.load_tpcds_scale
   })

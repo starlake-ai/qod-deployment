@@ -99,6 +99,16 @@ variable "load_tpch_scale" {
   default     = 0
 }
 
+variable "demo_profile" {
+  description = "Which bundled bootstrap manifest a LOAD_* first boot imports (run-jar.sh DEMO). \"full\" = tenants acme (pools bi + etl) + globex, 2 nodes per pool. \"minimal\" = tenant acme only, one pool bi with a single dual node - use for benchmark boxes so all RAM belongs to the measured pool. \"minimal\" skips any TPC-DS load (no globex tenant)."
+  type        = string
+  default     = "full"
+  validation {
+    condition     = contains(["full", "minimal"], var.demo_profile)
+    error_message = "demo_profile must be \"full\" or \"minimal\"."
+  }
+}
+
 variable "load_tpcds_scale" {
   description = "If > 0, seed the demo and load TPC-DS into globex/globex_tpcds at this scale factor on FIRST boot only (run-jar.sh LOAD_TPCDS). 0 skips TPC-DS. Independent of load_tpch_scale."
   type        = number

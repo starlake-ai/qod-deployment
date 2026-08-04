@@ -14,5 +14,6 @@ db_instance_class    = "db.r6g.large"  # match the EKS root
 db_allocated_storage = 100
 
 nuke_on_first_boot = true
+demo_profile       = "minimal"         # acme/bi only, single dual node: no idle etl/globex pools stealing RAM
 load_tpch_scale    = 100               # SF=100 dataset build (SF=10 for harness validation)
-load_tpcds_scale   = 0
+load_tpcds_scale   = 0                 # must stay 0 with demo_profile="minimal" (no globex tenant)
