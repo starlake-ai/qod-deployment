@@ -62,11 +62,17 @@ bucket_stats() {
 }
 
 wait_for_service() {
-  local deadline=$(( $(date +%s) + $1 ))
+  # Each stage gets its own deadline computed from the same total budget: a
+  # slow systemd stage must not eat into the REST stage's time and produce a
+  # misleading "REST not answering" error. Callers pass generous totals, so
+  # granting the full budget again for stage 2 is fine.
+  local budget="$1"
+  local deadline=$(( $(date +%s) + budget ))
   until ssh "$SSH_USER@$IP" "systemctl is-active --quiet quack-on-demand"; do
     [ "$(date +%s)" -gt "$deadline" ] && { echo "service not active in time" >&2; return 1; }
     sleep 10
   done
+  deadline=$(( $(date +%s) + budget ))
   # shellcheck disable=SC2086 # $QOD is deliberately split into "uvx qod@VERSION" as two argv words
   until mgmt_env curl -fsS "http://localhost:$TUNNEL_PORT/api/health" >/dev/null 2>&1 \
      || mgmt_env $QOD status >/dev/null 2>&1; do
@@ -77,7 +83,7 @@ wait_for_service() {
 
 ac1() { # under-30-minutes zero-to-running (measures the post-apply half)
   echo "== AC-1: service reaches active + REST answers"
-  wait_for_service 900
+  wait_for_service 900 || return 1
   echo "AC-1 OK"
 }
 
@@ -102,7 +108,8 @@ ac2() { # TLS FlightSQL query over object-storage-backed table
 ac3() { # node holds no durable state: replace the VM, data survives
   echo "== AC-3: instance replacement preserves data"
   terraform -chdir="$TF_DIR" apply -auto-approve \
-    -replace=module.instance.openstack_compute_instance_v2.qod
+    -replace=module.instance.openstack_compute_instance_v2.qod \
+    || { echo "instance replacement apply failed" >&2; return 1; }
   IP="$(tfout manager_public_ip)"   # the public IP changes on replacement
   open_tunnel                        # re-point the management tunnel at it
   wait_for_service 900
@@ -113,7 +120,8 @@ ac3() { # node holds no durable state: replace the VM, data survives
 
 ac4() { # kill -> auto-restart -> query success within 60s
   echo "== AC-4: crash recovery under 60s"
-  ssh "$SSH_USER@$IP" "sudo pkill -f quack-on-demand-assembly"
+  ssh "$SSH_USER@$IP" "sudo pkill -f quack-on-demand-assembly" \
+    || { echo "failed to kill the manager process over ssh" >&2; return 1; }
   T0="$(date +%s)"
   until run_sql "SELECT 1;" >/dev/null 2>&1; do
     ELAPSED=$(( $(date +%s) - T0 ))
@@ -123,19 +131,28 @@ ac4() { # kill -> auto-restart -> query success within 60s
   echo "AC-4 OK ($(( $(date +%s) - T0 ))s)"
 }
 
+# Restore the pre-AC-5 env file and restart. Called on every ac5 exit path
+# (pass or fail) so a failed check never leaves the box on the bad config.
+ac5_restore() {
+  ssh "$SSH_USER@$IP" "sudo mv /etc/quack-on-demand.env.bak /etc/quack-on-demand.env && sudo systemctl restart quack-on-demand"
+}
+
 ac5() { # default credentials refused at startup
   echo "== AC-5: default admin password refused"
   ssh "$SSH_USER@$IP" "sudo sed -i.bak 's/^QOD_ADMIN_PASSWORD=.*/QOD_ADMIN_PASSWORD=admin/' /etc/quack-on-demand.env && sudo systemctl restart quack-on-demand" || true
   sleep 5
   if ssh "$SSH_USER@$IP" "systemctl is-active --quiet quack-on-demand"; then
     echo "service started with default credentials: SR-1 violated" >&2
-    ssh "$SSH_USER@$IP" "sudo mv /etc/quack-on-demand.env.bak /etc/quack-on-demand.env && sudo systemctl restart quack-on-demand"
+    ac5_restore
     return 1
   fi
-  ssh "$SSH_USER@$IP" "sudo journalctl -u quack-on-demand -n 20 --no-pager | grep -q 'PREFLIGHT REFUSED'" \
-    || { echo "no clear preflight error in journal" >&2; return 1; }
-  ssh "$SSH_USER@$IP" "sudo mv /etc/quack-on-demand.env.bak /etc/quack-on-demand.env && sudo systemctl restart quack-on-demand"
-  wait_for_service 300
+  if ! ssh "$SSH_USER@$IP" "sudo journalctl -u quack-on-demand -n 20 --no-pager | grep -q 'PREFLIGHT REFUSED'"; then
+    echo "no clear preflight error in journal" >&2
+    ac5_restore
+    return 1
+  fi
+  ac5_restore
+  wait_for_service 300 || { echo "service did not recover after credential restore" >&2; return 1; }
   echo "AC-5 OK"
 }
 
@@ -176,7 +193,8 @@ ac7() { # maintenance reclaims space, asserted not assumed (OQ-4)
 
 ac8() { # no secret in outputs; env file locked down; metadata blocked
   echo "== AC-8: secret hygiene"
-  OUT_JSON="$(terraform -chdir="$TF_DIR" output -json)"
+  OUT_JSON="$(terraform -chdir="$TF_DIR" output -json)" \
+    || { echo "terraform output -json failed" >&2; return 1; }
   for needle in "$QOD_SMOKE_ADMIN_PASSWORD" "$API_KEY"; do
     if grep -qF "$needle" <<<"$OUT_JSON"; then
       echo "secret value present in terraform outputs" >&2; return 1
