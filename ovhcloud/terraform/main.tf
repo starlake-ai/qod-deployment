@@ -2,10 +2,18 @@ locals {
   name = var.name_prefix
 }
 
-check "tls_material_present" {
-  assert {
-    condition     = var.tls_mode != "provided" || (length(var.tls_cert_pem) > 0 && length(var.tls_key_pem) > 0)
-    error_message = "tls_mode = \"provided\" requires tls_cert_pem and tls_key_pem."
+# Hard-fails the plan (not just a warning) when tls_mode = "provided" but the
+# certificate material is missing. A `check` block only ever reports a
+# warning, so it cannot actually stop `terraform apply`; terraform_data needs
+# no provider and exists solely to carry this lifecycle precondition.
+resource "terraform_data" "tls_material_guard" {
+  input = var.tls_mode
+
+  lifecycle {
+    precondition {
+      condition     = var.tls_mode != "provided" || (length(var.tls_cert_pem) > 0 && length(var.tls_key_pem) > 0)
+      error_message = "tls_mode = \"provided\" requires tls_cert_pem and tls_key_pem."
+    }
   }
 }
 

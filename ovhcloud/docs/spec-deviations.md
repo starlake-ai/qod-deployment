@@ -107,6 +107,71 @@ a real full teardown that would delete the catalog is a deliberate two-step:
 disable protection, then destroy. This is documented in
 [`docs/operations.md`](operations.md).
 
+### 5. SR-3 (admin/REST surface bound to localhost or disabled): met by a packet filter, not a bind address
+
+SR-3's literal text asks for the administrative/REST surface to be "bound to
+localhost by default, or disabled." As built, the manager process itself
+binds REST/UI on `0.0.0.0:20900`
+([`terraform/templates/cloud-init.sh.tftpl`](../terraform/templates/cloud-init.sh.tftpl)
+starts `qod start` with no bind-address flag, and QoD has none to offer), so
+the bind address is not localhost and the surface is not disabled. What
+stands in for it is the dedicated security group in
+[`terraform/modules/security/main.tf`](../terraform/modules/security/main.tf):
+port 20900 gets no ingress rule at all unless `rest_ui_public = true`
+(default `false`), and even then only from `operator_cidr`. With the
+default, nothing outside the VM can reach 20900 over the network, which is
+the outcome SR-3 is protecting, reached by a packet filter rather than a
+bind address.
+
+This is functionally equivalent for the default posture but is thinner
+defense-in-depth than a real localhost bind: a bind to `127.0.0.1` cannot be
+reached from the network no matter what the security group says, whereas
+this design has exactly one control (the security group) standing between
+the admin API and the public internet. A mistake in that one control, an
+operator flips `rest_ui_public` to `true` and widens `operator_cidr` further
+than intended, or a future change to `modules/security/main.tf` drops the
+`rest_ui` rule's guard, directly exposes the admin API with no second layer
+behind it. A genuine localhost bind would not have this failure mode, since
+the network path would not exist regardless of firewall state.
+[`docs/hardening.md`](hardening.md) (SR-3) documents the SSH-tunnel access
+path (`ssh -L 20900:localhost:20900`) as the normal way in, which is what a
+real localhost bind would also require, so the operator experience matches
+the spec's intent even though the underlying mechanism differs.
+
+A native `--bind-address` (or equivalent) knob in QoD's REST/UI server would
+let this deployment meet SR-3's letter directly instead of only its intent,
+and would restore the missing defense-in-depth layer. That is worth raising
+upstream as a QoD feature request; until it exists, the security group is
+the only thing keeping this surface private.
+
+### 6. FR-5 (instance flavor default chosen for local NVMe): defaulted for evaluation instead
+
+FR-5 asks for "a documented default chosen for local NVMe storage." The
+implementation's default, `instance_flavor = "b3-16"` in
+[`terraform/variables.tf`](../terraform/variables.tf), is a `b3-*` General
+Purpose flavor with no local NVMe at all; scratch falls back to the root
+(Ceph-backed) disk. The flavor family FR-5 is describing, `i1-*`, does exist
+and is documented as the production recommendation in the same variable's
+description and in [`docs/costs.md`](costs.md) (the "Production sizing:
+i1-45" section), but it is not the default.
+
+This was a deliberate call, not an oversight: `i1-*` flavors cost roughly
+4-5x what `b3-16` does (see `docs/costs.md`, 320.47 EUR/month for `i1-45`
+compute alone versus 74.68 EUR/month for `b3-16`) and are the kind of
+flavor a cloud provider partnership demo or a first-time evaluator should
+not be defaulted into without asking for it. A reference deployment's
+default is what most people who never read past `terraform apply` end up
+running; optimizing that default for "cheap enough to try" instead of
+"fast enough for production analytics" was judged the safer failure mode,
+since an undersized eval is merely slow, while an oversized default before
+the customer has said this is going to production is a surprise line item.
+The consequence of that choice is documented rather than hidden: the
+`instance_flavor` variable's description in `terraform/variables.tf` states
+outright that the default "has NO local NVMe" and that DuckDB spill and
+cache I/O run at Ceph-volume speed as a result, and `docs/costs.md` gives
+the concrete cost and performance-relevant flavor swap (`instance_flavor =
+"i1-45"`) an operator makes to get what FR-5 describes.
+
 ## Open-question resolutions
 
 ### OQ-3 (connection pooler): resolved by not adding one

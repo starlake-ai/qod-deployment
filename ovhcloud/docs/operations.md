@@ -117,8 +117,9 @@ ssh ubuntu@"$IP" sudo systemctl restart quack-on-demand
 ```
 
 Also update `admin_password` in `terraform.tfvars` so a future instance
-rebuild (for example, the S3 rotation above or `-replace` of the instance)
-does not silently revert the password via cloud-init.
+rebuild (for example, an S3 credential rotation, which also replaces the
+instance, or a plain `-replace` of the instance) does not silently revert the
+password via cloud-init.
 
 **Rotate the S3 credential:** this one is Terraform-driven, because the
 credential is an OVH resource, not a file QoD generates:
@@ -167,7 +168,8 @@ object count and size before and after a maintenance run, the same check
 `test/smoke.sh` performs:
 
 ```bash
-QOD_SMOKE_ADMIN_PASSWORD=... ../test/smoke.sh --only AC7
+read -rs -p "admin password: " QOD_SMOKE_ADMIN_PASSWORD && export QOD_SMOKE_ADMIN_PASSWORD
+../test/smoke.sh --only AC7
 ```
 
 Run from `ovhcloud/terraform/`, same as any other `smoke.sh` invocation
