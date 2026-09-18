@@ -114,12 +114,6 @@ variable "qod_version" {
   }
 }
 
-variable "qod_repo_url" {
-  description = "Git URL of the app repo (provides scripts/ on the VM; cloned at tag v<qod_version>)"
-  type        = string
-  default     = "https://github.com/starlake-ai/quack-on-demand.git"
-}
-
 # --- QoD configuration (FR-16, FR-17, SR-1, SR-2) ---------------------------
 
 variable "duckdb_memory_fraction" {
