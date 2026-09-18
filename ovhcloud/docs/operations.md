@@ -116,20 +116,34 @@ procedure:
 ssh ubuntu@"$IP" sudo systemctl restart quack-on-demand
 ```
 
+Also update `admin_password` in `terraform.tfvars` so a future instance
+rebuild (for example, the S3 rotation above or `-replace` of the instance)
+does not silently revert the password via cloud-init.
+
 **Rotate the S3 credential:** this one is Terraform-driven, because the
 credential is an OVH resource, not a file QoD generates:
 
 ```bash
-terraform taint module.s3.ovh_cloud_project_user_s3_credential.s3
-terraform apply
+terraform apply -replace=module.s3.ovh_cloud_project_user_s3_credential.s3
 ```
 
-Tainting the credential forces a new access key and secret on the next
-apply. Because the new pair only reaches the VM through the cloud-init
-template, `terraform apply` also replaces the instance (a fresh cloud-init
-run with the new credential baked into `/etc/quack-on-demand.env`), so plan
-for the same downtime as an instance rebuild above and expect the public IP
-to change.
+This replaces the deprecated `terraform taint` flow. The replace forces a
+new access key and secret on the next apply. Because the new pair only
+reaches the VM through the cloud-init template, `terraform apply` also
+replaces the instance (a fresh cloud-init run with the new credential baked
+into `/etc/quack-on-demand.env`), so plan for the same downtime as an
+instance rebuild above and expect the public IP to change.
+
+## Patching (hardening.md)
+
+OS security updates are the customer's responsibility: the base image and
+its packages are not kept patched by this deployment. Apply updates on your
+organization's security cadence with `sudo apt update && sudo apt upgrade`
+on the host. When a kernel update lands, reboot the VM; the service comes
+back automatically via systemd and the VM holds no durable state, so a
+reboot is safe. Unattended-upgrades is deliberately not preinstalled; auto
+updates can mask kernel-level changes. See hardening.md for the security
+posture this stack provides.
 
 ## Maintenance (FR-17, OQ-4)
 
@@ -157,14 +171,18 @@ QOD_SMOKE_ADMIN_PASSWORD=... ../test/smoke.sh --only AC7
 ```
 
 Run from `ovhcloud/terraform/`, same as any other `smoke.sh` invocation
-(see `docs/quickstart.md`).
+(see `docs/quickstart.md`). Note that AC7 operates on the smoke test's own
+fixtures (tenant `smoke`, database `lake`, table `smoke_t` created by AC2),
+so it must run after or together with AC2 (for example, `--only AC2,AC7`),
+not standalone against a fresh deployment, and does not exercise a
+customer's real tenant.
 
-AC-7 fails loudly (`OQ-4 ALERT: maintenance ran but reclaimed nothing`) if a
-maintenance run completes without the bucket's object count or total size
-going down. Treat that alert as a real problem, not a flaky test: it means
-the maintenance policy ran but space was not actually reclaimed, and the
-bucket accounting, not the maintenance run's exit code, is the source of
-truth for "did cleanup happen."
+AC-7 fails loudly (`OQ-4 ALERT: maintenance ran but reclaimed nothing; do not
+trust cleanup`) if a maintenance run completes without the bucket's object
+count or total size going down. Treat that alert as a real problem, not a
+flaky test: it means the maintenance policy ran but space was not actually
+reclaimed, and the bucket accounting, not the maintenance run's exit code,
+is the source of truth for "did cleanup happen."
 
 ## Memory tuning (FR-16)
 
