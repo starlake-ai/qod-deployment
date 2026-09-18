@@ -1,0 +1,12 @@
+# Terraform local state and workdirs
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan*
+crash.log
+
+# Rendered secrets, local certs
+*.pem
+*.key
