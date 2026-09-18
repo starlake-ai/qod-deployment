@@ -53,7 +53,7 @@ variable "rest_ui_public" {
 # --- Compute (FR-5) ---------------------------------------------------------
 
 variable "instance_flavor" {
-  description = "Public Cloud flavor name. Default b3-16 (8 vCPU / 16 GB) has NO local NVMe: scratch falls back to the root disk, fine for evaluation. For production analytics pick an i1-* IOPS flavor (local NVMe); without local NVMe, DuckDB spill and cache I/O run at ceph-volume speed and large queries slow down dramatically."
+  description = "Public Cloud flavor name. Default b3-16 (4 vCPU / 16 GB) has NO local NVMe: scratch falls back to the root disk, fine for evaluation. For production analytics pick an i1-* IOPS flavor (local NVMe); without local NVMe, DuckDB spill and cache I/O run at ceph-volume speed and large queries slow down dramatically."
   type        = string
   default     = "b3-16"
 }
@@ -151,8 +151,8 @@ variable "admin_password" {
   sensitive   = true
 
   validation {
-    condition     = length(var.admin_password) >= 12 && lower(var.admin_password) != "admin"
-    error_message = "admin_password must be at least 12 characters and must not be a default-like value (SR-1)."
+    condition     = length(var.admin_password) >= 12 && lower(var.admin_password) != "admin" && !can(regex("[\\r\\n]", var.admin_password))
+    error_message = "admin_password must be at least 12 characters, must not be a default-like value (SR-1), and must not contain a newline (it would corrupt /etc/quack-on-demand.env)."
   }
 }
 

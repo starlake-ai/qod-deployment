@@ -100,9 +100,13 @@ provided one.
 
 ```bash
 export QOD_HOST=$IP QOD_PORT=31338 QOD_TLS=true QOD_TLS_VERIFY=false
-export QOD_TENANT=acme QOD_POOL=bi QOD_USER=admin QOD_PASSWORD='<your admin_password>' QOD_SUPERUSER=true
+export QOD_TENANT=acme QOD_POOL=bi QOD_USER=admin QOD_SUPERUSER=true
+read -rs -p "admin password: " QOD_PASSWORD && export QOD_PASSWORD
 uvx qod@0.9.2 sql "CREATE TABLE t AS SELECT 42 AS answer; SELECT * FROM t;"
 ```
+
+The `read -rs` prompt (rather than `export QOD_PASSWORD='...'`) keeps the
+password out of shell history (SR-6).
 
 ## 7. Verify the deployment
 
@@ -110,7 +114,8 @@ The `test/smoke.sh` script runs the full set of acceptance checks (AC-1
 through AC-8) against a live deployment:
 
 ```bash
-QOD_SMOKE_ADMIN_PASSWORD=... ../test/smoke.sh
+read -rs -p "admin password: " QOD_SMOKE_ADMIN_PASSWORD && export QOD_SMOKE_ADMIN_PASSWORD
+../test/smoke.sh
 ```
 
 Run it from `ovhcloud/terraform/`. Pass `--only AC1,AC2` (comma-separated, no

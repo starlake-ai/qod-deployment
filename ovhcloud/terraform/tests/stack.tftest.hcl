@@ -102,5 +102,5 @@ run "rejects_provided_tls_without_material" {
     tls_mode = "provided"
   }
 
-  expect_failures = [check.tls_material_present]
+  expect_failures = [terraform_data.tls_material_guard]
 }

@@ -65,14 +65,19 @@ VM is scratch only, regenerable on any rebuild.
 | [`docs/spec-deviations.md`](docs/spec-deviations.md) | Where the implementation departs from the literal spec text, and how each open question (OQ-1 through OQ-5) was resolved. |
 | [`specs/ovh-specs.md`](specs/ovh-specs.md) | The full requirements spec this deployment is built against. |
 | [`test/smoke.sh`](test/smoke.sh) | The end-to-end acceptance test, one function per acceptance criterion (AC-1 through AC-8). |
+| [`test/render-check.sh`](test/render-check.sh) | Renders `templates/cloud-init.sh.tftpl` for both `tls_mode` values and checks the result: valid bash, shellcheck-clean, no unrendered template-escape leftovers, and a hostile-character admin password carried byte-literally into the env file. |
 
 ## Status
 
 Static verification is complete: `terraform validate` and `terraform test`
 pass against mock providers for the root stack and all five modules,
 `shellcheck` is clean on `cloud-init.sh.tftpl` and `test/smoke.sh`, and
-template-render tests cover the cloud-init output. All eight acceptance
-criteria from the spec are encoded as functions in `test/smoke.sh`
+[`test/render-check.sh`](test/render-check.sh) renders the cloud-init
+template for both TLS modes and verifies the output is syntactically valid,
+shellcheck-clean, and carries injected secrets byte-literally, so
+template-render coverage is a script you can run yourself, not an unverified
+claim. All eight acceptance criteria from the spec are encoded as functions
+in `test/smoke.sh`
 (`ac1` through `ac8`), but a real-account `terraform apply` against
 OVHcloud has not yet been run. Until that first apply happens, AC-1's
 under-30-minutes figure is unproven, as is anything else in the acceptance
