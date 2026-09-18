@@ -11,6 +11,7 @@ crash.log
 *.pem
 *.key
 
-# The plan requires the provider lock file committed; the repo root .gitignore
-# ignores it globally, so re-include it here.
-!.terraform.lock.hcl
+# The plan requires the ROOT provider lock file committed; the repo root
+# .gitignore ignores lock files globally, so re-include only the root one.
+# Module dirs are validated standalone but their stray lock files stay ignored.
+!/terraform/.terraform.lock.hcl
