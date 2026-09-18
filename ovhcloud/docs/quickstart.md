@@ -113,5 +113,5 @@ through AC-8) against a live deployment:
 QOD_SMOKE_ADMIN_PASSWORD=... ../test/smoke.sh
 ```
 
-Run it from `ovhcloud/test/`. Pass `--only AC1,AC2` (comma-separated, no
+Run it from `ovhcloud/terraform/`. Pass `--only AC1,AC2` (comma-separated, no
 spaces) to run a subset instead of the full suite.

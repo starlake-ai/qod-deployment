@@ -2,8 +2,9 @@
 
 This documents each security requirement from the spec (SR-1 through SR-6),
 the mechanism that implements it in this stack, and how to verify it on a
-live deployment. Verification commands here are the same checks `test/smoke.sh`
-runs as part of AC-8 and AC-5.
+live deployment. The SR-1 and SR-6 verification commands are the same checks
+`test/smoke.sh` runs as part of AC-5 and AC-8, respectively; SR-2, SR-3, SR-4,
+and SR-5 are additional manual checks not covered by the test suite.
 
 ## SR-1: refuses to start with default credentials
 
@@ -172,8 +173,8 @@ aws --endpoint-url "$(terraform output -raw s3_endpoint)" s3 ls s3://some-other-
 
 ```bash
 # metadata is blocked for non-root
-ssh ubuntu@"$IP" sudo -u nobody curl -s --max-time 5 http://169.254.169.254/openstack/latest/user_data | grep QOD_ADMIN_PASSWORD
-# (expect no output / connection refused, not a match)
+ssh ubuntu@"$IP" sudo -u nobody curl -s --max-time 5 http://169.254.169.254/openstack/latest/user_data | grep -q QOD_ADMIN_PASSWORD && echo "LEAK: user_data readable" || echo "OK: metadata blocked"
+# (expect: OK: metadata blocked)
 
 # env file is root-only
 ssh ubuntu@"$IP" stat -c '%a %U' /etc/quack-on-demand.env
