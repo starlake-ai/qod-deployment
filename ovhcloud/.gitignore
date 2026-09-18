@@ -10,3 +10,7 @@ crash.log
 # Rendered secrets, local certs
 *.pem
 *.key
+
+# The plan requires the provider lock file committed; the repo root .gitignore
+# ignores it globally, so re-include it here.
+!.terraform.lock.hcl
