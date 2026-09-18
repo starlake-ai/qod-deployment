@@ -26,9 +26,10 @@ There is no git clone and no `run-jar.sh` anywhere in this stack. The `qod`
 PyPI package and the manager assembly jar are released in lockstep: `qod
 start` (the systemd `ExecStart` command) downloads the pinned assembly jar
 from the matching GitHub release and verifies it against the release's
-published `.sha256` before running it. `qod_version` is a required Terraform
-variable with no unpinned path (`terraform/variables.tf`), so FR-11's "no
-unpinned installs" holds as written.
+published `.sha256` before running it. `qod_version` is a pinned Terraform
+variable (default `0.9.2`, validated to reject unpinned values such as
+`latest`) in `terraform/variables.tf`, so FR-11's "no unpinned installs"
+holds as written.
 
 This resolves **OQ-2** (Java runtime: bundled or system prerequisite) as a
 system prerequisite: `qod` is a Scala 3 / JVM artifact and does not bundle a
