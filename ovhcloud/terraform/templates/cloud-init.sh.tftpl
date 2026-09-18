@@ -38,6 +38,7 @@ systemctl enable --now nftables
 # OVH images configure only the Ext-Net NIC; bring up the private-network NIC
 # by DHCP without letting it install a default route or DNS.
 PRIMARY="$(ip -o -4 route show default | awk '{print $5}' | head -1)"
+[ -n "$${PRIMARY}" ] || { echo "no default-route interface found; refusing to rewrite netplan" >&2; exit 1; }
 for IFACE in /sys/class/net/*; do
   IFACE="$(basename "$${IFACE}")"
   [ "$${IFACE}" = "lo" ] && continue
@@ -106,6 +107,13 @@ MEM_TOTAL_MB="$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
 DUCK_MEM_MB="$(awk -v t="$${MEM_TOTAL_MB}" 'BEGIN{printf "%d", t*${duckdb_memory_fraction}}')"
 
 # --- TLS material (SR-2) ----------------------------------------------------
+# Scope umask 077 to this section and the env file below: both write secrets
+# (TLS private key, DB/S3/admin credentials) that must never exist even
+# briefly with group/other read access. Restored right after the env file is
+# chmod'd, since later heredocs (preflight, systemd unit) rely on the default
+# umask to end up with the wider modes their chmod +x calls expect.
+UMASK_SAVED="$(umask)"
+umask 077
 CERT_DIR="$${STATE_ROOT}/quack-on-demand/certs"
 mkdir -p "$${CERT_DIR}"
 %{ if tls_mode == "provided" ~}
@@ -121,11 +129,13 @@ chmod 600 "$${CERT_DIR}/server-key.pem"
 chown -R "$${QOD_USER}:$${QOD_USER}" "$${STATE_ROOT}"
 
 # --- Env file (SR-6: root-owned 600; systemd hands values to the service) ---
-cat > /etc/quack-on-demand.env <<EOF
+# Secrets/values below come straight from Terraform interpolation and must
+# never pass through bash expansion (a `$`, backtick or backslash inside a
+# password would otherwise be executed/expanded at provisioning time), so
+# this first heredoc is QUOTED ('ENVEOF'): Terraform still substitutes its
+# interpolations into the body, but bash treats the result as a literal string.
+cat > /etc/quack-on-demand.env <<'ENVEOF'
 QOD_VERSION=${qod_version}
-XDG_DATA_HOME=$${STATE_ROOT}
-JAR_CACHE_DIR=$${SCRATCH}/cache
-DUCKDB_CACHE_DIR=$${SCRATCH}/duckdb-cache
 QOD_PG_HOST=${pg_host}
 QOD_PG_PORT=${pg_port}
 QOD_PG_USER=${pg_user}
@@ -147,11 +157,20 @@ QOD_ADMIN_PASSWORD=${admin_password}
 QOD_MAINT_ENABLED=${maintenance_enabled}
 QOD_MAINT_MIN_INTERVAL_MIN=${maintenance_min_interval_min}
 PROXY_TLS_ENABLED=true
+ENVEOF
+# The remaining values are host paths that only exist at boot time (not
+# Terraform-supplied secrets), so this second heredoc is intentionally
+# UNQUOTED to let bash expand them; it appends to the same file.
+cat >> /etc/quack-on-demand.env <<EOF
+XDG_DATA_HOME=$${STATE_ROOT}
+JAR_CACHE_DIR=$${SCRATCH}/cache
+DUCKDB_CACHE_DIR=$${SCRATCH}/duckdb-cache
 PROXY_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
 PROXY_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
 dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='$${SCRATCH}/duckdb-tmp';
 EOF
 chmod 600 /etc/quack-on-demand.env
+umask "$${UMASK_SAVED}"
 
 # --- Preflight: refuse default credentials (SR-1, AC-5) ---------------------
 cat > /usr/local/bin/qod-preflight <<'PREFLIGHT'
@@ -203,6 +222,7 @@ ExecStartPre=/usr/local/bin/qod-preflight
 ExecStartPre=/usr/local/bin/qod-wait-for-db
 ExecStart=/home/$${QOD_USER}/.local/bin/qod start
 Restart=on-failure
+RestartPreventExitStatus=78
 RestartSec=10
 LimitNOFILE=65536
 TimeoutStopSec=90
