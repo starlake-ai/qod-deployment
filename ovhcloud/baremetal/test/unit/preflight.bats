@@ -79,3 +79,59 @@ teardown() { teardown_common; }
   [ "$status" -eq 78 ]
   [[ "$output" == *"QOD_ACL_ENABLED must be true"* ]]
 }
+
+@test "versioning check fails when the s3 call itself fails" {
+  s3api() { echo "AccessDenied"; return 255; }
+  run check_managed_versioning_off
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot read bucket versioning"* ]]
+}
+
+@test "suspended versioning fails, empty object passes" {
+  s3api() { echo '{"Status": "Suspended"}'; }
+  run check_managed_versioning_off
+  [ "$status" -eq 1 ]
+  s3api() { echo '{}'; }
+  run check_managed_versioning_off
+  [ "$status" -eq 0 ]
+}
+
+@test "fastdisk fails when the device cannot be resolved" {
+  stub findmnt 0 ""
+  run check_fastdisk
+  [ "$status" -eq 1 ]
+}
+
+@test "tls check rejects a key that does not match the cert" {
+  export PROXY_TLS_CERT_CHAIN="$TMP/c.pem" PROXY_TLS_PRIVATE_KEY="$TMP/k.pem"
+  openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=qod.example.com" -days 2 \
+    -keyout "$TMP/k.pem" -out "$TMP/c.pem" 2>/dev/null
+  openssl genpkey -algorithm RSA -out "$TMP/other.pem" 2>/dev/null
+  cp "$TMP/other.pem" "$TMP/k.pem"
+  run check_tls_files
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not match"* ]]
+}
+
+@test "java 17 fails, java 21 and 1.8 forms are parsed" {
+  stub java 0 ""
+  printf '#!/usr/bin/env bash\necho %s >&2\n' "'openjdk version \"17.0.2\" 2022'" >"$TMP/bin/java"
+  run check_java; [ "$status" -eq 1 ]
+  printf '#!/usr/bin/env bash\necho %s >&2\n' "'openjdk version \"21.0.4\" 2024'" >"$TMP/bin/java"
+  run check_java; [ "$status" -eq 0 ]
+  printf '#!/usr/bin/env bash\necho %s >&2\n' "'java version \"1.8.0_292\"'" >"$TMP/bin/java"
+  run check_java; [ "$status" -eq 1 ]
+}
+
+@test "run_check output for a failing pg check does not leak the password" {
+  stub psql 2 "boom"
+  run run_check pg_tls check_pg_tls
+  [[ "$output" == FAIL* ]]
+  [[ "$output" != *"$QOD_PG_PASSWORD"* ]]
+}
+
+@test "boot mode exits 78 when a lib is missing" {
+  mkdir -p "$TMP/x"; cp "$BM/preflight.sh" "$TMP/x/"
+  run "$TMP/x/preflight.sh" --boot
+  [ "$status" -eq 78 ]
+}

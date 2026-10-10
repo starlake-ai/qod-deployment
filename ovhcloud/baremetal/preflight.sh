@@ -4,12 +4,15 @@
 # Boot mode, from qod-manager's ExecStartPre (env already loaded by systemd):
 #   preflight.sh --boot    -> exit 78 on failure, which stops the restart loop
 set -euo pipefail
+# Boot mode must never fail with anything but 78 (stops the systemd restart loop).
+BOOT_FAIL=1
+case " $* " in *" --boot "*) trap 'exit 78' ERR; BOOT_FAIL=78 ;; esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
-. "$HERE/lib/common.sh"
+. "$HERE/lib/common.sh" || exit "$BOOT_FAIL"
 # shellcheck source=lib/env.sh
-. "$HERE/lib/env.sh"
+. "$HERE/lib/env.sh" || exit "$BOOT_FAIL"
 
 pg_query() { # pg_query SQL [sslmode]; password via env, never argv
   PGPASSWORD="$QOD_PG_PASSWORD" PGCONNECT_TIMEOUT=10 psql -XAt \
@@ -38,7 +41,9 @@ check_pg_cleartext_refused() {
 }
 
 check_pg_createdb() {
-  local v; v="$(pg_query "SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user")"
+  local v
+  v="$(pg_query "SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user" 2>&1)" \
+    || { echo "cannot query pg_roles: $(tail -n 3 <<<"$v")"; return 1; }
   [ "$v" = t ] || { echo "$QOD_PG_USER lacks CREATEDB"; return 1; }
 }
 
@@ -65,23 +70,26 @@ check_managed_bucket() {
 check_managed_versioning_off() {
   local out status
   out="$(s3api QOD_MANAGED_STORE_ACCESS_KEY_ID QOD_MANAGED_STORE_SECRET_ACCESS_KEY \
-    "${QOD_MANAGED_STORE_ENDPOINT:-}" get-bucket-versioning --bucket "${QOD_MANAGED_STORE_BUCKET:-}")"
+    "${QOD_MANAGED_STORE_ENDPOINT:-}" get-bucket-versioning --bucket "${QOD_MANAGED_STORE_BUCKET:-}" 2>&1)" \
+    || { echo "cannot read bucket versioning: $(tail -n 3 <<<"$out")"; return 1; }
   status="$(sed -n 's/.*"Status": *"\([A-Za-z]*\)".*/\1/p' <<<"$out")"
   [ -z "$status" ] || { echo "versioning is $status on $QOD_MANAGED_STORE_BUCKET: it must never have been enabled"; return 1; }
 }
 
 check_dns() {
   local resolved me
-  resolved="$(getent ahostsv4 "$QOD_DEPLOY_DOMAIN" | awk 'NR==1{print $1}')"
-  me="$(host_public_ip)"
+  resolved="$(getent ahostsv4 "$QOD_DEPLOY_DOMAIN" 2>&1 | awk 'NR==1{print $1}')" \
+    || { echo "getent failed for $QOD_DEPLOY_DOMAIN"; return 1; }
   [ -n "$resolved" ] || { echo "$QOD_DEPLOY_DOMAIN does not resolve"; return 1; }
+  me="$(host_public_ip 2>&1)" || { echo "cannot determine this host's public IP: $me"; return 1; }
+  [ -n "$me" ] || { echo "cannot determine this host's public IP"; return 1; }
   [ "$resolved" = "$me" ] || { echo "$QOD_DEPLOY_DOMAIN resolves to $resolved, this host is $me"; return 1; }
 }
 
 check_ports_free() {
   systemctl is-active --quiet qod-manager && return 0
   local p bad=0 listening
-  listening="$(ss -Hltnp)"
+  listening="$(ss -Hltnp 2>&1)" || { echo "ss failed: $(tail -n 3 <<<"$listening")"; return 1; }
   for p in 20900 31338 9494; do
     if grep -qE "[:.]${p}[[:space:]]" <<<"$listening"; then echo "port $p is already in use"; bad=1; fi
   done
@@ -90,7 +98,13 @@ check_ports_free() {
 }
 
 check_java() {
-  java -version 2>&1 | grep -qE 'version "2[1-9]' || { echo "Java 21+ not on PATH"; return 1; }
+  local out major
+  out="$(java -version 2>&1)" || { echo "java not runnable: $(tail -n 3 <<<"$out")"; return 1; }
+  major="$(sed -n 's/.*version "\([0-9][0-9]*\)\(\.\([0-9][0-9]*\)\)\{0,1\}.*/\1 \3/p' <<<"$out" | head -1)"
+  local a b
+  read -r a b <<<"$major"
+  [ "$a" = 1 ] && a="${b:-0}"
+  [ -n "$a" ] && [ "$a" -ge 21 ] 2>/dev/null || { echo "Java 21+ required, found: $(head -1 <<<"$out")"; return 1; }
 }
 
 check_downloads_reachable() {
@@ -102,18 +116,23 @@ check_downloads_reachable() {
 }
 
 check_fastdisk() {
-  local dev rota
-  dev="$(findmnt -no SOURCE --target /fastdisk/duckdb-tmp)"
-  rota="$(lsblk -dno ROTA "$(lsblk -no PKNAME "$dev" 2>/dev/null | tail -1 | sed 's|^|/dev/|')" 2>/dev/null || echo 0)"
-  [ "$rota" = 0 ] || { echo "/fastdisk/duckdb-tmp is on a rotational disk"; return 1; }
-  sudo -u qod test -w /fastdisk/duckdb-tmp 2>/dev/null || [ "$(id -un)" = qod ] \
-    || { echo "/fastdisk/duckdb-tmp not writable by qod"; return 1; }
+  local d=/fastdisk/duckdb-tmp dev rota
+  [ -d "$d" ] || { echo "$d does not exist: run install.sh"; return 1; }
+  dev="$(findmnt -no SOURCE --target "$d" 2>/dev/null)" && [ -n "$dev" ] \
+    || { echo "cannot resolve the device behind $d"; return 1; }
+  rota="$(lsblk -ndo ROTA -s "$dev" 2>&1)" || { echo "lsblk failed for $dev: $(tail -n 3 <<<"$rota")"; return 1; }
+  [ -n "$rota" ] || { echo "lsblk reported no devices for $dev"; return 1; }
+  ! grep -qE '^[[:space:]]*1[[:space:]]*$' <<<"$rota" || { echo "$d is on a rotational disk"; return 1; }
+  sudo -u qod test -w "$d" 2>/dev/null || [ "$(id -un)" = qod ] \
+    || { echo "$d not writable by qod"; return 1; }
 }
 
 check_tls_files() {
   local c="${PROXY_TLS_CERT_CHAIN:-}" k="${PROXY_TLS_PRIVATE_KEY:-}"
   [ -s "$c" ] && [ -s "$k" ] || { echo "TLS files missing ($c, $k): is Caddy holding a certificate yet? see journalctl -u caddy"; return 1; }
   head -1 "$k" | grep -qx -- '-----BEGIN PRIVATE KEY-----' || { echo "$k is not PKCS8 (run caddy-cert-hook.sh)"; return 1; }
+  [ "$(openssl x509 -in "$c" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "$k" -pubout 2>/dev/null)" ] \
+    || { echo "$k does not match the certificate $c"; return 1; }
   openssl x509 -in "$c" -noout -checkend 86400 >/dev/null || { echo "$c expires within 24h"; return 1; }
   [ -z "${QOD_DEPLOY_DOMAIN:-}" ] || openssl x509 -in "$c" -noout -checkhost "$QOD_DEPLOY_DOMAIN" | grep -q "does match" \
     || { echo "$c does not cover $QOD_DEPLOY_DOMAIN"; return 1; }
