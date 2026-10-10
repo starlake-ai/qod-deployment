@@ -1,0 +1,7 @@
+[Unit]
+Description=Copy Caddy's certificate to /etc/qod/tls for the QoD data plane
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/qod/caddy.env
+ExecStart=/opt/qod-deploy/caddy-cert-hook.sh

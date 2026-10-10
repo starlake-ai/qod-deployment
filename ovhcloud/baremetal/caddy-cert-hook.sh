@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Copy Caddy's certificate for $QOD_DEPLOY_DOMAIN to /etc/qod/tls as
+# fullchain.pem + PKCS8 privkey.pem (the Quack front door rejects PKCS1), then
+# restart qod-manager only if something changed. Run by qod-cert-sync.path
+# (on renewal) and qod-cert-sync.timer (daily safety net). Idempotent.
+set -euo pipefail
+
+if [ -z "${QOD_DEPLOY_DOMAIN:-}" ] && [ -r /etc/qod/caddy.env ]; then
+  # shellcheck disable=SC1091
+  . /etc/qod/caddy.env
+fi
+: "${QOD_DEPLOY_DOMAIN:?QOD_DEPLOY_DOMAIN not set}"
+SRC="${CADDY_CERT_DIR:-/var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory/$QOD_DEPLOY_DOMAIN}"
+DEST="${QOD_TLS_DIR:-/etc/qod/tls}"
+OWNER="${QOD_TLS_OWNER:-qod:qod}"
+CRT="$SRC/$QOD_DEPLOY_DOMAIN.crt"
+KEY="$SRC/$QOD_DEPLOY_DOMAIN.key"
+
+if [ ! -s "$CRT" ] || [ ! -s "$KEY" ]; then
+  echo "caddy-cert-hook: no certificate yet in $SRC"
+  exit 0
+fi
+
+umask 077
+WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+cp "$CRT" "$WORK/fullchain.pem"
+openssl pkey -in "$KEY" -out "$WORK/privkey.pem"
+
+if cmp -s "$WORK/fullchain.pem" "$DEST/fullchain.pem" 2>/dev/null \
+   && cmp -s "$WORK/privkey.pem" "$DEST/privkey.pem" 2>/dev/null; then
+  echo "caddy-cert-hook: unchanged"
+  exit 0
+fi
+
+mkdir -p "$DEST"
+install -m 600 "$WORK/fullchain.pem" "$DEST/fullchain.pem"
+install -m 600 "$WORK/privkey.pem" "$DEST/privkey.pem"
+chown "$OWNER" "$DEST" "$DEST/fullchain.pem" "$DEST/privkey.pem"
+chmod 700 "$DEST"
+echo "caddy-cert-hook: certificate updated, restarting qod-manager"
+systemctl try-restart qod-manager.service

@@ -1,0 +1,26 @@
+# QoD on OVHcloud bare metal (spec section 6). Domain and email come from
+# /etc/qod/caddy.env through a systemd drop-in written by install.sh.
+# TLS-ALPN-01 on 443 only: port 80 stays closed, no HTTP challenge, no redirect.
+# RSA key so every Java/gRPC TLS stack on the data plane accepts it.
+{
+	key_type rsa2048
+	auto_https disable_redirects
+	admin localhost:2019
+}
+
+{$QOD_DEPLOY_DOMAIN}:443 {
+	tls {
+		issuer acme {
+			email {$QOD_DEPLOY_ACME_EMAIL}
+			disable_http_challenge
+		}
+	}
+
+	# /metrics is unauthenticated by design: never public.
+	@metrics path /metrics /metrics/*
+	respond @metrics 404
+
+	reverse_proxy 127.0.0.1:20900 {
+		header_up X-Forwarded-Proto https
+	}
+}
