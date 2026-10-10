@@ -16,3 +16,8 @@ nft_check() { # LABEL ADMIN_CIDRS CLIENT_CIDRS (empty args keep the fixture valu
 }
 nft_check fixture "" ""
 nft_check mixed-v4-v6 "203.0.113.4/32 2001:db8::/48" "0.0.0.0/0 ::/0 198.51.100.0/24"
+
+echo "== caddy validate"
+docker run --rm -e QOD_DEPLOY_DOMAIN=qod.example.com -e QOD_DEPLOY_ACME_EMAIL=ops@example.com \
+  -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.6.2 \
+  caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
