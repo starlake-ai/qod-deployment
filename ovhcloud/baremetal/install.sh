@@ -9,7 +9,7 @@ set -euo pipefail
 # its CHANGED increment survives (lastpipe works in non-interactive bash).
 shopt -s lastpipe
 
-QOD_PIN="0.9.11"     # the one place the QoD release is pinned; upgrading is a deliberate edit
+QOD_PIN="0.9.11"     # the deployed QoD release; README "Upgrading QoD" lists every other pin
 UV_PIN="0.7.3"
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

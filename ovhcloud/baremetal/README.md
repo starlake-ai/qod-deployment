@@ -62,9 +62,41 @@ the check cannot be verified here, and prints why.
 
 ## Upgrading QoD
 
-- `QOD_PIN` in `install.sh` is the only pin. Edit that one line, re-run `sudo ./install.sh`,
-  then `sudo systemctl restart qod-manager` (install.sh prints the reminder).
-  Also bump `QOD_TAG` in `observability/install-observability.sh` if the dashboard changed.
+Every version is pinned; nothing resolves "latest".
+
+| Pin | File | What it pins |
+|---|---|---|
+| `QOD_PIN` | `install.sh` | qod CLI on the host and `QOD_VERSION` in the qod-manager drop-in (the manager jar `qod start` runs) |
+| `QOD_TAG` | `observability/install-observability.sh` | Grafana dashboard tag, stamped in `/var/lib/grafana/dashboards/.qod-dashboard-tag` |
+| `LOADTEST_QOD_VERSION`, `LOADTEST_SHA256` | `smoke/perf.sh` | P1 load tester URL and checksum |
+| `QOD_PIN` (fallback) | `smoke/lib.sh` | qod CLI of the smoke test, only when it cannot read the host's `QOD_VERSION` |
+| `QOD_PIN` | `phase0/spike.sh` | transient manager of the Phase 0 spike |
+| `UV_PIN` | `install.sh` | uv |
+| `DUCKDB_PY_PIN` | `provision-demo.sh`, `phase0/spike.sh` | duckdb used on the host (TPC-H parquet, Phase 0) |
+| `AWSCLI_PIN` | `lib/common.sh` | AWS CLI for Object Storage |
+| `ADBC_VERSION`, `PYARROW_VERSION`, `JDBC_DRIVER_VERSION`, `JDBC_DRIVER_SHA256` | `smoke/clients.sh` | smoke client drivers |
+
+To move to release `X.Y.Z`:
+
+1. Read the release notes and compare `qod.env.example` with them. The `v0.9.11`
+   file:line comments in `preflight.sh` and `smoke/` record facts checked against that
+   tag: re-check the ones the release touches.
+2. In this repo: set `QOD_PIN="X.Y.Z"` in `install.sh`, `phase0/spike.sh` and the
+   `smoke/lib.sh` fallback, `QOD_TAG="vX.Y.Z"` in `observability/install-observability.sh`,
+   and in `smoke/perf.sh` `LOADTEST_QOD_VERSION="X.Y.Z"` with `LOADTEST_SHA256` from
+   `curl -fsSL https://raw.githubusercontent.com/starlake-ai/quack-on-demand/vX.Y.Z/scripts/bench/tpch-load-test/tpch-load-test.py | shasum -a 256`.
+   The tests that assert the pins (`test/install-idempotency.sh`, `test/unit/render.bats`,
+   `smoke-lib.bats`, `smoke-obs-perf.bats`, `observability.bats`) fail until you update
+   them too: that is on purpose. Run `./test/run.sh all`, commit.
+3. On the server, in the checkout: `sudo git pull`, `sudo ./install.sh` (installs the
+   qod CLI and rewrites the version drop-in), `sudo systemctl restart qod-manager`
+   (install.sh prints the reminder), then `sudo ./observability/install-observability.sh`
+   if you use it (the tag stamp differs, so it downloads the new dashboard).
+4. From the workstation: `./smoke-test.sh`. It runs the qod CLI release the host runs;
+   P1 FAILs if `smoke/perf.sh` still pins another load tester release.
+
+Other operating notes:
+
 - Demo and Grafana passwords (`QOD_DEMO_*_PASSWORD`, `QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD`)
   need 12+ characters. `validate_env` also gates `preflight.sh --boot`
   (qod-manager `ExecStartPre`), so a shorter value refuses to start the manager.
@@ -86,7 +118,7 @@ a container. `static` validates Caddy, nftables and systemd files;
 | File | Purpose |
 |---|---|
 | `qod.env.example` | All settings (spec section 5) plus deployment keys |
-| `install.sh` | Idempotent host bootstrap; pins the QoD release (`QOD_PIN`) |
+| `install.sh` | Idempotent host bootstrap; pins the deployed QoD release (`QOD_PIN`) |
 | `preflight.sh` | Checks before first boot; `--boot` runs as ExecStartPre |
 | `provision-demo.sh` | Demo tenant, encrypted DuckLake database, pool, TPC-H SF1, roles and users |
 | `provision/` | RBAC and TPC-H SQL templates, host-side parquet generator |

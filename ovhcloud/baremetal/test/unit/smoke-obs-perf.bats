@@ -154,3 +154,17 @@ EOS
   [[ "$LOADTEST_URL" == */v0.9.11/scripts/bench/tpch-load-test/tpch-load-test.py ]]
   [[ "$LOADTEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
 }
+
+@test "P1 fails before any download when the host runs another qod version than the pinned load tester" {
+  prep_p1 0 1200
+  QOD_PIN=0.9.12
+  run check P1 "p1" p1_loadtest
+  [[ "$output" == FAIL*"0.9.12"*"LOADTEST_"* ]]
+  ! grep -q "^curl " "$CALLS"
+  ! grep -q "^uv " "$CALLS"
+}
+
+@test "the load tester URL is derived from its pinned QoD version" {
+  [ "$LOADTEST_QOD_VERSION" = 0.9.11 ]
+  [[ "$LOADTEST_URL" == */v$LOADTEST_QOD_VERSION/* ]]
+}
