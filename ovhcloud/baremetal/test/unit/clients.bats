@@ -21,6 +21,7 @@ printf '%s\n' "$body" >>"$CALLS.body"
 case "$url" in
   */api/auth/login) printf '{"token":"SESSION-TOK","username":"alice"}' ;;
   */api/auth/pat/create) printf '{"id":"PAT-ID-7","name":"smoke-mcp","token":"PAT-TOK-XYZ"}' ;;
+  */api/auth/logout) printf '{}' ;;
   */api/auth/pat/revoke) [ -z "${REVOKE_FAIL:-}" ] || exit 22; printf '{"status":"ok"}' ;;
   */mcp)
     case "$body" in
@@ -189,4 +190,54 @@ teardown() { teardown_common; }
   c1_adbc() { return 1; }; c2_jdbc() { return 0; }; c3_duckdb_attach() { return 0; }; c4_mcp() { return 0; }
   out="$(group_clients)"
   [[ "$out" == *"FAIL C1"* ]]; [[ "$out" == *"PASS C4"* ]]
+}
+
+@test "no smoke EXIT trap reads a variable declared local (bash 3.2 unsets it first)" {
+  run python3 "$BM/test/trap_locals.py" "$BM"/smoke/*.sh
+  [ "$status" -eq 0 ]
+}
+
+@test "the trap/local scanner catches the bash 3.2 bug it guards against" {
+  cat >"$TMP/bad.sh" <<'EOS'
+f() (
+  local pat_hf=""
+  cleanup() { rm -f "$pat_hf"; }
+  trap 'cleanup' EXIT
+  exit 1
+)
+g() { local x; trap 'echo $x' EXIT; }
+EOS
+  run python3 "$BM/test/trap_locals.py" "$TMP/bad.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"'pat_hf'"* ]]
+  [[ "$output" == *"'x'"* ]]
+}
+
+@test "C3 asserts the out-of-policy nation joins zero rows and redacts the password" {
+  cat >"$TMP/bin/duckdb" <<'EOS'
+#!/usr/bin/env bash
+cat >/dev/null
+echo "${DUCK_OUT:-JOINED=5,OTHER=0}"
+[ -z "${DUCK_FAIL:-}" ] || { echo "boom pw-S3cr3t%26x and pw-S3cr3t&x"; exit 1; }
+EOS
+  chmod +x "$TMP/bin/duckdb"
+  run c3_duckdb_attach
+  [ "$status" -eq 0 ]; [[ "$output" == *"PHASE0 Q7"* ]]
+  DUCK_OUT="JOINED=5,OTHER=2" run c3_duckdb_attach
+  [ "$status" -ne 0 ]; [[ "$output" == *"row policy not applied"* ]]
+  DUCK_OUT="JOINED=0,OTHER=0" run c3_duckdb_attach
+  [ "$status" -ne 0 ]
+  DUCK_FAIL=1 run c3_duckdb_attach
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"S3cr3t"* ]]
+}
+
+@test "PAT is short lived and scoped, and the session is logged out in C4" {
+  export TMPDIR="$TMP"
+  run c4_mcp
+  [ "$status" -eq 0 ]
+  grep -q '"tools":\["run_sql"\]' "$CALLS.body"
+  grep -q '"databases":\["demo_tpch"\]' "$CALLS.body"
+  grep -qE '"expiresAt":"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z"' "$CALLS.body"
+  grep -q 'auth/logout' "$CALLS"
 }
