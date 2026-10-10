@@ -142,3 +142,20 @@ peer_setup() {
   [[ "$output" == *"cannot parse SSH peer address 'weird-peer'"* ]]
   [[ "$output" == *weird-peer* ]]
 }
+
+@test "ssh_peer_ips accepts OpenSSH 9.8+ sshd-session processes, still ignores their pre-auth ones" {
+  peer_setup
+  sshd_proc 401 "sshd-session: frank@pts/4"
+  sshd_proc 402 "sshd-session: grace@notty"
+  sshd_proc 403 "sshd-session: unknown [priv]"
+  sshd_proc 404 "sshd-session: root [preauth]"
+  stub ss 0 '0 0 192.0.2.10:22 203.0.113.40:5001 users:(("sshd-session",pid=401,fd=4))
+0 0 192.0.2.10:22 203.0.113.41:5002 users:(("sshd-session",pid=402,fd=4))
+0 0 192.0.2.10:22 198.51.100.70:5003 users:(("sshd-session",pid=403,fd=4))
+0 0 192.0.2.10:22 198.51.100.71:5004 users:(("sshd-session",pid=404,fd=4))'
+  run ssh_peer_ips
+  [ "$status" -eq 0 ]
+  [[ "$output" == *203.0.113.40* && "$output" == *203.0.113.41* ]]
+  [[ "$output" != *198.51.100.7* ]]
+  [ "$(echo "$output" | wc -l)" -eq 2 ]
+}

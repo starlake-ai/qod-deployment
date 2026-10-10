@@ -77,7 +77,8 @@ _norm_peer() {
 # Sources: (1) the first SSH_CONNECTION found walking up from this process to
 # pid 1 through ${QOD_PROC_ROOT:-/proc} (sudo's own process keeps it even though
 # env_reset strips it from ours); (2) established sockets on local port 22
-# whose owning sshd process is post-auth ("sshd: user@pts/N" or "@notty"), so
+# whose owning sshd process is post-auth ("sshd: user@pts/N" or "@notty"; OpenSSH
+# 9.8+ names it "sshd-session: user@..."), so
 # pre-auth internet scanners (cmdline "[preauth]", "[net]", "[priv]") are
 # ignored. A peer that cannot be parsed is warned about and printed raw, so the
 # caller's CIDR check rejects it (fail closed).
@@ -98,7 +99,7 @@ ssh_peer_ips() {
     ok=0
     for pid in $pids; do
       cmd="$({ tr '\0' ' ' <"$root/$pid/cmdline"; } 2>/dev/null || true)"
-      if [[ "$cmd" =~ sshd:\ [^\ ]+@ ]]; then ok=1; break; fi
+      if [[ "$cmd" =~ sshd(-session)?:\ [^\ ]+@ ]]; then ok=1; break; fi
     done
     [ "$ok" = 1 ] || continue
     if ip="$(_norm_peer "$raw")"; then printf '%s\n' "$ip"
