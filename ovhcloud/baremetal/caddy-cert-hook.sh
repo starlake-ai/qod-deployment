@@ -26,16 +26,25 @@ WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 cp "$CRT" "$WORK/fullchain.pem"
 openssl pkey -in "$KEY" -out "$WORK/privkey.pem"
 
+STAMP="$DEST/.synced"
+SUM="$(cat "$WORK/fullchain.pem" "$WORK/privkey.pem" | sha256sum | cut -d' ' -f1)"
 if cmp -s "$WORK/fullchain.pem" "$DEST/fullchain.pem" 2>/dev/null \
-   && cmp -s "$WORK/privkey.pem" "$DEST/privkey.pem" 2>/dev/null; then
+   && cmp -s "$WORK/privkey.pem" "$DEST/privkey.pem" 2>/dev/null \
+   && [ "$(cat "$STAMP" 2>/dev/null || true)" = "$SUM" ]; then
   echo "caddy-cert-hook: unchanged"
   exit 0
 fi
 
 mkdir -p "$DEST"
-install -m 600 "$WORK/fullchain.pem" "$DEST/fullchain.pem"
-install -m 600 "$WORK/privkey.pem" "$DEST/privkey.pem"
-chown "$OWNER" "$DEST" "$DEST/fullchain.pem" "$DEST/privkey.pem"
+chown "$OWNER" "$DEST"
 chmod 700 "$DEST"
+# Temp names inside $DEST (same filesystem) then rename: readers never see a missing file.
+# Certificate first, key last.
+install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 600 "$WORK/fullchain.pem" "$DEST/.fullchain.pem.new"
+install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 600 "$WORK/privkey.pem" "$DEST/.privkey.pem.new"
+mv -f "$DEST/.fullchain.pem.new" "$DEST/fullchain.pem"
+mv -f "$DEST/.privkey.pem.new" "$DEST/privkey.pem"
 echo "caddy-cert-hook: certificate updated, restarting qod-manager"
 systemctl try-restart qod-manager.service
+# Stamp only after a successful restart, so a failed restart is retried next run.
+printf '%s\n' "$SUM" >"$STAMP"
