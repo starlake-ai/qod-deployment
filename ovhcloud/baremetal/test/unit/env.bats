@@ -130,3 +130,9 @@ teardown() { teardown_common; }
   ( for v in "${QOD_REQUIRED_VARS[@]}"; do unset "$v"; done
     load_env_file "$BM/qod.env.example"; run validate_env; [ "$status" -ge 1 ] )
 }
+
+@test "example and fixture pin both PG admin database keys to postgres" {
+  grep -qx 'QOD_PG_ADMIN_DB=postgres' "$BM/qod.env.example"
+  grep -qx 'PG_ADMIN_DB=postgres' "$BM/qod.env.example"
+  [ "$QOD_PG_ADMIN_DB" = postgres ] && [ "$PG_ADMIN_DB" = postgres ]
+}

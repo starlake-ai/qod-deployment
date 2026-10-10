@@ -8,6 +8,7 @@ Run date: <fill>. Server model: <fill>. Region: gra. PG plan: <fill>.
 |---|---|---|
 | ENTRY_POINT | qod start | Q6 |
 | PG_JDBC_PARAMS | none needed: server refuses cleartext, pgjdbc default sslmode=prefer negotiates TLS | Q2 |
+| PG_ADMIN_DB_EXISTS | <yes/no: database `postgres` exists; if no, CREATE DATABASE postgres as avnadmin> | Q1 |
 | PGSSLMODE_REACHES_NODES | <yes/no> | Q3 |
 | S3_URL_STYLE | <vhost/path> | Q4 |
 | CLEANUP_REMOVES_FILES | <yes/no> | Q4 |
