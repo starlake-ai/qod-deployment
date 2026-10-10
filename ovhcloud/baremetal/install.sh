@@ -120,18 +120,13 @@ load_env_file "$ENV_FILE"
 validate_env || die "fix $ENV_FILE (errors above), then re-run"
 # Secrets stay shell variables for the renderers; children (curl|sh, uv, apt
 # maintainer scripts) must not inherit them.
-while IFS= read -r line || [ -n "$line" ]; do
-  case "$line" in ''|'#'*) continue ;; esac
-  key="${line%%=*}"
-  if [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-    # shellcheck disable=SC2163 # key holds the variable NAME to un-export
-    export -n "$key"
-  fi
-done <"$ENV_FILE"
+unexport_env_file "$ENV_FILE"
 QOD_ROOT=""; unset QOD_SKIP_CHOWN
 
 # --- packages ----------------------------------------------------------------
-ensure_pkgs ca-certificates curl jq python3 openssl nftables postgresql-client \
+# Under policy-rc.d: Caddy must not start with the stock config before the firewall and
+# our Caddyfile exist; it is started or reloaded below once they are in place.
+with_policy_rc_guard ensure_pkgs ca-certificates curl jq python3 openssl nftables postgresql-client \
   openjdk-21-jre-headless caddy
 
 # --- uv and the pinned qod CLI (system-wide, not in a user home) -------------
