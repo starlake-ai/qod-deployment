@@ -1,0 +1,16 @@
+-- Demo RBAC (spec section 7, provision-demo.sh). Run once, when role analyst
+-- does not exist yet. Admin statements commit one by one.
+CREATE ROLE analyst;
+GRANT SELECT ON {{DB}}.{{SCHEMA}}.* TO ROLE analyst;
+-- Row policy: analysts only see French (6) and German (7) customers.
+CREATE ROW POLICY ON {{DB}}.{{SCHEMA}}.customer FOR ROLE analyst
+  USING (c_nationkey IN (6, 7));
+-- Column mask: analysts see only the last 4 digits of the phone number.
+CREATE COLUMN POLICY ON {{DB}}.{{SCHEMA}}.customer COLUMN c_phone FOR ROLE analyst
+  MASK USING ('***-***-' || right(c_phone, 4));
+
+CREATE ROLE engineer;
+GRANT SELECT ON {{DB}}.{{SCHEMA}}.* TO ROLE engineer;
+GRANT INSERT ON {{DB}}.{{SCHEMA}}.* TO ROLE engineer;
+GRANT UPDATE ON {{DB}}.{{SCHEMA}}.* TO ROLE engineer;
+GRANT DELETE ON {{DB}}.{{SCHEMA}}.* TO ROLE engineer;
