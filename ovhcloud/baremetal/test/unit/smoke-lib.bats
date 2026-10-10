@@ -44,7 +44,7 @@ teardown() { teardown_common; }
 @test "fetch_env loads R_ variables, strips quotes, skips comments" {
   cat >"$TMP/bin/ssh" <<'EOS'
 #!/usr/bin/env bash
-printf '# c\nQOD_API_KEY=k1\nQOD_ADMIN_PASSWORD="p w"\nQOD_ADMIN_USERNAME=admin\nbad-key=1\n'
+printf '# c\nQOD_API_KEY=k1\nQOD_ADMIN_PASSWORD="p w"\nQOD_ADMIN_USERNAME=admin\nQOD_PG_DBNAME=qod\nQOD_MANAGED_STORE_BUCKET=b\nbad-key=1\n'
 EOS
   chmod +x "$TMP/bin/ssh"
   QOD_SMOKE_HOST=x fetch_env
@@ -74,4 +74,44 @@ EOS
   ! grep '^argv:' "$CALLS" | grep -q 'SECRET'
   grep -q '^env: KEYSECRET ' "$CALLS"
   grep -q 'PWSECRET' "$CALLS"
+}
+
+@test "fetch_env lists every missing required key" {
+  printf '#!/usr/bin/env bash\nprintf "QOD_API_KEY=k1\\n"\n' >"$TMP/bin/ssh"; chmod +x "$TMP/bin/ssh"
+  QOD_SMOKE_HOST=x
+  run fetch_env
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"QOD_ADMIN_PASSWORD"* && "$output" == *"QOD_PG_DBNAME"* && "$output" == *"QOD_MANAGED_STORE_BUCKET"* ]]
+  [[ "$output" != *"QOD_API_KEY"* ]]
+}
+
+@test "only filter matches the printed sub-check id" {
+  ONLY="S2b"
+  selected S2b; ! selected S2a; ! selected S1b
+  ONLY="L3b"
+  selected L3b disruptive; ! selected L3a disruptive
+}
+
+@test "INFO lines of a passing check are shown" {
+  run check S1b "x" bash -c 'echo "INFO spill 0"; echo noise'
+  [[ "${lines[0]}" == "PASS S1b x" && "${lines[1]}" == "INFO spill 0" && "${#lines[@]}" -eq 2 ]]
+}
+
+@test "close_tunnel kills the pid in the pidfile and is safe without one" {
+  TUNNEL_PIDFILE="$TMP/tun.pid"
+  close_tunnel
+  sleep 30 & echo $! >"$TUNNEL_PIDFILE"; p=$!
+  close_tunnel
+  [ ! -f "$TUNNEL_PIDFILE" ]
+  ! kill -0 "$p" 2>/dev/null
+}
+
+@test "host uses a connect timeout" {
+  cat >"$TMP/bin/ssh" <<EOS
+#!/usr/bin/env bash
+echo "ssh \$*" >>"$CALLS"
+EOS
+  chmod +x "$TMP/bin/ssh"
+  QOD_SMOKE_HOST=h host true
+  grep -q 'ConnectTimeout=10' "$CALLS"
 }

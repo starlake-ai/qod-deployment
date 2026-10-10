@@ -79,7 +79,13 @@ already_done() { grep -qiE 'already (exists|granted|a member|has)' <<<"$1"; }
 # Only used for statements that hold no secret.
 admin_stmt() {
   local n="$1" err
-  if err="$(admin_sql "$2" 2>&1 >/dev/null)"; then return 0; fi
+  if err="$(admin_sql "$2" 2>&1 >/dev/null)"; then
+    # Only CREATE statements fail with "already exists" on a re-run, so a successful
+    # CREATE is a real change. GRANTs are upserts in QoD and succeed silently every
+    # run: announcing them would make every re-run look like a change.
+    case "$2" in CREATE*) echo "created: statement $n" ;; esac
+    return 0
+  fi
   if already_done "$err"; then echo "exists: statement $n"; return 0; fi
   printf '%s\n' "$err" >&2
   die "SQL statement $n failed"
@@ -183,6 +189,7 @@ ensure_user() { # ensure_user NAME ROLE PASSWORD_VAR
   admin_stmt "user-$name-role" "GRANT ROLE $role TO USER $name"
   if [ "$created" = 1 ] || ! pool_access_present "$uid" "$(pool_id)"; then
     admin_stmt "user-$name-pool" "GRANT CONNECT ON POOL $DEMO_POOL TO USER $name"
+    echo "created: pool access of $name"
   else
     echo "exists: pool access of $name"
   fi

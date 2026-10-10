@@ -124,9 +124,28 @@ EOT
   ! grep -q "CREATE USER" "$CALLS"
 }
 
+@test "existing user with pool access reports no change" {
+  user_stub '{"permissions":[{"id":"g1","poolId":"p1","userId":"u1"}]}'
+  run ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
+  [[ "$output" == *"exists: user alice"* ]]
+  [[ "$output" == *"exists: pool access of alice"* ]]
+  [[ "$output" != *"created:"* ]]
+}
+
+@test "a CREATE statement that executes is reported, a GRANT is not" {
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/bin/qod"; chmod +x "$TMP/bin/qod"
+  run admin_stmt 3 "CREATE ROLE x"
+  [ "$output" = "created: statement 3" ]
+  run admin_stmt 4 "GRANT SELECT ON a.b.* TO ROLE x"
+  [ -z "$output" ]
+}
+
 @test "existing user without pool access gets GRANT CONNECT" {
   user_stub '{"permissions":[]}'
-  ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
+  run ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
+  [[ "$output" == *"created: pool access of alice"* ]]
+  [[ "$output" == *"exists: user alice"* ]]
+  ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD >/dev/null
   grep -q "GRANT CONNECT ON POOL bi TO USER alice" "$CALLS"
 }
 

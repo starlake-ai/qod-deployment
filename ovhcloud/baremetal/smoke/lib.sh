@@ -14,10 +14,12 @@ NODE_PROCESS="${NODE_PROCESS:-duckdb}"
 # check ID DESC CMD...: prints PASS or FAIL and counts failures. Always returns 0
 # so a failing check never trips `set -e` in the runner; the count is in FAILS.
 # The command runs with errexit off: it must test every step that matters.
+# Output lines starting with "INFO " from a passing check are shown after its PASS line.
 check() {
   local id="$1" desc="$2" out; shift 2
   if out="$("$@" 2>&1)"; then
     echo "PASS $id $desc"
+    grep '^INFO ' <<<"$out" || true
   else
     echo "FAIL $id $desc: $(tail -5 <<<"$out" | tr '\n' ' ')"
     FAILS=$((FAILS + 1))
@@ -34,7 +36,11 @@ selected() { # selected ID [disruptive]
   return 1
 }
 
-host() { ssh -o BatchMode=yes "$QOD_SMOKE_HOST" "$@"; }
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=10)
+host() { ssh "${SSH_OPTS[@]}" "$QOD_SMOKE_HOST" "$@"; }
+
+# Keys the checks read; fetch_env fails with the list of those missing or empty.
+REQUIRED_ENV="QOD_API_KEY QOD_ADMIN_USERNAME QOD_ADMIN_PASSWORD QOD_PG_DBNAME QOD_MANAGED_STORE_BUCKET"
 
 # fetch_env: read the remote env file into R_<KEY> variables. The file is read
 # over ssh into memory, never written to disk or put on any command line.
@@ -49,15 +55,39 @@ fetch_env() {
     elif [[ "$v" == \'*\' && ${#v} -ge 2 ]]; then v="${v:1:${#v}-2}"; fi
     printf -v "R_$k" '%s' "$v"
   done <<<"$raw"
-  [ -n "${R_QOD_API_KEY:-}" ] && [ -n "${R_QOD_ADMIN_PASSWORD:-}" ] \
-    || { echo "qod.env lacks QOD_API_KEY or QOD_ADMIN_PASSWORD" >&2; return 1; }
+  local missing="" v n
+  for v in $REQUIRED_ENV; do
+    n="R_$v"
+    [ -n "${!n:-}" ] || missing="$missing $v"
+  done
+  [ -z "$missing" ] || { echo "qod.env lacks required keys:$missing" >&2; return 1; }
 }
 
-close_tunnel() { pkill -f "ssh .*-L $TUNNEL_PORT:127.0.0.1:20900" || true; }
+# The tunnel pid lives in a file so a tunnel opened inside a check subshell survives
+# and the runner's own EXIT trap (trap close_tunnel EXIT) can close it.
+TUNNEL_PIDFILE="${TUNNEL_PIDFILE:-${TMPDIR:-/tmp}/qod-smoke-tunnel.$$}"
+close_tunnel() {
+  local pid
+  if [ -f "$TUNNEL_PIDFILE" ]; then
+    pid="$(cat "$TUNNEL_PIDFILE" 2>/dev/null || true)"
+    [ -z "$pid" ] || kill "$pid" 2>/dev/null || true
+    rm -f "$TUNNEL_PIDFILE"
+  fi
+  return 0
+}
 open_tunnel() {
+  local pid i
   close_tunnel
-  ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -f -N -L "$TUNNEL_PORT:127.0.0.1:20900" "$QOD_SMOKE_HOST"
-  trap close_tunnel EXIT
+  ssh "${SSH_OPTS[@]}" -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -N \
+    -L "$TUNNEL_PORT:127.0.0.1:20900" "$QOD_SMOKE_HOST" </dev/null >/dev/null 2>&1 &
+  pid=$!
+  echo "$pid" >"$TUNNEL_PIDFILE"
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$pid" 2>/dev/null || { echo "ssh tunnel exited" >&2; return 1; }
+    nc -z 127.0.0.1 "$TUNNEL_PORT" 2>/dev/null && return 0
+    sleep 1
+  done
+  echo "tunnel to 127.0.0.1:$TUNNEL_PORT did not come up" >&2; return 1
 }
 
 # Secrets go in bash prefix assignments, never through `env VAR=secret` (that puts them in env's argv).
