@@ -60,11 +60,13 @@ managed_s3() { # managed_s3 aws-args...: AWS CLI with the managed-store credenti
 }
 
 admin_sql() { # admin_sql --file FILE | admin_sql "SQL"; superuser over the edge, password via env
+  local -a tm=()
+  [ -z "${ADMIN_TIMEOUT:-}" ] || tm=(timeout "$ADMIN_TIMEOUT")
   # Bash prefix assignments, not `env VAR=...`: the password must never be in any argv.
   QOD_HOST="$QOD_DEPLOY_DOMAIN" QOD_PORT=31338 QOD_TLS=true QOD_TLS_VERIFY=true \
   QOD_TENANT="$DEMO_TENANT" QOD_POOL="$DEMO_POOL" QOD_USER="$QOD_ADMIN_USERNAME" \
   QOD_PASSWORD="$QOD_ADMIN_PASSWORD" QOD_SUPERUSER=true \
-    qod sql "$@"
+    ${tm[@]+"${tm[@]}"} qod sql "$@"
 }
 
 # already_done ERR: true when an admin SQL error only says the object/grant exists.
@@ -99,7 +101,7 @@ ensure_rbac() {
 # probe_tpch: 0 loaded, 1 definitely absent, 2 any other failure (message in PROBE_ERR).
 PROBE_ERR=""
 probe_tpch() {
-  if PROBE_ERR="$(admin_sql "SELECT count(*) FROM $DEMO_SCHEMA.lineitem" 2>&1 >/dev/null)"; then return 0; fi
+  if PROBE_ERR="$(ADMIN_TIMEOUT=60 admin_sql "SELECT count(*) FROM $DEMO_SCHEMA.lineitem" 2>&1 >/dev/null)"; then return 0; fi
   if grep -qiE '(table|schema).*does not exist' <<<"$PROBE_ERR"; then return 1; fi
   return 2
 }
@@ -135,10 +137,36 @@ load_tpch() {
   log "changed: TPC-H SF1 loaded into $DEMO_DB.$DEMO_SCHEMA"
 }
 
+# pool_id: id of the demo pool (qod pool list takes no options in v0.9.11).
+pool_id() {
+  local out
+  out="$(qod --json pool list)" || die "cannot list pools"
+  jq -r --arg t "$DEMO_TENANT" --arg p "$DEMO_POOL" \
+    '[.. | objects | select(.tenant? == $t and .pool? == $p)] | first | .id // empty' <<<"$out"
+}
+
+# user_id NAME: id of a tenant user, empty when absent.
+user_id() {
+  local out
+  out="$(qod --json user list --tenant "$DEMO_TENANT")" || die "cannot list users"
+  jq -r --arg n "$1" '[.. | objects | select(.username? == $n)] | first | .id // empty' <<<"$out"
+}
+
+# pool_access_present UID POOLID: true when the user already holds CONNECT on that
+# pool or on every pool of the tenant (poolId null). The grant is not idempotent in
+# QoD (unique index qodstate_pool_permission_user_unique), so it is checked first.
+pool_access_present() {
+  local out
+  out="$(qod --json pool permission list --tenant "$DEMO_TENANT" --user-id "$1")" \
+    || die "cannot list pool permissions"
+  jq -e --arg p "$2" '[.. | objects | select(has("userId")) | select(.poolId == null or .poolId == $p)] | length > 0' \
+    <<<"$out" >/dev/null
+}
+
 ensure_user() { # ensure_user NAME ROLE PASSWORD_VAR
-  local name="$1" role="$2" pwvar="$3" tmp list pw q="'"
-  list="$(qod --json user list --tenant "$DEMO_TENANT")" || die "cannot list users"
-  if json_has_name "$list" "$name"; then
+  local name="$1" role="$2" pwvar="$3" tmp pw q="'" uid created=0
+  uid="$(user_id "$name")"
+  if [ -n "$uid" ]; then
     echo "exists: user $name"
   else
     mk_tmp tmp
@@ -148,10 +176,16 @@ ensure_user() { # ensure_user NAME ROLE PASSWORD_VAR
     printf "CREATE USER %s PASSWORD '%s' ROLES %s GROUPS qod_no_pools;\n" "$name" "$pw" "$role" >"$tmp"
     admin_sql --file "$tmp" || die "creating user $name failed"
     echo "created: user $name"
+    created=1
   fi
-  # Always (re)issue membership and pool access: repairs a half-finished earlier run.
+  # Repair a half-finished earlier run: role membership is idempotent in QoD,
+  # the pool grant is not, so it is issued only when absent.
   admin_stmt "user-$name-role" "GRANT ROLE $role TO USER $name"
-  admin_stmt "user-$name-pool" "GRANT CONNECT ON POOL $DEMO_POOL TO USER $name"
+  if [ "$created" = 1 ] || ! pool_access_present "$uid" "$(pool_id)"; then
+    admin_stmt "user-$name-pool" "GRANT CONNECT ON POOL $DEMO_POOL TO USER $name"
+  else
+    echo "exists: pool access of $name"
+  fi
 }
 
 wait_ready() {
@@ -185,8 +219,9 @@ main() {
   fi
   qod_ensure pool create --tenant "$DEMO_TENANT" --db "$DEMO_DB" --pool "$DEMO_POOL" \
     --size "$nodes" --dual "$nodes" --min-nodes "$nodes" --max-nodes "$nodes"
-  out="$(qod --json pool list --tenant "$DEMO_TENANT")" || die "cannot list pools"
-  cur="$(jq -r --arg p "$DEMO_POOL" '[.. | objects | select(.name? == $p)] | first | (.minNodes // .size // empty)' <<<"$out")"
+  out="$(qod --json pool list)" || die "cannot list pools"
+  cur="$(jq -r --arg t "$DEMO_TENANT" --arg p "$DEMO_POOL" \
+    '[.. | objects | select(.tenant? == $t and .pool? == $p)] | first | .minNodes // empty' <<<"$out")"
   if [ -n "$cur" ] && [ "$cur" != "$nodes" ]; then
     warn "pool $DEMO_POOL has $cur nodes, this host sizes to $nodes; pool left unchanged"
   fi
