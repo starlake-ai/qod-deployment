@@ -10,21 +10,47 @@ have_cmd() {
   for t in "$@"; do command -v "$t" >/dev/null 2>&1 || { echo "needs '$t' on this workstation"; return 1; }; done
 }
 
-# domain_has_aaaa: true when the domain publishes an AAAA record (dual-stack firewall).
+# domain_has_aaaa: exit 0 when the domain publishes an AAAA record, 1 when it has none, 2 when
+# the resolver failed (SERVFAIL, timeout, no tool): a resolver failure is never "no AAAA".
 domain_has_aaaa() {
-  local out
+  local out rc=0
   if command -v dig >/dev/null 2>&1; then
-    out="$(dig +short +time=5 +tries=2 AAAA "$QOD_SMOKE_DOMAIN" 2>/dev/null)" || return 1
-    grep -q ':' <<<"$out"
-  else
-    out="$(nslookup -type=AAAA "$QOD_SMOKE_DOMAIN" 2>/dev/null)" || return 1
-    grep -E '^Address(es)?:' <<<"$out" | grep -v '#' | grep -q ':'
+    out="$(dig +time=5 +tries=2 AAAA "$QOD_SMOKE_DOMAIN" 2>&1)" || rc=$?
+    [ "$rc" = 0 ] || return 2
+    grep -q 'status: NOERROR' <<<"$out" || return 2
+    grep -E '^[^;].*[[:space:]]AAAA[[:space:]]' <<<"$out" >/dev/null && return 0
+    return 1
+  elif command -v nslookup >/dev/null 2>&1; then
+    out="$(nslookup -type=AAAA "$QOD_SMOKE_DOMAIN" 2>&1)" || rc=$?
+    if [ "$rc" != 0 ]; then
+      grep -qiE "no answer|has no AAAA" <<<"$out" && return 1
+      return 2
+    fi
+    grep -E '^Address(es)?:' <<<"$out" | grep -v '#' | grep -q ':' && return 0
+    return 1
   fi
+  return 2
+}
+
+# listener_ports: stdin is `ss -Htln` output; prints the distinct ports of every listener that is
+# not loopback-only (127.0.0.0/8, ::1, ::ffff:127.*, scoped link-local fe80::...%iface).
+listener_ports() {
+  local line addr ip port
+  while IFS= read -r line; do
+    set -- $line
+    addr="${4:-}"
+    [ -n "$addr" ] || continue
+    port="${addr##*:}"; ip="${addr%:*}"; ip="${ip#[}"; ip="${ip%]}"; ip="${ip%%\%*}"
+    [[ "$port" =~ ^[0-9]+$ ]] || continue
+    case "$ip" in 127.*|::1|::ffff:127.*|fe80:*) continue ;; esac
+    echo "$port"
+  done | sort -un
 }
 
 # x1_family 4|6: ports that must answer, ports that must not, over one IP family.
+# The "must not" set is the static list plus every port the host reports listening (X1_LISTEN).
 x1_family() {
-  local fam="$1" p bad=0
+  local fam="$1" p bad=0 seen=" "
   for p in "${X1_OPEN[@]}"; do
     nc "-$fam" -z -w 5 "$QOD_SMOKE_DOMAIN" "$p" 2>/dev/null || {
       if [ "$fam" = 6 ] && [ "$p" != 443 ]; then
@@ -34,7 +60,11 @@ x1_family() {
       fi
     }
   done
-  for p in "${X1_CLOSED[@]}"; do
+  # shellcheck disable=SC2086 # X1_LISTEN is a space separated port list
+  for p in "${X1_CLOSED[@]}" ${X1_LISTEN:-}; do
+    case "$seen" in *" $p "*) continue ;; esac
+    seen="$seen$p "
+    case "$p" in 22|443|31338|9494) continue ;; esac
     if nc "-$fam" -z -w 3 "$QOD_SMOKE_DOMAIN" "$p" 2>/dev/null; then echo "IPv$fam port $p open, expected closed"; bad=1; fi
   done
   # 22 is open to ADMIN_CIDRS by design; from this admin workstation it is information, not a failure.
@@ -45,11 +75,16 @@ x1_family() {
 }
 
 x1_ports() {
-  local bad=0 out
+  local bad=0 out ss rc=0
   have_cmd nc || return 1
+  ss="$(host "ss -Htln" 2>&1)" || { echo "cannot list listeners on the host: $ss"; return 1; }
+  [ -n "$ss" ] || { echo "host reports no listening TCP sockets, which cannot be right"; return 1; }
+  X1_LISTEN="$(listener_ports <<<"$ss" | tr '\n' ' ')"
+  echo "INFO host non-loopback listeners: ${X1_LISTEN:-none}"
   out="$(x1_family 4)" || bad=1
   [ -z "$out" ] || echo "$out"
-  if domain_has_aaaa; then
+  domain_has_aaaa || rc=$?
+  if [ "$rc" = 0 ]; then
     if nc -6 -z -w 5 "$QOD_SMOKE_DOMAIN" 443 2>/dev/null; then
       out="$(x1_family 6)" || bad=1
       [ -z "$out" ] || echo "$out"
@@ -59,8 +94,11 @@ x1_ports() {
       echo "$QOD_SMOKE_DOMAIN has an AAAA record but 443 does not answer over IPv6 from here; fix IPv6 or set QOD_SMOKE_NO_IPV6=1 if this workstation has none"
       bad=1
     fi
-  else
+  elif [ "$rc" = 1 ]; then
     echo "INFO no AAAA record for $QOD_SMOKE_DOMAIN, IPv6 not checked"
+  else
+    echo "AAAA lookup for $QOD_SMOKE_DOMAIN failed (resolver error or no dig/nslookup): IPv6 exposure cannot be ruled out"
+    bad=1
   fi
   return "$bad"
 }
@@ -113,17 +151,68 @@ x3_certs() {
   return "$bad"
 }
 
-x4_pg_private() {
+# X4a: the host reaches managed PG over TLS only (preflight, run on the host).
+x4a_pg_tls() {
   local out
-  have_cmd nc || return 1
-  [ -n "${R_QOD_PG_HOST:-}" ] && [ -n "${R_QOD_PG_PORT:-}" ] || { echo "QOD_PG_HOST or QOD_PG_PORT missing from qod.env"; return 1; }
-  if nc -z -w 5 "$R_QOD_PG_HOST" "$R_QOD_PG_PORT" 2>/dev/null; then
-    echo "managed PG $R_QOD_PG_HOST:$R_QOD_PG_PORT answers from the internet"; return 1
-  fi
   out="$(host "sudo /opt/qod-deploy/preflight.sh 2>&1")" || true
   grep -q '^PASS pg_tls$' <<<"$out" || { echo "preflight pg_tls did not pass from the host"; return 1; }
   grep -q '^PASS pg_cleartext_refused$' <<<"$out" || { echo "preflight pg_cleartext_refused did not pass: cleartext may be accepted"; return 1; }
 }
+
+# addr_class ADDR: private (RFC1918, CGNAT 100.64/10, loopback, link-local, fc00::/7, fe80::/10) or public.
+addr_class() {
+  local a
+  a="$(tr 'A-F' 'a-f' <<<"$1")"
+  case "$a" in
+    10.*|127.*|192.168.*|169.254.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) echo private ;;
+    100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) echo private ;;
+    fc*:*|fd*:*|fe8*:*|fe9*:*|fea*:*|feb*:*|::1) echo private ;;
+    *) echo public ;;
+  esac
+}
+
+# resolve_addrs HOST: IPv4 and IPv6 addresses of HOST, one per line; fails when none resolve.
+resolve_addrs() {
+  local h="$1" out=""
+  if [[ "$h" =~ ^[0-9.]+$ || "$h" == *:* ]]; then echo "$h"; return 0; fi
+  if command -v dig >/dev/null 2>&1; then
+    out="$( { dig +short +time=5 +tries=2 A "$h"; dig +short +time=5 +tries=2 AAAA "$h"; } 2>/dev/null \
+            | grep -E '^[0-9a-fA-F:.]+$' || true)"
+  elif command -v python3 >/dev/null 2>&1; then
+    out="$(python3 -c 'import socket,sys; print("\n".join(sorted({a[4][0] for a in socket.getaddrinfo(sys.argv[1], None)})))' "$h" 2>/dev/null || true)"
+  fi
+  [ -n "$out" ] || return 1
+  echo "$out"
+}
+
+# x4b_probe_public: FAIL when a public address of the managed PG (or QOD_SMOKE_PG_PUBLIC_HOST) answers.
+x4b_probe_public() {
+  local a addrs pub="${QOD_SMOKE_PG_PUBLIC_HOST:-}" targets="" n=0
+  have_cmd nc || return 1
+  addrs="$(resolve_addrs "$R_QOD_PG_HOST")" || { echo "$R_QOD_PG_HOST does not resolve from this workstation"; return 1; }
+  for a in $addrs; do [ "$(addr_class "$a")" = public ] && targets="$targets $a"; done
+  if [ -n "$pub" ]; then
+    for a in $(resolve_addrs "$pub") ; do targets="$targets $a"; n=1; done
+    [ "$n" = 1 ] || { echo "QOD_SMOKE_PG_PUBLIC_HOST=$pub does not resolve"; return 1; }
+  fi
+  [ -n "$targets" ] || { echo "no public address to probe"; return 1; }
+  for a in $targets; do
+    if nc -z -w 5 "$a" "$R_QOD_PG_PORT" 2>/dev/null; then echo "managed PG answers on public address $a:$R_QOD_PG_PORT"; return 1; fi
+  done
+}
+
+# x4b_mode: prints "skip <why>" when the name only resolves to private addresses and no public
+# endpoint was given, "run" when a public address is probeable, "fail <why>" otherwise.
+x4b_mode() {
+  local addrs a anypub=0
+  [ -n "${R_QOD_PG_HOST:-}" ] && [ -n "${R_QOD_PG_PORT:-}" ] || { echo "fail QOD_PG_HOST or QOD_PG_PORT missing from qod.env"; return 0; }
+  addrs="$(resolve_addrs "$R_QOD_PG_HOST")" || { echo "fail $R_QOD_PG_HOST does not resolve from this workstation"; return 0; }
+  for a in $addrs; do [ "$(addr_class "$a")" = public ] && anypub=1; done
+  if [ "$anypub" = 1 ] || [ -n "${QOD_SMOKE_PG_PUBLIC_HOST:-}" ]; then echo run; return 0; fi
+  echo "skip $R_QOD_PG_HOST resolves to private addresses only ($(tr '\n' ' ' <<<"$addrs")): a workstation probe proves nothing. Manual: verify in the OVHcloud console that the cluster's authorised IPs equal the vRack subnet only, no public IPs"
+}
+
+x4b_fail() { echo "$*"; return 1; }
 
 # csv_lines OUT: CSV output without CR and quotes, empty lines dropped.
 csv_lines() { tr -d '\r"' <<<"$1" | grep -v '^$' || true; }
@@ -134,7 +223,10 @@ x5_rbac() {
   #    FlightSqlRouter.scala:531 + PostgresAclValidator.scala:148-151:
   #    "access denied: user:alice lacks grants on <catalog.schema.table>:<verb>"
   out="$(sql_as alice R_QOD_DEMO_ANALYST_PASSWORD "INSERT INTO $DEMO_SCHEMA.region VALUES (99, 'X', 'x')" 2>&1)"; rc=$?
-  [ "$rc" != 0 ] || { echo "analyst INSERT succeeded"; return 1; }
+  if [ "$rc" = 0 ]; then
+    sql_admin "DELETE FROM $DEMO_SCHEMA.region WHERE r_regionkey = 99" >/dev/null 2>&1 || echo "WARNING: could not delete region row 99, remove it by hand"
+    echo "analyst INSERT succeeded"; return 1
+  fi
   grep -qE 'access denied: .*lacks grants on' <<<"$out" || { echo "INSERT failed for another reason: $out"; return 1; }
   cnt="$(sql_admin "SELECT count(*) FROM $DEMO_SCHEMA.region WHERE r_regionkey = 99" --csv 2>&1)" \
     || { echo "cannot verify the denied row is absent: $cnt"; return 1; }
@@ -177,7 +269,7 @@ x6_encryption_required() {
   fi
 }
 
-# x7_repo_scan: no secret from qod.env occurs in the repo (tracked and untracked files).
+# x7_repo_scan: no secret from qod.env occurs in the repo (tracked and untracked files, and all history).
 # The values reach git grep through a mode-600 file (-f), never argv.
 x7_repo_scan() {
   ( umask 077
@@ -196,8 +288,18 @@ x7_repo_scan() {
     git -C "$top" grep -I -l -F -f "$pat" --untracked >/dev/null 2>&1; rc=$?
     case "$rc" in
       0) echo "LEAK repo"; exit 1 ;;
-      1) exit 0 ;;
+      1) ;;
       *) echo "git grep failed (exit $rc)"; exit 1 ;;
+    esac
+    # History too: a secret committed and later removed is still leaked. No -q on grep, so
+    # git log is read to the end and PIPESTATUS stays meaningful.
+    git -C "$top" log --all -p --no-color 2>/dev/null | grep -F -f "$pat" >/dev/null
+    rc=("${PIPESTATUS[@]}")
+    [ "${rc[0]}" = 0 ] || { echo "git log failed (exit ${rc[0]})"; exit 1; }
+    case "${rc[1]}" in
+      0) echo "LEAK repo history"; exit 1 ;;
+      1) exit 0 ;;
+      *) echo "grep over history failed (exit ${rc[1]})"; exit 1 ;;
     esac )
 }
 
@@ -216,7 +318,15 @@ group_security() {
   if selected X1; then check X1 "only 443, 31338, 9494 (and 22 from admin IPs) answer, IPv4 and IPv6" x1_ports; fi
   if selected X2; then check X2 "/metrics not reachable from the internet" x2_metrics; fi
   if selected X3; then check X3 "Flight SQL, Quack and UI present a valid public certificate" x3_certs; fi
-  if selected X4; then check X4 "managed PG: not internet reachable, TLS only" x4_pg_private; fi
+  if selected X4a; then check X4a "managed PG over TLS only (cleartext refused)" x4a_pg_tls; fi
+  if selected X4b; then
+    local mode; mode="$(x4b_mode)"
+    case "$mode" in
+      run) check X4b "managed PG reachable only from the vRack (no public answer)" x4b_probe_public ;;
+      skip*) skip X4b "managed PG reachable only from the vRack" "${mode#skip }" ;;
+      *) check X4b "managed PG reachable only from the vRack" x4b_fail "${mode#fail }" ;;
+    esac
+  fi
   if selected X5; then check X5 "analyst denied writes, masked column, row policy" x5_rbac; fi
   if selected X6; then check X6 "unencrypted database creation refused" x6_encryption_required; fi
   if selected X7; then check X7 "no secret in ps, journald, initSql or repo" x7_secrets; fi

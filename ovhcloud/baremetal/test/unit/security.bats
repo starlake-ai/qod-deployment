@@ -97,6 +97,15 @@ EOS
   [[ "$output" == *"ERROR journalctl failed"* ]]
 }
 
+@test "host scan: a grep that errors is an ERROR, not a pass" {
+  printf '#!/usr/bin/env bash
+exit 2
+' >"$TMP/bin/grep"; chmod +x "$TMP/bin/grep"
+  run bash "$BM/smoke/host-secret-scan.sh"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *CLEAN* ]]
+}
+
 @test "host scan: no tenants listed is an ERROR" {
   printf '#!/usr/bin/env bash\necho "[]"\n' >"$TMP/bin/qod"
   run bash "$BM/smoke/host-secret-scan.sh"
@@ -173,11 +182,99 @@ EOS
 @test "x1 fails when AAAA exists but IPv6 is unreachable, unless acknowledged" {
   ws_setup
   printf '#!/usr/bin/env bash\ncase "$*" in *-6*) exit 1 ;; *) exit 0 ;; esac\n' >"$TMP/bin/nc"
-  printf '#!/usr/bin/env bash\necho 2001:db8::1\n' >"$TMP/bin/dig"
+  printf '#!/usr/bin/env bash\nprintf ";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\\nqod.example.com. 60 IN AAAA 2001:db8::1\\n"\n' >"$TMP/bin/dig"
   chmod +x "$TMP/bin/nc" "$TMP/bin/dig"
+  host() { echo "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*"; }
   X1_CLOSED=()
   run x1_ports; [ "$status" -ne 0 ]; [[ "$output" == *"AAAA record but 443 does not answer over IPv6"* ]]
   QOD_SMOKE_NO_IPV6=1 run x1_ports; [ "$status" -eq 0 ]; [[ "$output" == *"IPv6 not checked"* ]]
+}
+
+@test "x1: a resolver failure is a FAIL, not 'no AAAA'" {
+  ws_setup
+  printf '#!/usr/bin/env bash\nprintf ";; ->>HEADER<<- opcode: QUERY, status: SERVFAIL, id: 1\\n"\n' >"$TMP/bin/dig"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/bin/nc"; chmod +x "$TMP/bin/dig" "$TMP/bin/nc"
+  host() { echo "LISTEN 0 4096 0.0.0.0:443 0.0.0.0:*"; }
+  X1_CLOSED=()
+  run x1_ports; [ "$status" -ne 0 ]; [[ "$output" == *"AAAA lookup"*"failed"* ]]
+  printf '#!/usr/bin/env bash\nprintf ";; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\\n"\n' >"$TMP/bin/dig"
+  run x1_ports; [ "$status" -eq 0 ]; [[ "$output" == *"no AAAA record"* ]]
+}
+
+@test "listener_ports keeps public and wildcard listeners, drops loopback and link-local" {
+  ws_setup
+  run listener_ports <<'EOS'
+LISTEN 0 4096 127.0.0.1:20900 0.0.0.0:*
+LISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*
+LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*
+LISTEN 0 4096 *:443 *:*
+LISTEN 0 4096 [::]:443 [::]:*
+LISTEN 0 4096 [::1]:2019 [::]:*
+LISTEN 0 4096 [fe80::1%eth0]:7000 [::]:*
+LISTEN 0 4096 [::ffff:127.0.0.1]:8888 [::]:*
+LISTEN 0 4096 10.1.2.3:21901 0.0.0.0:*
+LISTEN 0 4096 [2001:db8::5]:9090 [::]:*
+EOS
+  [ "$output" = "$(printf '22\n443\n9090\n21901')" ]
+}
+
+@test "x1 probes every host listener outside the allowed set, including node ports" {
+  ws_setup
+  printf '#!/usr/bin/env bash\nport="${@: -1}"\ncase "$port" in 443|31338|9494|22|21950) exit 0 ;; *) exit 1 ;; esac\n' >"$TMP/bin/nc"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/bin/dig"; chmod +x "$TMP/bin/nc" "$TMP/bin/dig"
+  X1_CLOSED=(80); X1_LISTEN="22 443 21950"
+  run x1_family 4; [ "$status" -ne 0 ]; [[ "$output" == *"port 21950 open, expected closed"* ]]
+  X1_LISTEN="22 443"
+  run x1_family 4; [ "$status" -eq 0 ]
+}
+
+@test "addr_class separates private, CGNAT and link-local from public" {
+  ws_setup
+  for a in 10.0.0.5 192.168.1.1 172.16.0.1 172.31.9.9 100.64.0.1 100.127.1.1 169.254.1.1 fd00::1 fe80::1 ::1; do
+    [ "$(addr_class $a)" = private ] || { echo "$a"; false; }
+  done
+  for a in 8.8.8.8 172.32.0.1 100.128.0.1 100.63.0.1 2001:db8::1 51.68.1.1; do
+    [ "$(addr_class $a)" = public ] || { echo "$a"; false; }
+  done
+}
+
+@test "x4b: private-only resolution is a SKIP with the manual instruction, public is probed, unresolvable fails" {
+  ws_setup
+  R_QOD_PG_HOST=10.20.0.5 R_QOD_PG_PORT=20184
+  run x4b_mode; [[ "$output" == "skip "*"authorised IPs equal the vRack subnet only, no public IPs"* ]]
+  R_QOD_PG_HOST=51.68.1.1
+  run x4b_mode; [ "$output" = run ]
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/bin/nc"; chmod +x "$TMP/bin/nc"
+  run x4b_probe_public; [ "$status" -ne 0 ]; [[ "$output" == *"answers on public address"* ]]
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/bin/nc"
+  run x4b_probe_public; [ "$status" -eq 0 ]
+  R_QOD_PG_HOST=pg.invalid.example
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/bin/dig"; chmod +x "$TMP/bin/dig"
+  run x4b_mode; [[ "$output" == "fail "*"does not resolve"* ]]
+}
+
+@test "x4b: QOD_SMOKE_PG_PUBLIC_HOST is probed even when the private name is private" {
+  ws_setup
+  R_QOD_PG_HOST=10.20.0.5 R_QOD_PG_PORT=20184 QOD_SMOKE_PG_PUBLIC_HOST=51.68.9.9
+  run x4b_mode; [ "$output" = run ]
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/bin/nc"; chmod +x "$TMP/bin/nc"
+  run x4b_probe_public; [ "$status" -ne 0 ]
+}
+
+@test "x4a needs both preflight PASS lines" {
+  ws_setup
+  host() { printf 'PASS pg_tls\nPASS pg_cleartext_refused\n'; }
+  run x4a_pg_tls; [ "$status" -eq 0 ]
+  host() { printf 'PASS pg_tls\nFAIL pg_cleartext_refused: x\n'; }
+  run x4a_pg_tls; [ "$status" -ne 0 ]
+}
+
+@test "x5 removes row 99 when the analyst INSERT unexpectedly succeeds" {
+  ws_setup
+  sql_as() { return 0; }
+  sql_admin() { echo "$*" >>"$CALLS"; }
+  run x5_rbac; [ "$status" -ne 0 ]; [[ "$output" == *"INSERT succeeded"* ]]
+  grep -q "DELETE FROM tpch1.region WHERE r_regionkey = 99" "$CALLS"
 }
 
 @test "x3 refuses LibreSSL with a clear message" {
@@ -188,9 +285,11 @@ EOS
   [[ "$output" == *"OpenSSL 1.1.1 or 3.x"* ]]
 }
 
-@test "x7 repo scan: clean repo passes, a leaked secret fails, and the secret never reaches argv" {
+@test "x7 repo scan: clean passes, leak in a file fails, and the secret never appears in any git argv" {
   command -v git >/dev/null || skip "git not in the test image"
   ws_setup
+  real="$(command -v git)"
+  printf '#!/usr/bin/env bash\necho "git $*" >>"%s"\nexec "%s" "$@"\n' "$CALLS" "$real" >"$TMP/bin/git"; chmod +x "$TMP/bin/git"
   R_QOD_PG_PASSWORD=pgpass-1234567; R_QOD_API_KEY=apikey-abcdefgh; R_QOD_ADMIN_USERNAME=admin
   git init -q "$TMP/repo"; echo hello >"$TMP/repo/a.txt"
   HERE="$TMP/repo"
@@ -198,6 +297,20 @@ EOS
   echo "x pgpass-1234567 y" >"$TMP/repo/leak.txt"   # untracked file counts too
   run x7_repo_scan; [ "$status" -ne 0 ]; [[ "$output" == *"LEAK repo"* ]]
   [[ "$output" != *pgpass-1234567* ]]
+  [ -s "$CALLS" ]
+  ! grep -qE 'pgpass-1234567|apikey-abcdefgh' "$CALLS"
+}
+
+@test "x7 repo scan: a secret committed then removed is found in history" {
+  command -v git >/dev/null || skip "git not in the test image"
+  ws_setup
+  R_QOD_PG_PASSWORD=pgpass-1234567
+  git init -q "$TMP/repo"; cd "$TMP/repo"
+  git config user.email t@t; git config user.name t
+  echo "pw pgpass-1234567" >f.txt; git add f.txt; git commit -qm one
+  echo clean >f.txt; git commit -qam two
+  HERE="$TMP/repo"
+  run x7_repo_scan; [ "$status" -ne 0 ]; [[ "$output" == *"LEAK repo history"* ]]
 }
 
 @test "x7 repo scan: no secrets fetched is a failure, not a pass" {

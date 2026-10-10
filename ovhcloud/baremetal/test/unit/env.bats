@@ -57,6 +57,14 @@ teardown() { teardown_common; }
   [[ "$output" == *"QOD_API_KEY must be at least 20"* ]]
 }
 
+@test "demo and grafana passwords need 12 characters" {
+  export QOD_DEMO_ANALYST_PASSWORD=short QOD_DEMO_ENGINEER_PASSWORD=short QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD=short
+  run validate_env
+  [[ "$output" == *"QOD_DEMO_ANALYST_PASSWORD must be at least 12"* ]]
+  [[ "$output" == *"QOD_DEMO_ENGINEER_PASSWORD must be at least 12"* ]]
+  [[ "$output" == *"QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD must be at least 12"* ]]
+}
+
 @test "heap above 2g refused" {
   export JAVA_OPTS="-Xmx4g"
   run validate_env
