@@ -9,7 +9,13 @@ docker run --rm -v "$ROOT:/src:ro" ubuntu:24.04 bash -c '
   set -euo pipefail
   apt-get update -qq >/dev/null
   cp -r /src /tmp/bm
-  mkdir -p /etc/qod
+  # (a) fresh host, no env file: install.sh installs the example and stops
+  if /tmp/bm/install.sh > /tmp/fresh.log 2>&1; then echo "fresh run should fail"; exit 1; fi
+  grep -q "change-me" /tmp/fresh.log || { echo "fresh run did not mention change-me"; cat /tmp/fresh.log; exit 1; }
+  test "$(stat -c "%a %U:%G" /etc/qod/qod.env)" = "600 qod:qod"
+  if /tmp/bm/install.sh > /tmp/example.log 2>&1; then echo "untouched example should fail"; exit 1; fi
+  grep -q "^ERROR: " /tmp/example.log || { echo "no ERROR lines for the example"; cat /tmp/example.log; exit 1; }
+  ! grep -Eq "ducklake|s3\.gra\.io|/etc/qod/tls/privkey" /tmp/example.log || { echo "example value leaked"; cat /tmp/example.log; exit 1; }
   install -m 600 /tmp/bm/test/fixtures/qod.env.valid /etc/qod/qod.env
   /tmp/bm/install.sh > /tmp/run1.log 2>&1 || { cat /tmp/run1.log; exit 1; }
   /tmp/bm/install.sh > /tmp/run2.log 2>&1 || { cat /tmp/run2.log; exit 1; }
@@ -22,5 +28,7 @@ docker run --rm -v "$ROOT:/src:ro" ubuntu:24.04 bash -c '
   test "$(stat -c "%a %U" /etc/qod/qod.env)" = "600 qod"
   test "$(stat -c "%a %U" /fastdisk/duckdb-tmp)" = "700 qod"
   grep -q "Environment=QOD_VERSION=0.9.11" /etc/systemd/system/qod-manager.service.d/10-version.conf
+  test "$(stat -c "%a" /opt/qod-deploy/caddy-cert-hook.sh)" = 755
+  setpriv --reuid=qod --regid=qod --clear-groups /usr/local/bin/qod --help >/dev/null
   test -L /etc/systemd/system/multi-user.target.wants/qod-manager.service
   echo IDEMPOTENT_OK'

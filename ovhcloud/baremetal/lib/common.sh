@@ -44,11 +44,39 @@ install_file() { install_content "$2" "$3" "$4" <"$1"; }
 
 ensure_pkgs() {
   local missing=() p
-  for p in "$@"; do dpkg -s "$p" >/dev/null 2>&1 || missing+=("$p"); done
+  if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
+    DEBIAN_FRONTEND=noninteractive dpkg --configure -a
+    CHANGED=$((CHANGED + 1))
+    log "changed: dpkg --configure -a (interrupted installs repaired)"
+  fi
+  for p in "$@"; do
+    [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || missing+=("$p")
+  done
   [ "${#missing[@]}" -eq 0 ] && return 0
+  apt-get update -qq
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
   CHANGED=$((CHANGED + 1))
   log "changed: packages ${missing[*]}"
+}
+
+# ssh_peer_ips: one IP per line for every SSH peer we can see: established TCP
+# sessions to local port 22 (works under sudo, which strips SSH_CLIENT), plus
+# SSH_CONNECTION / SSH_CLIENT / `who -m` when present. IPv4-mapped IPv6 is
+# normalised to IPv4.
+ssh_peer_ips() {
+  {
+    ss -Htn state established '( sport = :22 )' 2>/dev/null | awk '{print $4}'
+    printf '%s\n' "${SSH_CONNECTION:-}" "${SSH_CLIENT:-}"
+    who -m 2>/dev/null | sed -n 's/.*(\(.*\)).*/\1/p'
+  } | awk '
+    NF {
+      p = $1
+      if (p ~ /^\[/) { sub(/\]:[0-9]+$/, "", p); sub(/^\[/, "", p) }
+      else if (p ~ /^[0-9.]+:[0-9]+$/) { sub(/:[0-9]+$/, "", p) }
+      sub(/%.*/, "", p)
+      sub(/^::ffff:/, "", p)
+      if (p ~ /^[0-9a-fA-F:.]+$/ && p ~ /[.:]/) print p
+    }' | sort -u
 }
 
 ip_in_cidrs() {
