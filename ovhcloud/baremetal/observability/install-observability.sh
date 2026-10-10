@@ -14,7 +14,17 @@ QOD_TAG="v0.9.11"
 DASH_URL="https://raw.githubusercontent.com/starlake-ai/quack-on-demand/$QOD_TAG/observability/grafana-dashboard-single.json"
 
 [ "$(id -u)" = 0 ] || die "run as root"
-load_env_file "${QOD_ENV_FILE:-/etc/qod/qod.env}"
+# Debug knobs of lib/common.sh never come from the env file or the caller, as in install.sh;
+# only the bats suite (QOD_TEST_MODE=1, read before the env file is loaded) keeps its temp root.
+keep_root=""; keep_skip=""
+if [ "${QOD_TEST_MODE:-0}" = 1 ]; then keep_root="$QOD_ROOT"; keep_skip="${QOD_SKIP_CHOWN:-}"; fi
+ENV_FILE="${QOD_ENV_FILE:-/etc/qod/qod.env}"
+load_env_file "$ENV_FILE"
+QOD_ROOT="$keep_root"; unset QOD_SKIP_CHOWN
+if [ -n "$keep_skip" ]; then QOD_SKIP_CHOWN="$keep_skip"; fi
+# Secrets stay shell variables (the Grafana password is written with the printf builtin);
+# apt, curl and gpg must not inherit them.
+unexport_env_file "$ENV_FILE"
 [ -n "${QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD:-}" ] || die "QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD is not set"
 
 if [ ! -f "$QOD_ROOT/etc/apt/sources.list.d/grafana.list" ]; then
@@ -26,14 +36,7 @@ if [ ! -f "$QOD_ROOT/etc/apt/sources.list.d/grafana.list" ]; then
 fi
 # Block the package postinst auto-start (both daemons would otherwise listen on all
 # interfaces until we configure them); they are started after configuration below.
-policy="$QOD_ROOT/usr/sbin/policy-rc.d"
-if [ ! -e "$policy" ]; then
-  mkdir -p "$(dirname "$policy")"
-  printf '#!/bin/sh\nexit 101\n' >"$policy"; chmod 755 "$policy"
-  trap 'rm -f "$policy"' EXIT
-fi
-ensure_pkgs prometheus grafana
-rm -f "$policy"; trap - EXIT
+with_policy_rc_guard ensure_pkgs prometheus grafana
 
 dashfile="$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
 tagfile="$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag"

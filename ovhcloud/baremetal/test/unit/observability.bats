@@ -4,7 +4,7 @@ setup() {
   OBS="$BM/observability"
   PW='S3cr3t-Graf4na-pw'
   printf 'QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD=%s\n' "$PW" >"$TMP/qod.env"
-  export QOD_ENV_FILE="$TMP/qod.env"
+  export QOD_ENV_FILE="$TMP/qod.env" QOD_TEST_MODE=1
   stub id 0 0
   stub apt-get; stub systemctl; stub dpkg
   stub dpkg-query 0 installed
@@ -106,4 +106,36 @@ teardown() { teardown_common; }
   [ "$status" -ne 0 ]
   grep -q qod-single "$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
   [ "$(cat "$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag")" = v0.9.10 ]
+}
+
+@test "env-file values are not exported to apt-get, curl or gpg" {
+  rm -f "$QOD_ROOT/etc/apt/sources.list.d/grafana.list"
+  for t in apt-get curl; do
+    cat >"$TMP/bin/$t" <<EOS
+#!/usr/bin/env bash
+echo "$t env:\${QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD:+LEAKED}" >>"$CALLS.env"
+[ "$t" != curl ] || echo '{"uid":"qod-single"}'
+exit 0
+EOS
+    chmod +x "$TMP/bin/$t"
+  done
+  : >"$CALLS.env"
+  run "$OBS/install-observability.sh"
+  [ "$status" -eq 0 ]
+  grep -q "^curl env:" "$CALLS.env"
+  grep -q "^apt-get env:" "$CALLS.env"
+  ! grep -q LEAKED "$CALLS.env"
+}
+
+@test "QOD_ROOT and QOD_SKIP_CHOWN in the env file are ignored" {
+  printf 'QOD_ROOT=%s\nQOD_SKIP_CHOWN=0\n' "$TMP/evil" >>"$QOD_ENV_FILE"
+  run "$OBS/install-observability.sh"
+  [ "$status" -eq 0 ]
+  [ ! -e "$TMP/evil" ]
+  [ -s "$QOD_ROOT/etc/grafana/grafana-qod.env" ]
+}
+
+@test "outside test mode the caller's QOD_ROOT is reset too" {
+  grep -q 'QOD_TEST_MODE' "$OBS/install-observability.sh"
+  grep -qE '^QOD_ROOT="\$keep_root"' "$OBS/install-observability.sh"
 }

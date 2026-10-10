@@ -24,6 +24,20 @@ load_env_file() {
   done <"$file"
 }
 
+# unexport_env_file FILE: keep FILE's keys as shell variables but stop exporting them, so
+# children (apt maintainer scripts, curl, gpg, uv) never inherit secrets.
+unexport_env_file() {
+  local line key
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ''|'#'*) continue ;; esac
+    key="${line%%=*}"
+    if [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      # shellcheck disable=SC2163 # key holds the variable NAME to un-export
+      export -n "$key"
+    fi
+  done <"$1"
+}
+
 # install_content DST MODE OWNER  (content on stdin)
 install_content() {
   local dst="$QOD_ROOT$1" mode="$2" owner="$3" tmp
@@ -58,6 +72,26 @@ ensure_pkgs() {
   DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "${missing[@]}"
   CHANGED=$((CHANGED + 1))
   log "changed: packages ${missing[*]}"
+}
+
+# with_policy_rc_guard CMD...: run CMD (a package install) with a policy-rc.d that forbids
+# maintainer scripts to start services, so no daemon (Caddy, Grafana...) runs with its stock
+# config before ours is in place. The file is created only when absent and removed after CMD,
+# or by the EXIT trap when CMD fails under set -e. Callers must not rely on their own EXIT trap
+# across this call. CMD runs in this shell (CHANGED survives) and with errexit intact.
+POLICY_RC_OURS=""
+_policy_rc_cleanup() { if [ -n "$POLICY_RC_OURS" ]; then rm -f "$POLICY_RC_OURS"; POLICY_RC_OURS=""; fi; }
+with_policy_rc_guard() {
+  local policy="$QOD_ROOT/usr/sbin/policy-rc.d" ours=0
+  if [ ! -e "$policy" ]; then
+    mkdir -p "$(dirname "$policy")"
+    printf '#!/bin/sh\nexit 101\n' >"$policy"; chmod 755 "$policy"
+    POLICY_RC_OURS="$policy"; ours=1
+    trap '_policy_rc_cleanup' EXIT
+  fi
+  "$@"
+  _policy_rc_cleanup
+  if [ "$ours" = 1 ]; then trap - EXIT; fi
 }
 
 # _norm_peer RAW: print the bare IP of an ss peer ("1.2.3.4:5", "[v6]:5",

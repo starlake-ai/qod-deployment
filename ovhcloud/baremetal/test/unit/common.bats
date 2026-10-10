@@ -159,3 +159,29 @@ peer_setup() {
   [[ "$output" != *198.51.100.7* ]]
   [ "$(echo "$output" | wc -l)" -eq 2 ]
 }
+
+@test "with_policy_rc_guard blocks service starts during the command and removes its own file" {
+  run with_policy_rc_guard bash -c '"$QOD_ROOT/usr/sbin/policy-rc.d"; echo "policy=$?"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"policy=101"* ]]
+  [ ! -e "$QOD_ROOT/usr/sbin/policy-rc.d" ]
+}
+
+@test "with_policy_rc_guard keeps a policy-rc.d it did not create" {
+  mkdir -p "$QOD_ROOT/usr/sbin"; printf '#!/bin/sh\nexit 0\n' >"$QOD_ROOT/usr/sbin/policy-rc.d"
+  with_policy_rc_guard true
+  grep -q "exit 0" "$QOD_ROOT/usr/sbin/policy-rc.d"
+}
+
+@test "with_policy_rc_guard removes its file when the command fails under set -e" {
+  run bash -c 'set -euo pipefail; . "$BM/lib/common.sh"; with_policy_rc_guard false; echo unreachable'
+  [ "$status" -eq 1 ]
+  [[ "$output" != *unreachable* ]]
+  [ ! -e "$QOD_ROOT/usr/sbin/policy-rc.d" ]
+}
+
+@test "install.sh installs caddy and the other daemons under the policy-rc.d guard" {
+  grep -A1 '^with_policy_rc_guard ensure_pkgs ' "$BM/install.sh" | grep -qw caddy
+  [ "$(grep -cw caddy <(grep -E '^ *(with_policy_rc_guard )?ensure_pkgs|^  openjdk' "$BM/install.sh"))" -eq 1 ]
+  grep -qE '^with_policy_rc_guard ensure_pkgs prometheus grafana' "$BM/observability/install-observability.sh"
+}
