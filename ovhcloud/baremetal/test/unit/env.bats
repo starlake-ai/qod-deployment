@@ -75,6 +75,44 @@ teardown() { teardown_common; }
   [[ "$output" == *"QOD_DEPLOY_ADMIN_CIDRS must not contain 0.0.0.0/0"* ]]
 }
 
+@test "admin cidrs cannot contain ::/0" {
+  export QOD_DEPLOY_ADMIN_CIDRS="203.0.113.4/32 ::/0"
+  run validate_env
+  [[ "$output" == *"QOD_DEPLOY_ADMIN_CIDRS must not contain ::/0"* ]]
+}
+
+@test "mixed v4 and v6 cidrs are accepted" {
+  export QOD_DEPLOY_ADMIN_CIDRS="203.0.113.4/32 2001:db8::/48"
+  export QOD_DEPLOY_CLIENT_CIDRS="0.0.0.0/0 ::/0"
+  run validate_env
+  [ "$status" -eq 0 ]
+}
+
+@test "a malformed admin cidr is reported by name" {
+  export QOD_DEPLOY_ADMIN_CIDRS="203.0.113.4/32 not-a-cidr"
+  run validate_env
+  [[ "$output" == *"ERROR: QOD_DEPLOY_ADMIN_CIDRS has an invalid CIDR: not-a-cidr"* ]]
+}
+
+@test "a malformed client cidr is reported by name" {
+  export QOD_DEPLOY_CLIENT_CIDRS="10.0.0.0/33"
+  run validate_env
+  [[ "$output" == *"ERROR: QOD_DEPLOY_CLIENT_CIDRS has an invalid CIDR: 10.0.0.0/33"* ]]
+}
+
+@test "vlan must be a canonical integer 0..4094" {
+  for bad in 00 4095 abc -1 "1 2"; do
+    export QOD_DEPLOY_VRACK_VLAN="$bad"
+    run validate_env
+    [[ "$output" == *"QOD_DEPLOY_VRACK_VLAN must be an integer 0..4094"* ]] || { echo "accepted $bad"; false; }
+  done
+  for good in 0 42 4094; do
+    export QOD_DEPLOY_VRACK_VLAN="$good"
+    run validate_env
+    [[ "$output" != *"QOD_DEPLOY_VRACK_VLAN"* ]] || { echo "rejected $good"; false; }
+  done
+}
+
 @test "example declares exactly the required keys and fails validation untouched" {
   example_keys="$(grep -oE '^[A-Z0-9_]+=' "$BM/qod.env.example" | tr -d = | sort)"
   for v in $(printf '%s\n' "${QOD_REQUIRED_VARS[@]}"); do

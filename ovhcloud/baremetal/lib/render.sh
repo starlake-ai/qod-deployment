@@ -2,12 +2,37 @@
 # Pure renderers: read the environment, print a file body. No side effects.
 # Sourced library: inherits the caller's shell options.
 
-# shellcheck disable=SC2086 # word-splitting the space-separated CIDR list is intended
-_nft_set() { local out; out="$(printf '%s, ' $1)"; printf '{ %s }' "${out%, }"; }
+# _nft_elems FAMILY LIST: comma-joined entries of one family (v4 or v6) from a
+# space-separated CIDR list. An entry containing ':' is IPv6.
+_nft_elems() {
+  local fam="$1" c out=""
+  for c in $2; do
+    case "$c" in
+      *:*) [ "$fam" = v6 ] || continue ;;
+      *)   [ "$fam" = v4 ] || continue ;;
+    esac
+    out="${out:+$out, }$c"
+  done
+  printf '%s' "$out"
+}
+
+# _nft_set NAME FAMILY LIST: one named interval set, elements only if non-empty.
+_nft_set() {
+  local name="$1" fam="$2" elems type=ipv4_addr
+  [ "$fam" = v6 ] && type=ipv6_addr
+  elems="$(_nft_elems "$fam" "$3")"
+  printf '  set %s {\n    type %s; flags interval; auto-merge;' "$name" "$type"
+  [ -z "$elems" ] || printf ' elements = { %s }' "$elems"
+  printf '\n  }\n'
+}
 
 render_firewall_sets() {
-  printf 'define ADMIN_CIDRS = %s\n' "$(_nft_set "$QOD_DEPLOY_ADMIN_CIDRS")"
-  printf 'define CLIENT_CIDRS = %s\n' "$(_nft_set "$QOD_DEPLOY_CLIENT_CIDRS")"
+  printf 'table inet qod {\n'
+  _nft_set admin4 v4 "$QOD_DEPLOY_ADMIN_CIDRS"
+  _nft_set admin6 v6 "$QOD_DEPLOY_ADMIN_CIDRS"
+  _nft_set client4 v4 "$QOD_DEPLOY_CLIENT_CIDRS"
+  _nft_set client6 v6 "$QOD_DEPLOY_CLIENT_CIDRS"
+  printf '}\n'
 }
 
 render_vrack_netplan() {

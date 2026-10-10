@@ -51,6 +51,27 @@ validate_env() {
   local data_path="${QOD_DUCKLAKE_DATA_PATH:-}"; data_bucket="${data_path#s3://}"; data_bucket="${data_bucket%%/*}"
   [ "${QOD_MANAGED_STORE_BUCKET:-}" != "$data_bucket" ] || err "QOD_MANAGED_STORE_BUCKET must differ from the data bucket"
   case " ${QOD_DEPLOY_ADMIN_CIDRS:-} " in *" 0.0.0.0/0 "*) err "QOD_DEPLOY_ADMIN_CIDRS must not contain 0.0.0.0/0" ;; esac
+  case " ${QOD_DEPLOY_ADMIN_CIDRS:-} " in *" ::/0 "*) err "QOD_DEPLOY_ADMIN_CIDRS must not contain ::/0" ;; esac
+  local cv c
+  for cv in QOD_DEPLOY_ADMIN_CIDRS QOD_DEPLOY_CLIENT_CIDRS; do
+    # shellcheck disable=SC2046 # word-splitting the space-separated CIDR list is intended
+    for c in $(python3 -c '
+import ipaddress, sys
+for c in sys.argv[1:]:
+    try:
+        ipaddress.ip_network(c, strict=False)
+    except ValueError:
+        print(c)
+' ${!cv:-}); do
+      err "$cv has an invalid CIDR: $c"
+    done
+  done
+  local vlan="${QOD_DEPLOY_VRACK_VLAN:-}"
+  if [ -n "$vlan" ]; then
+    if ! [[ "$vlan" =~ ^(0|[1-9][0-9]{0,3})$ ]] || [ "$vlan" -gt 4094 ]; then
+      err "QOD_DEPLOY_VRACK_VLAN must be an integer 0..4094"
+    fi
+  fi
   unset -f err
   return "$n"
 }
