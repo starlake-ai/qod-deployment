@@ -180,16 +180,28 @@ EOF2
 # ELIG_* = scheduled files older than the effective cleanup grace, before and after the run. The run's own counters
 # (filesCleaned, bytesReclaimed) are NOT used: filesCleaned counts every scheduled file without an age filter and
 # bytesReclaimed is a catalog bytes delta (DuckLakeCatalogReader.scala:297-308, MaintenanceRunner.scala:198,215).
-# Exit 0 = prefix shrank, 1 = failure, 77 = nothing eligible (SKIP).
+# Exit 0 = prefix shrank (and, when files were eligible, their count went down), 1 = failure,
+# 77 = nothing eligible (SKIP). With eligible files, a shrink alone is not enough: removing
+# orphans or anything else could shrink the prefix while the eligible files stay.
 d2_verdict() {
+  local shrank=0
   if [ "$1" != succeeded ]; then echo "maintenance run ended '$1': ${9:-no error text}"; return 1; fi
-  if [ "$4" -lt "$2" ] || [ "$5" -lt "$3" ]; then
-    echo "INFO managed prefix shrank: $2 objs/$3 B -> $4 objs/$5 B"
-    return 0
-  fi
+  if [ "$4" -lt "$2" ] || [ "$5" -lt "$3" ]; then shrank=1; fi
   if [ "$6" -gt 0 ] || [ "$7" -gt 0 ]; then
+    if [ "$shrank" = 1 ] && { [ "$7" -eq 0 ] || [ "$7" -lt "$6" ]; }; then
+      echo "INFO managed prefix shrank: $2 objs/$3 B -> $4 objs/$5 B; eligible files $6 -> $7"
+      return 0
+    fi
+    if [ "$shrank" = 1 ]; then
+      echo "the prefix shrank ($2 objs/$3 B -> $4 objs/$5 B) but the cleanup eligible files did not go down (before: $6, after: $7): eligible files were left in place, the silent no-op risk (spec section 10)"
+      return 1
+    fi
     echo "cleanup eligible files existed (before the run: $6, still after it: $7) but the prefix did not shrink ($4 objs/$5 B): the silent no-op risk (spec section 10)"
     return 1
+  fi
+  if [ "$shrank" = 1 ]; then
+    echo "INFO managed prefix shrank: $2 objs/$3 B -> $4 objs/$5 B"
+    return 0
   fi
   echo "no scheduled file is old enough for the effective cleanup grace; the earliest anything can become eligible is ${8:-unknown} UTC (v0.9.11 refuses retention, grace and orphan age below 1 day, MaintenanceHandlers.scala:78-85). Re-run D2 after that time"
   return 77

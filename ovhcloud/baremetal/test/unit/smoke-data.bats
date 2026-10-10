@@ -95,6 +95,25 @@ teardown() { teardown_common; }
   [ "$status" -eq 1 ]
 }
 
+@test "d2_verdict: with eligible files, a shrink passes only if the eligible count went down" {
+  run d2_verdict succeeded 10 1000 4 400 3 3 "" ""
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"eligible files did not go down (before: 3, after: 3)"* ]]
+  run d2_verdict succeeded 10 1000 4 400 0 2 "" ""
+  [ "$status" -eq 1 ]
+  run d2_verdict succeeded 10 1000 4 400 3 1 "" ""
+  [ "$status" -eq 0 ]
+  run d2_verdict succeeded 10 1000 4 400 3 0 "" ""
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"eligible files 3 -> 0"* ]]
+}
+
+@test "D2 FAILs when the prefix shrank but the eligible files were left untouched" {
+  prep_d2 "ELIGIBILITY 4 6 2026-10-10 03:00:00" "10 1000" "8 800" "ELIGIBILITY 4 6 2026-10-10 03:00:00" "$OK_RUN"
+  run check D2 "d2" d2_maintenance
+  [[ "$output" == FAIL*"did not go down"* ]]
+}
+
 @test "D1 passes, restores one table by tag, leaves the demo data alone and cleans up" {
   run check D1 "d1" d1_time_travel
   [[ "$output" == PASS* ]]
