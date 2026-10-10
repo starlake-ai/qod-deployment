@@ -18,6 +18,24 @@ Run date: <fill>. Server model: <fill>. Region: gra. PG plan: <fill>.
 | NODE_PROCESS_NAME | <duckdb or other, from the ps evidence> | Q3 |
 | TPCH_LOAD_PATH | <managed-bucket-staging/other> | Task 16 Step 2 |
 
+## Running the spike
+
+Prerequisites: `install.sh` has run (qod CLI, service user, `/etc/qod/qod.env`) and,
+for q3, Caddy holds the certificate and it is synced to `/etc/qod/tls`
+(`PROXY_TLS_*` and `QOD_QUACK_TLS_*` point there:
+`sudo systemctl start qod-cert-sync.service`, then `ls /etc/qod/tls`). Stop the real
+`qod-manager` first: the transient one uses the same ports.
+
+    sudo ./phase0/spike.sh q0 q1 q2 q4 q5
+    sudo ./phase0/spike.sh q3 q5 q6
+
+q3 runs its transient manager with `QOD_PG_DBNAME=qod_phase0` (a root-only copy of
+`qod.env` in `/run`, because `EnvironmentFile=` overrides `--setenv`), so the
+production control plane `qod` never sees the `phase0` tenant. At the end of the run
+(after q5 and q6 inspected it) the spike deletes the pool, the tenant-db `phase0_lake`
+(its PG database and managed prefix, `--purge-managed-data`), the tenant, then drops
+`qod_phase0`, and records each step under "Q3 teardown".
+
 ## Q7 (from a laptop, after Task 16 deploys Caddy and the manager)
 
     duckdb -c "INSTALL quack; LOAD quack;
