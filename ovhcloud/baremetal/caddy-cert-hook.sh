@@ -22,9 +22,18 @@ if [ ! -s "$CRT" ] || [ ! -s "$KEY" ]; then
 fi
 
 umask 077
-WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"; rm -f "$DEST/.fullchain.pem.new" "$DEST/.privkey.pem.new"' EXIT
 cp "$CRT" "$WORK/fullchain.pem"
 openssl pkey -in "$KEY" -out "$WORK/privkey.pem"
+
+# Caddy writes .crt and .key separately: refuse a half-renewed pair.
+openssl x509 -in "$WORK/fullchain.pem" -noout -pubkey >"$WORK/cert.pub"
+openssl pkey -in "$WORK/privkey.pem" -pubout >"$WORK/key.pub"
+if ! cmp -s "$WORK/cert.pub" "$WORK/key.pub"; then
+  echo "caddy-cert-hook: certificate and key do not match yet (renewal in progress?), retrying on the next trigger"
+  exit 0
+fi
 
 STAMP="$DEST/.synced"
 SUM="$(cat "$WORK/fullchain.pem" "$WORK/privkey.pem" | sha256sum | cut -d' ' -f1)"
