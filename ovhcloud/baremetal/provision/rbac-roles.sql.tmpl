@@ -1,7 +1,8 @@
 -- NOTE: provision-demo.sh splits this file naively on ';' after stripping
 -- '--' comments. Statements must not contain ';' or '--' inside string literals.
--- Demo RBAC (spec section 7, provision-demo.sh). Run once, when role analyst
--- does not exist yet. Admin statements commit one by one.
+-- Demo RBAC (spec section 7, provision-demo.sh). Idempotent per statement: every run
+-- applies each statement; one that fails only because the object or grant already
+-- exists counts as done (already_done in provision-demo.sh). Admin statements commit one by one.
 CREATE ROLE analyst;
 GRANT SELECT ON {{DB}}.{{SCHEMA}}.* TO ROLE analyst;
 -- Row policy: analysts only see French (6) and German (7) customers.

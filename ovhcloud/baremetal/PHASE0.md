@@ -16,7 +16,7 @@ Run date: <fill>. Server model: <fill>. Region: gra. PG plan: <fill>.
 | CONNECTIONS_PER_TENANTDB_3NODE | <n> | Q5 |
 | QUACK_ATTACH_OVER_TLS | <yes/no> | Q7 |
 | NODE_PROCESS_NAME | <duckdb or other, from the ps evidence> | Q3 |
-| TPCH_LOAD_PATH | <managed-bucket-staging/other> | Task 16 Step 2 |
+| TPCH_LOAD_PATH | <managed-bucket-staging/other> | first provision-demo.sh run (README, Troubleshooting) |
 
 ## Running the spike
 
@@ -36,7 +36,7 @@ production control plane `qod` never sees the `phase0` tenant. At the end of the
 (its PG database and managed prefix, `--purge-managed-data`), the tenant, then drops
 `qod_phase0`, and records each step under "Q3 teardown".
 
-## Q7 (from a laptop, after Task 16 deploys Caddy and the manager)
+## Q7 (from a laptop, once Caddy and the manager are deployed)
 
     duckdb -c "INSTALL quack; LOAD quack;
       ATTACH 'quack:qod.<domain>' AS qod (TYPE quack, TOKEN 'tenant=demo&pool=bi&user=alice&password=<pw>');

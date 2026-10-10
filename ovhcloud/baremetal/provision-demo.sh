@@ -139,7 +139,7 @@ load_tpch() {
   managed_s3 s3 rm --recursive --quiet "$url" || warn "could not clean staging prefix $url"
   LOAD_URL=""
   rm -rf "$STAGING"
-  [ "$rc" -eq 0 ] || die "TPC-H load failed (staging cleaned up); see Task 16 Step 2 notes"
+  [ "$rc" -eq 0 ] || die "TPC-H load failed (staging cleaned up); see README.md, Troubleshooting, TPC-H load fails"
   log "changed: TPC-H SF1 loaded into $DEMO_DB.$DEMO_SCHEMA"
 }
 
