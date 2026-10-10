@@ -10,6 +10,8 @@ run_shellcheck() {
   find "$ROOT" -name '*.sh' -print0 | xargs -0 shellcheck -S warning -x
 }
 run_unit() {
+  # On a macOS workstation /bin/bash is 3.2: exercise the smoke trap paths under it first.
+  "$ROOT/test/bash32.sh"
   docker build -q -t qod-bm-bats -f "$ROOT/test/Dockerfile.bats" "$ROOT/test" >/dev/null
   docker run --rm -v "$ROOT:/code:ro" -w /code qod-bm-bats -r test/unit
 }

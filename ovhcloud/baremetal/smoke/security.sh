@@ -273,7 +273,8 @@ x6_encryption_required() {
 # The values reach git grep through a mode-600 file (-f), never argv.
 x7_repo_scan() {
   ( umask 077
-    local pat top n v rc short=0 count=0
+    # `pat` is read by the EXIT trap: no `local` (bash 3.2 unsets locals before the trap runs).
+    local top n v rc short=0 count=0
     pat="$(mktemp)" || exit 1
     trap 'rm -f "$pat"' EXIT
     for n in $(compgen -v R_ | grep -E '^R_[A-Z0-9_]*(PASSWORD|SECRET|API_KEY)'); do
