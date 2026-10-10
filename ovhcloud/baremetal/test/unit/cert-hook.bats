@@ -63,3 +63,13 @@ mkcert() { # RSA PKCS1 key like Caddy's rsa2048 key_type writes
   [[ "$output" == *"unchanged"* ]]
   ! grep -q systemctl "$CALLS"
 }
+
+@test "mismatched cert and key are refused without touching dest" {
+  mkcert
+  openssl genrsa -traditional -out "$CADDY_CERT_DIR/$QOD_DEPLOY_DOMAIN.key" 2048 2>/dev/null
+  run "$BM/caddy-cert-hook.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"do not match"* ]]
+  [ ! -e "$QOD_TLS_DIR" ] || [ -z "$(ls -A "$QOD_TLS_DIR")" ]
+  ! grep -q systemctl "$CALLS"
+}
