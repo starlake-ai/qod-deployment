@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 what="${1:-all}"
 
 run_shellcheck() {
-  find "$ROOT" -name '*.sh' -print0 | xargs -0 shellcheck -S warning -x
+  find "$ROOT" -name '*.sh' -print0 | xargs -0 shellcheck -S warning -x -P SCRIPTDIR
 }
 run_unit() {
   # On a macOS workstation /bin/bash is 3.2: exercise the smoke trap paths under it first.
