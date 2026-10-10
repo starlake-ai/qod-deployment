@@ -122,3 +122,46 @@ EOS
   [[ "$out" == *"INFO detail"* ]]
   [ "$FAILS" -eq 0 ]
 }
+
+# ssh stub printing $SSH_OUT and exiting $SSH_RC; argv logged.
+ssh_says() {
+  cat >"$TMP/bin/ssh" <<'EOS'
+#!/usr/bin/env bash
+echo "ssh $*" >>"$CALLS"
+printf '%s\n' "$SSH_OUT"
+exit "${SSH_RC:-0}"
+EOS
+  chmod +x "$TMP/bin/ssh"
+}
+
+@test "use_host_qod_version takes QOD_VERSION from the host's qod-manager unit" {
+  ssh_says; export SSH_OUT="HOME=/var/lib/qod XDG_DATA_HOME=/var/lib/qod JAR_CACHE_DIR=/var/lib/qod/cache QOD_VERSION=0.9.12"
+  QOD_SMOKE_HOST=h
+  use_host_qod_version >"$TMP/out"
+  [ "$QOD_PIN" = 0.9.12 ]
+  [ "${QOD[2]}" = "qod@0.9.12" ]
+  grep -q "0.9.12" "$TMP/out"
+  grep -q "systemctl show -p Environment --value qod-manager" "$CALLS"
+  # never reads the secret env file for this
+  ! grep -q "qod.env" "$CALLS"
+}
+
+@test "use_host_qod_version falls back to the drop-in line and then to the constant" {
+  ssh_says; export SSH_OUT="Environment=QOD_VERSION=0.9.13"
+  QOD_SMOKE_HOST=h
+  use_host_qod_version >/dev/null
+  [ "$QOD_PIN" = 0.9.13 ]
+  QOD_PIN=0.9.11; export SSH_OUT="" SSH_RC=255
+  run use_host_qod_version
+  [[ "$output" == *"WARN"*"0.9.11"* ]]
+  use_host_qod_version >/dev/null
+  [ "$QOD_PIN" = 0.9.11 ]
+  [ "${QOD[2]}" = "qod@0.9.11" ]
+}
+
+@test "use_host_qod_version refuses a version that is not a plain release number" {
+  ssh_says; export SSH_OUT='QOD_VERSION=0.9.12;touch$IFS/tmp/x'
+  QOD_SMOKE_HOST=h QOD_PIN=0.9.11
+  use_host_qod_version >/dev/null
+  [ "$QOD_PIN" = 0.9.11 ]
+}

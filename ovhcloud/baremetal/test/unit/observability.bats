@@ -76,3 +76,34 @@ teardown() { teardown_common; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"done, changed: 0" ]]
 }
+
+@test "the dashboard tag is stamped next to the dashboard" {
+  run "$OBS/install-observability.sh"; [ "$status" -eq 0 ]
+  [ "$(cat "$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag")" = v0.9.11 ]
+}
+
+@test "a QOD_TAG change re-downloads the dashboard, an unchanged tag does not" {
+  run "$OBS/install-observability.sh"; [ "$status" -eq 0 ]
+  echo v0.9.10 >"$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag"
+  stub curl 0 '{"uid":"qod-single","title":"QoD - Single Node","version":2}'
+  : >"$CALLS"
+  run "$OBS/install-observability.sh"
+  [ "$status" -eq 0 ]
+  grep -q 'version' "$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
+  [ "$(cat "$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag")" = v0.9.11 ]
+  grep -q "curl .*/v0.9.11/observability/grafana-dashboard-single.json" "$CALLS"
+  : >"$CALLS"
+  run "$OBS/install-observability.sh"
+  [[ "$output" == *"done, changed: 0" ]]
+  ! grep -q "^curl " "$CALLS"
+}
+
+@test "a tag change with a failed download fails and keeps the installed dashboard and tag" {
+  run "$OBS/install-observability.sh"; [ "$status" -eq 0 ]
+  echo v0.9.10 >"$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag"
+  stub curl 22
+  run "$OBS/install-observability.sh"
+  [ "$status" -ne 0 ]
+  grep -q qod-single "$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
+  [ "$(cat "$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag")" = v0.9.10 ]
+}

@@ -9,6 +9,7 @@ shopt -s lastpipe   # pipes into install_content must update CHANGED in this she
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=../lib/common.sh
 . "$HERE/../lib/common.sh"
+# Dashboard release; stamped next to the dashboard so a bump re-downloads it (README, Upgrading QoD).
 QOD_TAG="v0.9.11"
 DASH_URL="https://raw.githubusercontent.com/starlake-ai/quack-on-demand/$QOD_TAG/observability/grafana-dashboard-single.json"
 
@@ -35,10 +36,12 @@ ensure_pkgs prometheus grafana
 rm -f "$policy"; trap - EXIT
 
 dashfile="$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
+tagfile="$QOD_ROOT/var/lib/grafana/dashboards/.qod-dashboard-tag"
 # Fetch the dashboard first: a failed download must never overwrite the installed copy with an
-# empty file, and an existing non-empty copy (pinned tag) is kept so a GitHub outage cannot fail a re-run.
+# empty file, and an existing non-empty copy of the same tag is kept so a GitHub outage cannot
+# fail a re-run. A QOD_TAG bump (stamp differs) downloads it again.
 dashboard=""
-if [ ! -s "$dashfile" ]; then
+if [ ! -s "$dashfile" ] || [ "$(cat "$tagfile" 2>/dev/null || true)" != "$QOD_TAG" ]; then
   dashboard="$(curl -fsSL "$DASH_URL")"
   [ -n "$dashboard" ] || die "empty dashboard download from $DASH_URL"
 fi
@@ -53,6 +56,7 @@ install_file "$HERE/grafana-datasource.yaml" /etc/grafana/provisioning/datasourc
 install_file "$HERE/grafana-dashboards.yaml" /etc/grafana/provisioning/dashboards/qod.yaml 640 root:grafana
 if [ -n "$dashboard" ]; then
   printf '%s\n' "$dashboard" | install_content /var/lib/grafana/dashboards/grafana-dashboard-single.json 644 grafana:grafana
+  printf '%s\n' "$QOD_TAG" | install_content /var/lib/grafana/dashboards/.qod-dashboard-tag 644 grafana:grafana
 fi
 # The secret lives in a 600 env file (printf is a builtin: never on an argv). It must not sit in the
 # unit drop-in: unit Environment= properties are world-readable via systemctl show.

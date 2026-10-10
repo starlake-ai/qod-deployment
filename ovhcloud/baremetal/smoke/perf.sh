@@ -6,7 +6,10 @@
 # per worker (iterations = queries per worker, :297-301); results lines "Queries OK:", "Queries failed:",
 # "Throughput: N qps", "p95: N ms" (:479-487); exit code 2 when any query failed (:497). The
 # password is never printed (the header prints url and user only, :454-457).
-LOADTEST_URL="https://raw.githubusercontent.com/starlake-ai/quack-on-demand/v0.9.11/scripts/bench/tpch-load-test/tpch-load-test.py"
+# Pinned with its sha256: an upgrade bumps LOADTEST_QOD_VERSION and LOADTEST_SHA256 together
+# (README, Upgrading QoD). P1 fails when the host runs another release.
+LOADTEST_QOD_VERSION="0.9.11"
+LOADTEST_URL="https://raw.githubusercontent.com/starlake-ai/quack-on-demand/v$LOADTEST_QOD_VERSION/scripts/bench/tpch-load-test/tpch-load-test.py"
 # sha256 of that file at tag v0.9.11, downloaded and compared with `git show v0.9.11:<path>` on 2026-10-10.
 LOADTEST_SHA256="d26a3e8e97bfd3136581e61a8e57b6574f4aa6383ec1de8f3a06fe46e632b6d7"
 P1_WORKERS=24 P1_ITERATIONS=50
@@ -25,11 +28,14 @@ p1_loadtest() {
   local out rc=0 failed ok qps p95 stamp file expected model
   P1_DIR="$(mktemp -d)" || { echo "mktemp failed"; return 1; }
   trap 'p1_cleanup' EXIT
+  [ "$QOD_PIN" = "$LOADTEST_QOD_VERSION" ] || {
+    echo "host runs qod $QOD_PIN but the pinned load tester is for $LOADTEST_QOD_VERSION: update LOADTEST_QOD_VERSION and LOADTEST_SHA256 in smoke/perf.sh (README, Upgrading QoD)"
+    return 1; }
   command -v uv >/dev/null 2>&1 || { echo "needs 'uv' on this workstation"; return 1; }
   [ -n "${R_QOD_ADMIN_PASSWORD:-}" ] || { echo "QOD_ADMIN_PASSWORD missing from qod.env"; return 1; }
   curl -fsSL -o "$P1_DIR/tpch-load-test.py" "$LOADTEST_URL" || { echo "cannot download the pinned load tester"; return 1; }
   [ "$(sha256_of "$P1_DIR/tpch-load-test.py")" = "$LOADTEST_SHA256" ] \
-    || { echo "load tester sha256 does not match the pin for v0.9.11"; return 1; }
+    || { echo "load tester sha256 does not match the pin for v$LOADTEST_QOD_VERSION"; return 1; }
   model="$(host_script <<'EOF2' 2>/dev/null | tr -d '\r' | tr '\n' ';' || true
 echo "product=$(dmidecode -s system-product-name 2>/dev/null | head -1 || true)"
 echo "cpu=$(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -1)"

@@ -5,6 +5,7 @@
 
 FAILS="${FAILS:-0}"; ONLY="${ONLY:-}"; SKIP_DISRUPTIVE="${SKIP_DISRUPTIVE:-0}"
 TUNNEL_PORT="${TUNNEL_PORT:-20901}"
+# Fallback only: smoke-test.sh calls use_host_qod_version, which takes the host's release.
 QOD_PIN="${QOD_PIN:-0.9.11}"
 QOD=(uvx --quiet "qod@$QOD_PIN")
 DEMO_TENANT=demo DEMO_DB=demo_tpch DEMO_POOL=bi DEMO_SCHEMA=tpch1
@@ -97,6 +98,22 @@ open_tunnel() {
     sleep 1
   done
   echo "tunnel to 127.0.0.1:$TUNNEL_PORT did not come up" >&2; return 1
+}
+
+# use_host_qod_version: run the qod CLI release the host's qod-manager runs. install.sh writes it
+# as Environment=QOD_VERSION=... in the 10-version.conf drop-in; `systemctl show -p Environment`
+# prints unit Environment= values only (never EnvironmentFile= contents), so no secret travels.
+# Falls back to QOD_PIN above when the host cannot tell.
+use_host_qod_version() {
+  local out v
+  out="$(host "systemctl show -p Environment --value qod-manager; cat /etc/systemd/system/qod-manager.service.d/10-version.conf" 2>/dev/null || true)"
+  v="$(tr ' ' '\n' <<<"$out" | sed -n 's/^\(Environment=\)\{0,1\}QOD_VERSION=//p' | head -1)"
+  if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-?[A-Za-z0-9.]+)?$ ]]; then
+    QOD_PIN="$v"; echo "qod CLI $QOD_PIN (QOD_VERSION of the host's qod-manager)"
+  else
+    echo "WARN cannot read QOD_VERSION from the host's qod-manager: using qod CLI $QOD_PIN"
+  fi
+  QOD=(uvx --quiet "qod@$QOD_PIN")
 }
 
 # Secrets go in bash prefix assignments, never through `env VAR=secret` (that puts them in env's argv).

@@ -26,6 +26,7 @@ done
 
 trap close_tunnel EXIT
 fetch_env
+use_host_qod_version
 open_tunnel
 group_state
 group_security
