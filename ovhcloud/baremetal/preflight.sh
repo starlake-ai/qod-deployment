@@ -3,6 +3,8 @@
 #   sudo /opt/qod-deploy/preflight.sh
 # Boot mode, from qod-manager's ExecStartPre (env already loaded by systemd):
 #   preflight.sh --boot    -> exit 78 on failure, which stops the restart loop
+#   (a certificate expiring within 24h only warns in boot mode; caddy-cert-hook.sh
+#   restarts a manager left failed by a missing or expired certificate)
 set -euo pipefail
 # Boot mode must never fail with anything but 78 (stops the systemd restart loop).
 BOOT_FAIL=1
@@ -149,13 +151,17 @@ check_fastdisk() {
     || { echo "$d not writable by qod"; return 1; }
 }
 
+# check_tls_files [MIN_VALID_SECONDS]: full mode refuses a certificate valid for less than
+# 24h; boot mode passes 0 (only an expired one is refused) and warns separately, so a
+# renewal that lands late never keeps the manager down.
 check_tls_files() {
-  local c="${PROXY_TLS_CERT_CHAIN:-}" k="${PROXY_TLS_PRIVATE_KEY:-}"
+  local c="${PROXY_TLS_CERT_CHAIN:-}" k="${PROXY_TLS_PRIVATE_KEY:-}" min="${1:-86400}"
   [ -s "$c" ] && [ -s "$k" ] || { echo "TLS files missing ($c, $k): is Caddy holding a certificate yet? see journalctl -u caddy"; return 1; }
   head -1 "$k" | grep -qx -- '-----BEGIN PRIVATE KEY-----' || { echo "$k is not PKCS8 (run caddy-cert-hook.sh)"; return 1; }
   [ "$(openssl x509 -in "$c" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "$k" -pubout 2>/dev/null)" ] \
     || { echo "$k does not match the certificate $c"; return 1; }
-  openssl x509 -in "$c" -noout -checkend 86400 >/dev/null || { echo "$c expires within 24h"; return 1; }
+  openssl x509 -in "$c" -noout -checkend 0 >/dev/null || { echo "$c has expired"; return 1; }
+  openssl x509 -in "$c" -noout -checkend "$min" >/dev/null || { echo "$c expires within 24h"; return 1; }
   [ -z "${QOD_DEPLOY_DOMAIN:-}" ] || openssl x509 -in "$c" -noout -checkhost "$QOD_DEPLOY_DOMAIN" | grep -q "does match" \
     || { echo "$c does not cover $QOD_DEPLOY_DOMAIN"; return 1; }
 }
@@ -169,7 +175,12 @@ run_check() {
 main() {
   if [ "${1:-}" = --boot ]; then
     run_check env check_env
-    run_check tls_files check_tls_files
+    run_check tls_files check_tls_files 0
+    if [ -s "${PROXY_TLS_CERT_CHAIN:-}" ] \
+       && openssl x509 -in "$PROXY_TLS_CERT_CHAIN" -noout -checkend 0 >/dev/null 2>&1 \
+       && ! openssl x509 -in "$PROXY_TLS_CERT_CHAIN" -noout -checkend 86400 >/dev/null 2>&1; then
+      echo "WARN tls_files: $PROXY_TLS_CERT_CHAIN expires within 24h (starting anyway; check Caddy renewal: journalctl -u caddy)"
+    fi
     [ "$FAILED" -eq 0 ] || { echo "preflight: $FAILED failed, refusing to start"; exit 78; }
     exit 0
   fi
