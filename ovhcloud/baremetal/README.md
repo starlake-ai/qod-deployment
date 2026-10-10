@@ -20,6 +20,10 @@ Phase 0 evidence: [`PHASE0.md`](PHASE0.md). Backup and restore: [`backup.md`](ba
     sudo ./observability/install-observability.sh    # optional, loopback only
 
 `install.sh` is idempotent and ends with `install.sh: done, changed: N`.
+`preflight.sh` also checks that the `postgres` maintenance database exists: QoD
+0.9.11 creates every tenant-db database from it (hardcoded), while OVHcloud
+managed PostgreSQL only ships `defaultdb`. If it fails, run
+`CREATE DATABASE postgres;` once as `avnadmin`.
 It refuses to apply the firewall if an authenticated SSH session comes from an
 address outside `QOD_DEPLOY_ADMIN_CIDRS`, and refuses a vRack NIC
 (`QOD_DEPLOY_VRACK_IFACE`) that does not exist or carries the default route.

@@ -135,3 +135,65 @@ teardown() { teardown_common; }
   run "$TMP/x/preflight.sh" --boot
   [ "$status" -eq 78 ]
 }
+
+# psql stub that answers per dbname= in the conninfo: databases listed in $PG_OK_DBS connect.
+pg_by_db() {
+  cat >"$TMP/bin/psql" <<'EOS'
+#!/usr/bin/env bash
+echo "psql $*" >>"$CALLS"
+db="$(printf '%s\n' "$*" | sed -n 's/.*dbname=\([^ ]*\).*/\1/p')"
+case " $PG_OK_DBS " in *" $db "*) echo 1; exit 0 ;; esac
+echo "psql: error: FATAL:  database \"$db\" does not exist" >&2; exit 2
+EOS
+  chmod +x "$TMP/bin/psql"
+}
+
+@test "pg admin db: postgres reachable passes and is always probed" {
+  pg_by_db; export PG_OK_DBS="postgres"
+  unset QOD_PG_ADMIN_DB PG_ADMIN_DB
+  run check_pg_admin_db
+  [ "$status" -eq 0 ]
+  grep -q "dbname=postgres " "$CALLS"
+  ! grep -q "$QOD_PG_PASSWORD" "$CALLS"
+}
+
+@test "pg admin db: a missing postgres database fails with the remedy" {
+  pg_by_db; export PG_OK_DBS="defaultdb"
+  unset QOD_PG_ADMIN_DB PG_ADMIN_DB
+  run check_pg_admin_db
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"database 'postgres'"* ]]
+  [[ "$output" == *"CREATE DATABASE postgres;"* ]]
+  [[ "$output" == *"issue"* ]]
+  [[ "$output" != *"$QOD_PG_PASSWORD"* ]]
+}
+
+@test "pg admin db: QOD_PG_ADMIN_DB and PG_ADMIN_DB are probed too, postgres still required" {
+  pg_by_db; export PG_OK_DBS="postgres maint"
+  export QOD_PG_ADMIN_DB=maint PG_ADMIN_DB=other
+  run check_pg_admin_db
+  [ "$status" -eq 1 ]
+  grep -q "dbname=maint " "$CALLS"
+  grep -q "dbname=other " "$CALLS"
+  [[ "$output" == *"database 'other' (PG_ADMIN_DB)"* ]]
+  export PG_OK_DBS="maint other"
+  run check_pg_admin_db
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"database 'postgres'"* ]]
+  export PG_OK_DBS="postgres maint other"
+  run check_pg_admin_db
+  [ "$status" -eq 0 ]
+}
+
+@test "pg admin db: a name that is not a plain identifier is refused without connecting" {
+  pg_by_db; export PG_OK_DBS="postgres"
+  export PG_ADMIN_DB="x sslmode=disable"
+  run check_pg_admin_db
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"PG_ADMIN_DB"* ]]
+  ! grep -q "sslmode=disable" "$CALLS"
+}
+
+@test "full mode runs the pg admin db check" {
+  grep -q "run_check pg_admin_db check_pg_admin_db" "$BM/preflight.sh"
+}

@@ -14,9 +14,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/env.sh
 . "$HERE/lib/env.sh" || exit "$BOOT_FAIL"
 
-pg_query() { # pg_query SQL [sslmode]; password via env, never argv
+pg_query() { # pg_query SQL [sslmode] [dbname]; password via env, never argv
   PGPASSWORD="$QOD_PG_PASSWORD" PGCONNECT_TIMEOUT=10 psql -XAt \
-    "host=$QOD_PG_HOST port=$QOD_PG_PORT user=$QOD_PG_USER dbname=defaultdb sslmode=${2:-require}" -c "$1"
+    "host=$QOD_PG_HOST port=$QOD_PG_PORT user=$QOD_PG_USER dbname=${3:-defaultdb} sslmode=${2:-require}" -c "$1"
 }
 
 s3api() { # s3api ACCESS_KEY_VAR SECRET_VAR ENDPOINT args...
@@ -45,6 +45,28 @@ check_pg_createdb() {
   v="$(pg_query "SELECT rolcreatedb FROM pg_roles WHERE rolname = current_user" 2>&1)" \
     || { echo "cannot query pg_roles: $(tail -n 3 <<<"$v")"; return 1; }
   [ "$v" = t ] || { echo "$QOD_PG_USER lacks CREATEDB"; return 1; }
+}
+
+# QoD v0.9.11 connects to a maintenance database to CREATE DATABASE: `qod start` uses
+# QOD_PG_ADMIN_DB (cli/src/qod_cli/commands/start.py:32,88-97, fails silently), the control plane
+# bootstrap, DuckLakeInitializer and spawn-quack-node.sh use PG_ADMIN_DB
+# (ControlPlaneBootstrap.scala:35, DuckLakeInitializer.scala:102, scripts/spawn-quack-node.sh:145),
+# and tenant-db CREATE/DROP DATABASE is hardcoded to `postgres` (Main.scala:391-392,
+# DbAdmin.scala:104). OVHcloud managed PG ships `defaultdb`, so `postgres` may not exist.
+check_pg_admin_db() {
+  local seen=" " v d label out bad=0
+  for v in HARDCODED QOD_PG_ADMIN_DB PG_ADMIN_DB; do
+    if [ "$v" = HARDCODED ]; then d=postgres; label="tenant-db CREATE DATABASE, hardcoded"
+    else d="${!v:-postgres}"; label="$v"; fi
+    [[ "$d" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "$v is not a plain database name"; bad=1; continue; }
+    case "$seen" in *" $d "*) continue ;; esac
+    seen="$seen$d "
+    out="$(pg_query "SELECT 1" require "$d" 2>&1)" && [ "$out" = 1 ] \
+      || { echo "cannot connect to database '$d' ($label): $(tail -n 1 <<<"$out")"; bad=1; }
+  done
+  [ "$bad" = 0 ] && return 0
+  echo "QoD v0.9.11 creates tenant-db databases from the 'postgres' database (hardcoded). As the managed PG admin (avnadmin) run: CREATE DATABASE postgres; If that is not possible, open an issue on starlake-ai/quack-on-demand (spec section 3) instead of working around it."
+  return 1
 }
 
 check_bucket_writable() { # bucket ak_var sk_var endpoint
@@ -157,6 +179,7 @@ main() {
   run_check pg_tls check_pg_tls
   run_check pg_cleartext_refused check_pg_cleartext_refused
   run_check pg_createdb check_pg_createdb
+  run_check pg_admin_db check_pg_admin_db
   run_check data_bucket check_data_bucket
   run_check managed_bucket check_managed_bucket
   run_check managed_versioning_off check_managed_versioning_off

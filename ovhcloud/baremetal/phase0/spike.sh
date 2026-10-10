@@ -105,6 +105,9 @@ q1() { echo "### Q1: CREATEDB for the admin and a dedicated qod role" >>"$OUT"
     pg "SELECT rolname, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user"
   evidence "$QOD_PG_USER can create a database" pg "CREATE DATABASE phase0_probe" defaultdb
   evidence "cleanup of phase0_probe" pg "DROP DATABASE IF EXISTS phase0_probe" defaultdb
+  # QoD 0.9.11 issues tenant-db CREATE DATABASE from `postgres`, hardcoded (Main.scala:391-392).
+  evidence "maintenance database postgres is reachable (PG_ADMIN_DB_EXISTS)" \
+    pg "SELECT current_database()" postgres
   if [ -n "${PHASE0_ADMIN_PASSWORD:-}" ]; then
     evidence "admin $admin attributes: rolname, rolcreatedb, rolcreaterole" \
       role_attrs "$admin" "$PHASE0_ADMIN_PASSWORD" "$admin"
