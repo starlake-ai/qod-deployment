@@ -103,13 +103,33 @@ x1_ports() {
   return "$bad"
 }
 
+# X2: /metrics is unauthenticated (MetricsEndpoint.scala:8-25) and must never be public. Caddy
+# answers 404 on /metrics and /metrics/*; its path matcher is case-insensitive and works on the
+# decoded, slash-merged path (checked against caddy 2.6.2, the Ubuntu 24.04 package). The variants
+# below must not leak: none may return Prometheus "# TYPE" or "# HELP" lines, whatever the status.
+X2_VARIANTS=(//metrics /METRICS /Metrics /%6Detrics /metrics/ '/metrics?x=1' '/metrics;x')
 x2_metrics() {
-  local code path
+  local code path out n seen=""
   have_cmd curl nc || return 1
+  # Positive control: the marker really is in the manager's /metrics on the host's loopback,
+  # so its absence through Caddy means something.
+  n="$(host "curl -fsS --max-time 10 http://127.0.0.1:20900/metrics | grep -c '^# TYPE '" 2>/dev/null | tr -d '[:space:]' || true)"
+  [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 0 ] \
+    || { echo "cannot confirm '# TYPE' lines on the host's loopback /metrics (got '$n'): the content check would prove nothing"; return 1; }
   for path in /metrics /metrics/ /metrics/anything; do
-    code="$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "https://$QOD_SMOKE_DOMAIN$path")" || code="curl-failed"
+    code="$(curl -s --path-as-is -o /dev/null --max-time 20 -w '%{http_code}' "https://$QOD_SMOKE_DOMAIN$path")" || code="curl-failed"
     [ "$code" = 404 ] || { echo "$path returned '$code' through Caddy, expected 404"; return 1; }
   done
+  for path in "${X2_VARIANTS[@]}"; do
+    out="$(curl -s --path-as-is --max-time 20 -w '\n%{http_code}' "https://$QOD_SMOKE_DOMAIN$path")" \
+      || { echo "$path could not be fetched through Caddy: a leak cannot be ruled out"; return 1; }
+    code="$(tail -n 1 <<<"$out")"
+    if sed '$d' <<<"$out" | grep -qE '^# (TYPE|HELP) '; then
+      echo "$path served metrics content (HTTP $code) through Caddy"; return 1
+    fi
+    seen="$seen $path=$code"
+  done
+  echo "INFO no metrics content through Caddy:$seen"
   if nc -z -w 5 "$QOD_SMOKE_DOMAIN" 20900 2>/dev/null; then echo "20900 (manager REST, serves /metrics) reachable"; return 1; fi
   return 0
 }
