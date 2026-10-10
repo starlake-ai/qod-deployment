@@ -22,7 +22,7 @@ P1_DIR=""
 p1_cleanup() { [ -z "$P1_DIR" ] || rm -rf "$P1_DIR"; return 0; }
 
 p1_loadtest() {
-  local out rc=0 failed ok qps p95 stamp file expected
+  local out rc=0 failed ok qps p95 stamp file expected model
   P1_DIR="$(mktemp -d)" || { echo "mktemp failed"; return 1; }
   trap 'p1_cleanup' EXIT
   command -v uv >/dev/null 2>&1 || { echo "needs 'uv' on this workstation"; return 1; }
@@ -30,6 +30,12 @@ p1_loadtest() {
   curl -fsSL -o "$P1_DIR/tpch-load-test.py" "$LOADTEST_URL" || { echo "cannot download the pinned load tester"; return 1; }
   [ "$(sha256_of "$P1_DIR/tpch-load-test.py")" = "$LOADTEST_SHA256" ] \
     || { echo "load tester sha256 does not match the pin for v0.9.11"; return 1; }
+  model="$(host_script <<'EOF2' 2>/dev/null | tr -d '\r' | tr '\n' ';' || true
+echo "product=$(dmidecode -s system-product-name 2>/dev/null | head -1 || true)"
+echo "cpu=$(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -1)"
+EOF2
+)"
+  [ -n "$model" ] || model="unknown"
   # The password travels only as a bash prefix assignment (environment of uv), never in argv.
   out="$(LT_URL="grpc+tls://$QOD_SMOKE_DOMAIN:31338" LT_USER="$R_QOD_ADMIN_USERNAME" LT_PASSWORD="$R_QOD_ADMIN_PASSWORD" \
         LT_TENANT="$DEMO_TENANT" LT_POOL="$DEMO_POOL" LT_SUPERUSER=true LT_INSECURE=false LT_SCHEMA="$DEMO_SCHEMA" \
@@ -39,7 +45,7 @@ p1_loadtest() {
   stamp="$(date -u +%Y%m%dT%H%M%SZ)"
   file="${P1_RESULTS_DIR:-$HERE/results}/perf-$stamp.txt"
   mkdir -p "$(dirname "$file")" || { echo "cannot create the results directory"; return 1; }
-  { echo "# $(date -u +%FT%TZ) host=$QOD_SMOKE_DOMAIN qod=$QOD_PIN loadtest-sha256=$LOADTEST_SHA256 exit=$rc"
+  { echo "# $(date -u +%FT%TZ) host=$QOD_SMOKE_DOMAIN qod=$QOD_PIN loadtest-sha256=$LOADTEST_SHA256 exit=$rc server=$model"
     printf '%s\n' "$out"; } >"$file" || { echo "cannot write $file"; return 1; }
   echo "INFO raw output saved to $file"
   ok="$(lt_ok "$out")"; failed="$(lt_failed "$out")"; qps="$(lt_qps "$out")"; p95="$(lt_p95 "$out")"

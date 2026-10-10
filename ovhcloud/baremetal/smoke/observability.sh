@@ -40,6 +40,8 @@ o1_prometheus_grafana() {
   out="$(grafana_get /api/datasources/uid/prometheus-local)" || { echo "Grafana datasource prometheus-local missing"; return 1; }
   jq -e '.uid == "prometheus-local" and .type == "prometheus"' <<<"$out" >/dev/null \
     || { echo "datasource prometheus-local is not a prometheus datasource"; return 1; }
+  out="$(grafana_get /api/datasources/uid/prometheus-local/health)" || { echo "Grafana datasource health call failed"; return 1; }
+  jq -e '.status == "OK"' <<<"$out" >/dev/null || { echo "datasource prometheus-local is not healthy: $out"; return 1; }
 }
 
 group_observability() {
