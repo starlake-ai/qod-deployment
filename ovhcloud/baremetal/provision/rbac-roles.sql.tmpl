@@ -1,3 +1,5 @@
+-- NOTE: provision-demo.sh splits this file naively on ';' after stripping
+-- '--' comments. Statements must not contain ';' or '--' inside string literals.
 -- Demo RBAC (spec section 7, provision-demo.sh). Run once, when role analyst
 -- does not exist yet. Admin statements commit one by one.
 CREATE ROLE analyst;

@@ -101,12 +101,39 @@ EOT
   [[ "${lines[0]}" == "CREATE ROLE analyst" ]]
 }
 
-@test "existing user still gets role and pool grants" {
-  stub qod 0 '[{"username":"alice"}]'
+user_stub() { # user_stub PERMISSIONS_JSON
+  cat >"$TMP/bin/qod" <<EOT
+#!/usr/bin/env bash
+echo "qod \$*" >>"$CALLS"
+case "\$*" in
+  *"user list"*) echo '[{"id":"u1","username":"alice","tenant":"demo"}]' ;;
+  *"pool list"*) echo '[{"id":"p1","tenant":"demo","pool":"bi","minNodes":2}]' ;;
+  *"pool permission list"*) echo '$1' ;;
+esac
+exit 0
+EOT
+  chmod +x "$TMP/bin/qod"
+}
+
+@test "existing user with pool access: role regranted, no GRANT CONNECT" {
+  user_stub '{"permissions":[{"id":"g1","poolId":"p1","userId":"u1"}]}'
   ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
   grep -q "GRANT ROLE analyst TO USER alice" "$CALLS"
-  grep -q "GRANT CONNECT ON POOL bi TO USER alice" "$CALLS"
+  grep -q "pool permission list --tenant demo --user-id u1" "$CALLS"
+  ! grep -q "GRANT CONNECT" "$CALLS"
   ! grep -q "CREATE USER" "$CALLS"
+}
+
+@test "existing user without pool access gets GRANT CONNECT" {
+  user_stub '{"permissions":[]}'
+  ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
+  grep -q "GRANT CONNECT ON POOL bi TO USER alice" "$CALLS"
+}
+
+@test "tenant-wide pool grant (null poolId) counts as present" {
+  user_stub '{"permissions":[{"id":"g1","poolId":null,"userId":"u1"}]}'
+  ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
+  ! grep -q "GRANT CONNECT" "$CALLS"
 }
 
 @test "probe: reload only on a definite does-not-exist error" {
