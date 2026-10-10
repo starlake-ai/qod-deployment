@@ -15,14 +15,22 @@ NODE_PROCESS="${NODE_PROCESS:-duckdb}"
 # so a failing check never trips `set -e` in the runner; the count is in FAILS.
 # The command runs with errexit off: it must test every step that matters.
 # Output lines starting with "INFO " from a passing check are shown after its PASS line.
+# A command that exits 77 means "cannot be verified here": the check prints SKIP with the last
+# non-INFO output line as the reason and does not count as a failure.
 check() {
-  local id="$1" desc="$2" out; shift 2
+  local id="$1" desc="$2" out rc; shift 2
   if out="$("$@" 2>&1)"; then
     echo "PASS $id $desc"
     grep '^INFO ' <<<"$out" || true
   else
-    echo "FAIL $id $desc: $(tail -5 <<<"$out" | tr '\n' ' ')"
-    FAILS=$((FAILS + 1))
+    rc=$?
+    if [ "$rc" -eq 77 ]; then
+      echo "SKIP $id $desc: $(grep -v '^INFO ' <<<"$out" | tail -1)"
+      grep '^INFO ' <<<"$out" || true
+    else
+      echo "FAIL $id $desc: $(tail -5 <<<"$out" | tr '\n' ' ')"
+      FAILS=$((FAILS + 1))
+    fi
   fi
   return 0
 }
