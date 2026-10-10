@@ -41,3 +41,15 @@ docker run --rm -v "$ROOT/systemd:/units:ro" -v "$TMP/qod-cert-sync.path:/render
     /etc/systemd/system/qod-cert-sync.timer >/tmp/v 2>&1; rc=$?
   cat /tmp/v
   [ "$rc" -eq 0 ] && ! grep -qiE "error|unknown|invalid" /tmp/v && echo OK'
+
+echo "== promtool check config"
+docker run --rm --entrypoint promtool -v "$ROOT/observability/prometheus.yml:/p/prometheus.yml:ro" \
+  prom/prometheus:v2.45.0 check config /p/prometheus.yml
+
+echo "== grafana provisioning yaml parses"
+docker run --rm -v "$ROOT/observability:/o:ro" python:3-alpine sh -c \
+  'pip install -q pyyaml >/dev/null 2>&1 && python -c "
+import yaml
+for f in (\"grafana-datasource.yaml\", \"grafana-dashboards.yaml\"):
+    d = yaml.safe_load(open(\"/o/\" + f)); assert d[\"apiVersion\"] == 1, f
+print(\"OK\")"'
