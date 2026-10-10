@@ -47,3 +47,19 @@ mkcert() { # RSA PKCS1 key like Caddy's rsa2048 key_type writes
   run "$BM/caddy-cert-hook.sh"
   grep -q "systemctl try-restart qod-manager.service" "$CALLS"
 }
+
+@test "failed restart is retried on the next run" {
+  mkcert
+  stub systemctl 1
+  run "$BM/caddy-cert-hook.sh"
+  [ "$status" -ne 0 ]
+  : >"$CALLS"
+  stub systemctl 0
+  run "$BM/caddy-cert-hook.sh"
+  [ "$status" -eq 0 ]
+  grep -q "systemctl try-restart qod-manager.service" "$CALLS"
+  : >"$CALLS"
+  run "$BM/caddy-cert-hook.sh"
+  [[ "$output" == *"unchanged"* ]]
+  ! grep -q systemctl "$CALLS"
+}

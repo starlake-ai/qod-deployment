@@ -1,9 +1,9 @@
 [Unit]
-Description=Daily safety net for qod certificate sync
+Description=Hourly safety net for qod certificate sync
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=1d
+OnUnitActiveSec=1h
 Persistent=true
 
 [Install]
