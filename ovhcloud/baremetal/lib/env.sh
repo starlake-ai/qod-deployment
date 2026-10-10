@@ -41,6 +41,11 @@ validate_env() {
   [ "${#jwt}" -ge 32 ] || err "QOD_SESSION_JWT_SECRET must be at least 32 characters"
   [ "${#adm}" -ge 12 ] || err "QOD_ADMIN_PASSWORD must be at least 12 characters"
   [ "${#key}" -ge 20 ] || err "QOD_API_KEY must be at least 20 characters"
+  local sv
+  for sv in QOD_DEMO_ANALYST_PASSWORD QOD_DEMO_ENGINEER_PASSWORD QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD; do
+    val="${!sv:-}"
+    [ "${#val}" -ge 12 ] || err "$sv must be at least 12 characters (the smoke secret scan skips shorter values)"
+  done
   if [[ "${JAVA_OPTS:-}" =~ -Xmx([0-9]+)([gGmM]) ]]; then
     local num="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}"
     case "$unit" in g|G) [ "$num" -le 2 ] ;; *) [ "$num" -le 2048 ] ;; esac || err "JAVA_OPTS must set -Xmx2g or less"

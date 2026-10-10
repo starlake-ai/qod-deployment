@@ -29,17 +29,23 @@ done <"$ENV_FILE"
 
 # has_secret FILE: true when any pattern occurs in FILE. No -q: grep reads all of FILE,
 # so a producer is never cut off (SIGPIPE under pipefail would turn a hit into a miss).
-has_secret() { grep -F -f "$pat" "$1" >/dev/null 2>&1; }
+# grep exits 0 on a hit, 1 on none, above 1 on error (an error is reported, never a pass).
+has_secret() {
+  local rc=0
+  grep -F -f "$pat" "$1" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -le 1 ] || err "grep failed scanning $(basename "$1")"
+  [ "$rc" = 0 ]
+}
 
 bad=0
 leak() { echo "LEAK $1"; bad=1; }
 err() { echo "ERROR $1"; bad=1; }
 
-ps -eo args >"$work/ps" 2>/dev/null || err "ps failed"
+ps -eww -o args >"$work/ps" 2>/dev/null || err "ps failed"
 [ -s "$work/ps" ] || err "ps produced no output"
 if has_secret "$work/ps"; then leak ps; fi
 
-journalctl --no-pager -q </dev/null >"$work/journal" 2>/dev/null || err "journalctl failed"
+journalctl -a --no-pager -q </dev/null >"$work/journal" 2>/dev/null || err "journalctl failed"
 if has_secret "$work/journal"; then leak journald; fi
 
 # initSql of every database and pool, as the manager reports it.
