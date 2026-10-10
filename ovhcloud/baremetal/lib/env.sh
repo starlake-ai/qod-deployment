@@ -18,6 +18,8 @@ QOD_REQUIRED_VARS=(
   QOD_DEPLOY_VRACK_IFACE QOD_DEPLOY_VRACK_VLAN QOD_DEPLOY_VRACK_ADDRESS
   QOD_DEMO_ANALYST_PASSWORD QOD_DEMO_ENGINEER_PASSWORD QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD
 )
+# Optional keys of qod.env.example: same value-format rules when set.
+QOD_OPTIONAL_VARS=(QOD_PG_ADMIN_DB PG_ADMIN_DB QOD_NATIVE_CLIENT QOD_PG_EMBEDDED)
 
 validate_env() {
   local n=0 v val
@@ -27,6 +29,15 @@ validate_env() {
     if [ -z "$val" ]; then err "$v is not set"; continue; fi
     case "$val" in *change-me*|*'<env>'*|*'<domain>'*) err "$v still holds the placeholder value" ;; esac
     case "$val" in *' #'*|*$'\t#'*) err "$v contains an inline comment (systemd keeps it in the value)" ;; esac
+  done
+  # systemd's EnvironmentFile= parser unescapes backslashes, strips outer whitespace and
+  # interprets quotes, while load_env_file does not: refuse values where the two differ.
+  for v in "${QOD_REQUIRED_VARS[@]}" "${QOD_OPTIONAL_VARS[@]}"; do
+    val="${!v:-}"
+    [ -n "$val" ] || continue
+    case "$val" in *\\*) err "$v contains a backslash" ;; esac
+    case "$val" in [[:space:]]*|*[[:space:]]) err "$v has leading or trailing whitespace" ;; esac
+    case "$val" in *\"*|*\'*) err "$v contains a quote character" ;; esac
   done
   if [ -n "${QOD_PG_PORT:-}" ]; then
     if ! [[ "$QOD_PG_PORT" =~ ^[0-9]+$ ]]; then err "QOD_PG_PORT must be numeric"
@@ -46,7 +57,11 @@ validate_env() {
     val="${!sv:-}"
     [ "${#val}" -ge 12 ] || err "$sv must be at least 12 characters (the smoke secret scan skips shorter values)"
   done
-  if [[ "${JAVA_OPTS:-}" =~ -Xmx([0-9]+)([gGmM]) ]]; then
+  # The JVM honours the LAST -Xmx: check that one.
+  local opt xmx="" opts=()
+  read -r -a opts <<<"${JAVA_OPTS:-}"
+  for opt in ${opts[@]+"${opts[@]}"}; do case "$opt" in -Xmx*) xmx="$opt" ;; esac; done
+  if [[ "$xmx" =~ ^-Xmx([0-9]+)([gGmM])$ ]]; then
     local num="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}"
     case "$unit" in g|G) [ "$num" -le 2 ] ;; *) [ "$num" -le 2048 ] ;; esac || err "JAVA_OPTS must set -Xmx2g or less"
   else
@@ -55,21 +70,29 @@ validate_env() {
   local data_bucket
   local data_path="${QOD_DUCKLAKE_DATA_PATH:-}"; data_bucket="${data_path#s3://}"; data_bucket="${data_bucket%%/*}"
   [ "${QOD_MANAGED_STORE_BUCKET:-}" != "$data_bucket" ] || err "QOD_MANAGED_STORE_BUCKET must differ from the data bucket"
-  case " ${QOD_DEPLOY_ADMIN_CIDRS:-} " in *" 0.0.0.0/0 "*) err "QOD_DEPLOY_ADMIN_CIDRS must not contain 0.0.0.0/0" ;; esac
-  case " ${QOD_DEPLOY_ADMIN_CIDRS:-} " in *" ::/0 "*) err "QOD_DEPLOY_ADMIN_CIDRS must not contain ::/0" ;; esac
-  local cv c
+  local cv c kind
+  command -v python3 >/dev/null 2>&1 || err "python3 is needed to validate the CIDR lists"
   for cv in QOD_DEPLOY_ADMIN_CIDRS QOD_DEPLOY_CLIENT_CIDRS; do
-    # shellcheck disable=SC2046 # word-splitting the space-separated CIDR list is intended
-    for c in $(python3 -c '
+    # One line per notable entry: "INVALID <cidr>" or "WORLD <cidr>" (prefix length 0 in any
+    # spelling: 0.0.0.0/0, 0.0.0.0/00, ::/0, ::0/0, 10.0.0.0/0).
+    while read -r kind c; do
+      case "$kind" in
+        INVALID) err "$cv has an invalid CIDR: $c" ;;
+        WORLD) [ "$cv" != QOD_DEPLOY_ADMIN_CIDRS ] || err "$cv must not contain $c (a /0 is open to the world)" ;;
+      esac
+    done < <(
+      # shellcheck disable=SC2086 # word-splitting the space-separated CIDR list is intended
+      python3 -c '
 import ipaddress, sys
 for c in sys.argv[1:]:
     try:
-        ipaddress.ip_network(c, strict=False)
+        n = ipaddress.ip_network(c, strict=False)
     except ValueError:
-        print(c)
-' ${!cv:-}); do
-      err "$cv has an invalid CIDR: $c"
-    done
+        print("INVALID", c)
+        continue
+    if n.prefixlen == 0:
+        print("WORLD", c)
+' ${!cv:-})
   done
   local vlan="${QOD_DEPLOY_VRACK_VLAN:-}"
   if [ -n "$vlan" ]; then

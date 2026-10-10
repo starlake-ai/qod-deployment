@@ -136,3 +136,58 @@ teardown() { teardown_common; }
   grep -qx 'PG_ADMIN_DB=postgres' "$BM/qod.env.example"
   [ "$QOD_PG_ADMIN_DB" = postgres ] && [ "$PG_ADMIN_DB" = postgres ]
 }
+
+@test "JAVA_OPTS: the last -Xmx wins, like the JVM" {
+  export JAVA_OPTS="-Xmx2g -Xmx8g"
+  run validate_env
+  [[ "$output" == *"JAVA_OPTS must set -Xmx2g or less"* ]]
+  export JAVA_OPTS="-Xmx4g -Xmx2g"
+  run validate_env
+  [ "$status" -eq 0 ]
+  export JAVA_OPTS="-XX:+UseG1GC -Xmx1536m -Dfoo=bar"
+  run validate_env
+  [ "$status" -eq 0 ]
+  export JAVA_OPTS="-Xmx2g -Xmx3000m"
+  run validate_env
+  [[ "$output" == *"JAVA_OPTS must set -Xmx2g or less"* ]]
+}
+
+@test "admin cidrs: any /0 spelling is refused, client cidrs may be public" {
+  for w in "::0/0" "0.0.0.0/00" "0:0::/0" "10.0.0.0/0"; do
+    export QOD_DEPLOY_ADMIN_CIDRS="203.0.113.4/32 $w"
+    run validate_env
+    [[ "$output" == *"QOD_DEPLOY_ADMIN_CIDRS must not contain $w"* ]] || { echo "accepted $w: $output"; false; }
+  done
+  export QOD_DEPLOY_ADMIN_CIDRS="203.0.113.4/32" QOD_DEPLOY_CLIENT_CIDRS="::0/0 0.0.0.0/00"
+  run validate_env
+  [ "$status" -eq 0 ]
+}
+
+@test "values with a backslash, outer whitespace or a quote are refused by name, never by value" {
+  local secret='pg-Secret-Value-123'
+  export QOD_PG_PASSWORD="pg\\Secret-Value-123"
+  run validate_env
+  [[ "$output" == *"QOD_PG_PASSWORD contains a backslash"* ]]
+  export QOD_PG_PASSWORD=" $secret"
+  run validate_env
+  [[ "$output" == *"QOD_PG_PASSWORD has leading or trailing whitespace"* ]]
+  export QOD_PG_PASSWORD="$secret "
+  run validate_env
+  [[ "$output" == *"QOD_PG_PASSWORD has leading or trailing whitespace"* ]]
+  export QOD_PG_PASSWORD="pg\"Secret-Value-123"
+  run validate_env
+  [[ "$output" == *"QOD_PG_PASSWORD contains a quote character"* ]]
+  export QOD_PG_PASSWORD="pg'Secret-Value-123"
+  run validate_env
+  [[ "$output" == *"QOD_PG_PASSWORD contains a quote character"* ]]
+  [[ "$output" != *"Secret-Value"* ]]
+  export QOD_PG_PASSWORD="$secret" PG_ADMIN_DB="postgres "
+  run validate_env
+  [[ "$output" == *"PG_ADMIN_DB has leading or trailing whitespace"* ]]
+}
+
+@test "inner spaces stay allowed (CIDR lists, JAVA_OPTS)" {
+  export QOD_DEPLOY_ADMIN_CIDRS="203.0.113.4/32 198.51.100.0/24" JAVA_OPTS="-Xms1g -Xmx2g"
+  run validate_env
+  [ "$status" -eq 0 ]
+}
