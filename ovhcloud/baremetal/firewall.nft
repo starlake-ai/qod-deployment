@@ -3,7 +3,11 @@
 # Default deny inbound. Public: 443 (Caddy). Allowlisted: 31338 (Flight SQL),
 # 9494 (Quack), 22 (SSH). 20900, node ports 21900-22500, Prometheus 9090 and
 # Grafana 3000 stay loopback only. ADMIN_CIDRS and CLIENT_CIDRS come from the
-# generated sets file (install.sh renders it from /etc/qod/qod.env).
+# generated sets file (install.sh renders it from /etc/qod/qod.env), which
+# declares the named sets admin4/admin6/client4/client6 in this same table.
+# Dual stack: IPv4 and IPv6 are matched by separate rules.
+# Note: "flush ruleset" and the forward "policy drop" assume no container
+# networking (Docker etc.) on this host.
 flush ruleset
 
 include "/etc/qod/firewall-sets.nft"
@@ -16,9 +20,11 @@ table inet qod {
     iif lo accept
     ip protocol icmp accept
     ip6 nexthdr ipv6-icmp accept
-    tcp dport 22 ip saddr $ADMIN_CIDRS accept
+    tcp dport 22 ip saddr @admin4 accept
+    tcp dport 22 ip6 saddr @admin6 accept
     tcp dport 443 accept
-    tcp dport { 31338, 9494 } ip saddr $CLIENT_CIDRS accept
+    tcp dport { 31338, 9494 } ip saddr @client4 accept
+    tcp dport { 31338, 9494 } ip6 saddr @client6 accept
   }
   chain forward {
     type filter hook forward priority 0; policy drop;
