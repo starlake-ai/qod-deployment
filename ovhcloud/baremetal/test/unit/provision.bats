@@ -59,3 +59,83 @@ EOT
   ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
   ! grep -q "Analyst-Pass-111" "$CALLS"
 }
+
+@test "admin_sql never puts the admin password in any argv" {
+  stub env 0 ''
+  stub qod 0 ''
+  admin_sql "SELECT 1"
+  admin_sql --file /dev/null
+  ! grep -q "Admin-Password-789" "$CALLS"
+  ! grep -q '^env ' "$CALLS"
+  grep -q '^qod sql' "$CALLS"
+}
+
+@test "rbac repairs a partial first run: failed column policy is re-issued" {
+  cat >"$TMP/bin/qod" <<'EOT'
+#!/usr/bin/env bash
+echo "qod $*" >>"$CALLS"
+case "$*" in
+  *"CREATE COLUMN POLICY"*)
+    if [ ! -e "$TMP/failed-once" ]; then touch "$TMP/failed-once"; echo "error: 500 internal: boom" >&2; exit 1; fi ;;
+  *"CREATE ROLE"*|*"CREATE ROW POLICY"*)
+    if [ -e "$TMP/failed-once" ]; then echo "error: already exists: thing" >&2; exit 1; fi ;;
+esac
+exit 0
+EOT
+  chmod +x "$TMP/bin/qod"
+  run ensure_rbac
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"statement 4 failed"* ]]
+  : >"$CALLS"
+  run ensure_rbac
+  [ "$status" -eq 0 ]
+  [ "$(grep -c "CREATE COLUMN POLICY" "$CALLS")" -eq 1 ]
+  [ "$(grep -c "GRANT DELETE" "$CALLS")" -eq 1 ]
+  [ "$(grep -c "^qod sql" "$CALLS")" -eq 9 ]
+}
+
+@test "rbac statements hold no comments and split cleanly" {
+  run rbac_statements
+  [ "${#lines[@]}" -eq 9 ]
+  [[ "$output" != *"--"*"Row policy"* ]]
+  [[ "${lines[0]}" == "CREATE ROLE analyst" ]]
+}
+
+@test "existing user still gets role and pool grants" {
+  stub qod 0 '[{"username":"alice"}]'
+  ensure_user alice analyst QOD_DEMO_ANALYST_PASSWORD
+  grep -q "GRANT ROLE analyst TO USER alice" "$CALLS"
+  grep -q "GRANT CONNECT ON POOL bi TO USER alice" "$CALLS"
+  ! grep -q "CREATE USER" "$CALLS"
+}
+
+@test "probe: reload only on a definite does-not-exist error" {
+  PROBE_SLEEP=0 PROBE_TRIES=2
+  cat >"$TMP/bin/qod" <<'EOT'
+#!/usr/bin/env bash
+echo "error: Catalog Error: Table with name lineitem does not exist!" >&2; exit 1
+EOT
+  chmod +x "$TMP/bin/qod"
+  rc=0; wait_probe || rc=$?
+  [ "$rc" -eq 1 ]
+  cat >"$TMP/bin/qod" <<'EOT'
+#!/usr/bin/env bash
+echo "error: connection refused" >&2; exit 1
+EOT
+  run wait_probe
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not reloading"* ]]
+}
+
+@test "probe: waits through startup errors until the pool answers" {
+  PROBE_SLEEP=0 PROBE_TRIES=5
+  cat >"$TMP/bin/qod" <<'EOT'
+#!/usr/bin/env bash
+n=$(cat "$TMP/n" 2>/dev/null || echo 0); echo $((n+1)) >"$TMP/n"
+if [ "$n" -lt 2 ]; then echo "error: unavailable" >&2; exit 1; fi
+exit 0
+EOT
+  chmod +x "$TMP/bin/qod"
+  rc=0; wait_probe || rc=$?
+  [ "$rc" -eq 0 ]
+}
