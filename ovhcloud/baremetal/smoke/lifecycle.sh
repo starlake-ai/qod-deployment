@@ -11,15 +11,15 @@ pool_serving() {
 }
 
 l2_idempotent() {
-  local out
+  local out miss="" l
   out="$(host "cd /opt/qod-deploy-src/ovhcloud/baremetal && sudo ./install.sh 2>&1")" \
     || { echo "install.sh failed on re-run: $(tail -3 <<<"$out")"; return 1; }
   tail -1 <<<"$out" | grep -q '^install.sh: done, changed: 0$' \
     || { echo "install.sh changed something on re-run: $(tail -1 <<<"$out")"; return 1; }
-  # Real change markers of provision-demo.sh: "created: ..." (qod_ensure, user
-  # creation) and "[qod] changed: ..." (TPC-H load, init-sql update). Output
-  # "exists: ..." is the no-op form. RBAC statements are re-applied each run by
-  # design and print nothing when they execute, so they are not a change marker.
+  # Change markers of provision-demo.sh: "created: ..." (qod_ensure, user and pool
+  # grants, successful CREATE statements) and "[qod] changed: ..." (TPC-H load,
+  # init-sql update). Positive no-op lines are required too, so a run that skipped
+  # work silently cannot pass.
   out="$(host "sudo /opt/qod-deploy/provision-demo.sh 2>&1")" \
     || { echo "provision-demo.sh failed on re-run: $(tail -3 <<<"$out")"; return 1; }
   if grep -qE '^created:|^\[qod\] changed:' <<<"$out"; then
@@ -27,8 +27,11 @@ l2_idempotent() {
     grep -E '^created:|^\[qod\] changed:' <<<"$out"
     return 1
   fi
-  grep -q '^\[qod\] provision-demo: done$' <<<"$out" \
-    || { echo "provision-demo.sh did not reach its done line"; return 1; }
+  for l in "exists: user alice" "exists: user bob" "exists: pool access of alice" \
+           "exists: pool access of bob" "exists: TPC-H data" "[qod] provision-demo: done"; do
+    grep -qxF "$l" <<<"$out" || miss="$miss [$l]"
+  done
+  [ -z "$miss" ] || { echo "provision-demo.sh output lacks no-op lines:$miss"; return 1; }
 }
 
 l3_restart() {
@@ -36,10 +39,23 @@ l3_restart() {
   wait_until 600 pool_serving || { echo "pool not serving 600s after restart"; return 1; }
 }
 
+boot_id() { host cat /proc/sys/kernel/random/boot_id; }
+
+# rebooted OLD_BOOT_ID: the host answers ssh with a different boot_id.
+rebooted() {
+  local now
+  now="$(boot_id)" || return 1
+  [ -n "$now" ] && [ "$now" != "$1" ]
+}
+
 l3_reboot() {
+  local old
+  old="$(boot_id)" || { echo "cannot read boot_id before the reboot"; return 1; }
+  [ -n "$old" ] || { echo "empty boot_id"; return 1; }
+  close_tunnel
   host sudo systemctl reboot || true   # ssh drops while the host goes down
-  sleep 60
-  wait_until 900 host true || { echo "host not back after 900s"; return 1; }
+  sleep 20
+  wait_until 900 rebooted "$old" || { echo "host did not come back with a new boot_id within 900s"; return 1; }
   open_tunnel || { echo "cannot reopen the tunnel"; return 1; }
   wait_until 900 pool_serving || { echo "pool not serving 900s after reboot"; return 1; }
 }
@@ -69,10 +85,12 @@ l4_respawn() {
 }
 
 group_lifecycle() {
-  if selected L2; then check L2 "re-running install.sh and provision-demo.sh is a no-op" l2_idempotent; fi
-  if selected L3 disruptive; then
+  if selected L2 disruptive; then check L2 "re-running install.sh and provision-demo.sh is a no-op (positive no-op lines required)" l2_idempotent; fi
+  if selected L3a disruptive; then
     check L3a "systemctl restart qod-manager brings pools back" l3_restart
-    check L3b "host reboot brings pools back, data intact" l3_reboot
+  fi
+  if selected L3b disruptive; then
+    check L3b "host reboot (new boot_id) brings pools back, data intact" l3_reboot
   fi
   if selected L4 disruptive; then
     if [ "$(node_count 2>/dev/null)" = 0 ]; then

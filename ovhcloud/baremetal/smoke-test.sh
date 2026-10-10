@@ -24,6 +24,7 @@ for g in lifecycle state security clients data observability perf; do
   . "$HERE/smoke/$g.sh"
 done
 
+trap close_tunnel EXIT
 fetch_env
 open_tunnel
 group_state
