@@ -197,3 +197,56 @@ EOS
 @test "full mode runs the pg admin db check" {
   grep -q "run_check pg_admin_db check_pg_admin_db" "$BM/preflight.sh"
 }
+
+# mk_tls DAYS: self-signed PKCS8 pair for qod.example.com valid DAYS days, exported as the TLS env.
+mk_tls() {
+  export PROXY_TLS_CERT_CHAIN="$TMP/c.pem" PROXY_TLS_PRIVATE_KEY="$TMP/k.pem"
+  openssl req -x509 -newkey rsa:2048 -nodes -subj "/CN=qod.example.com" -days "$1" \
+    -keyout "$TMP/k.pem" -out "$TMP/c.pem" 2>/dev/null
+}
+# mk_expired_tls: same, but notAfter is in 2020 (openssl ca accepts explicit dates).
+mk_expired_tls() {
+  export PROXY_TLS_CERT_CHAIN="$TMP/c.pem" PROXY_TLS_PRIVATE_KEY="$TMP/k.pem"
+  local ca="$TMP/ca"; mkdir -p "$ca"; : >"$ca/index.txt"; echo 01 >"$ca/serial"
+  printf '[ca]\ndefault_ca=d\n[d]\ndir=%s\ndatabase=%s/index.txt\nserial=%s/serial\nnew_certs_dir=%s\ndefault_md=sha256\npolicy=p\n[p]\ncommonName=supplied\n' \
+    "$ca" "$ca" "$ca" "$ca" >"$ca/ca.cnf"
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=qod.example.com" -keyout "$TMP/k.pem" -out "$ca/r.csr" 2>/dev/null
+  openssl ca -batch -notext -config "$ca/ca.cnf" -selfsign -keyfile "$TMP/k.pem" -in "$ca/r.csr" \
+    -out "$TMP/c.pem" -startdate 20200101000000Z -enddate 20200102000000Z >/dev/null 2>&1
+}
+
+@test "boot mode: a certificate expiring within 24h is a WARN, the manager still starts" {
+  mk_tls 1
+  run "$BM/preflight.sh" --boot
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"WARN"*"expires within 24h"* ]]
+  [[ "$output" == *"PASS tls_files"* ]]
+}
+
+@test "boot mode: an expired certificate is refused with 78" {
+  mk_expired_tls
+  run "$BM/preflight.sh" --boot
+  [ "$status" -eq 78 ]
+  [[ "$output" == *"FAIL tls_files"*"expired"* ]]
+}
+
+@test "boot mode: a missing or mismatched certificate is still refused with 78" {
+  export PROXY_TLS_CERT_CHAIN="$TMP/none.pem" PROXY_TLS_PRIVATE_KEY="$TMP/none.key"
+  run "$BM/preflight.sh" --boot
+  [ "$status" -eq 78 ]
+  mk_tls 30
+  openssl genpkey -algorithm RSA -out "$TMP/k.pem" 2>/dev/null
+  run "$BM/preflight.sh" --boot
+  [ "$status" -eq 78 ]
+  [[ "$output" == *"does not match"* ]]
+}
+
+@test "full mode: a certificate expiring within 24h still fails" {
+  mk_tls 1
+  run check_tls_files
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"expires within 24h"* ]]
+  mk_tls 30
+  run check_tls_files
+  [ "$status" -eq 0 ]
+}

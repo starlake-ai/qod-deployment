@@ -2,7 +2,9 @@
 # Copy Caddy's certificate for $QOD_DEPLOY_DOMAIN to /etc/qod/tls as
 # fullchain.pem + PKCS8 privkey.pem (the Quack front door rejects PKCS1), then
 # restart qod-manager only if something changed. Run by qod-cert-sync.path
-# (on renewal) and qod-cert-sync.timer (daily safety net). Idempotent.
+# (on renewal) and qod-cert-sync.timer (hourly safety net). Idempotent.
+# A manager that refused to boot (preflight --boot exit 78: no certificate yet, or
+# expired) is failed, and try-restart ignores failed units: it is reset and started.
 set -euo pipefail
 
 if [ -z "${QOD_DEPLOY_DOMAIN:-}" ] && [ -r /etc/qod/caddy.env ]; then
@@ -53,7 +55,13 @@ install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 600 "$WORK/fullchain.pem" "$DEST/
 install -o "${OWNER%%:*}" -g "${OWNER##*:}" -m 600 "$WORK/privkey.pem" "$DEST/.privkey.pem.new"
 mv -f "$DEST/.fullchain.pem.new" "$DEST/fullchain.pem"
 mv -f "$DEST/.privkey.pem.new" "$DEST/privkey.pem"
-echo "caddy-cert-hook: certificate updated, restarting qod-manager"
-systemctl try-restart qod-manager.service
-# Stamp only after a successful restart, so a failed restart is retried next run.
+if systemctl is-enabled --quiet qod-manager.service && systemctl is-failed --quiet qod-manager.service; then
+  echo "caddy-cert-hook: certificate updated, qod-manager is failed: resetting and starting it"
+  systemctl reset-failed qod-manager.service
+  systemctl start qod-manager.service
+else
+  echo "caddy-cert-hook: certificate updated, restarting qod-manager"
+  systemctl try-restart qod-manager.service
+fi
+# Stamp only after a successful (re)start, so a failure is retried next run.
 printf '%s\n' "$SUM" >"$STAMP"
