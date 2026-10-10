@@ -45,6 +45,7 @@ install_file() { install_content "$2" "$3" "$4" <"$1"; }
 ensure_pkgs() {
   local missing=() p
   if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
+    flock -w 300 /var/lib/dpkg/lock-frontend true   # wait for a running apt/dpkg
     DEBIAN_FRONTEND=noninteractive dpkg --configure -a
     CHANGED=$((CHANGED + 1))
     log "changed: dpkg --configure -a (interrupted installs repaired)"
@@ -53,30 +54,56 @@ ensure_pkgs() {
     [ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" = installed ] || missing+=("$p")
   done
   [ "${#missing[@]}" -eq 0 ] && return 0
-  apt-get update -qq
-  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${missing[@]}"
+  apt-get -o DPkg::Lock::Timeout=300 update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends "${missing[@]}"
   CHANGED=$((CHANGED + 1))
   log "changed: packages ${missing[*]}"
 }
 
-# ssh_peer_ips: one IP per line for every SSH peer we can see: established TCP
-# sessions to local port 22 (works under sudo, which strips SSH_CLIENT), plus
-# SSH_CONNECTION / SSH_CLIENT / `who -m` when present. IPv4-mapped IPv6 is
-# normalised to IPv4.
+# _norm_peer RAW: print the bare IP of an ss peer ("1.2.3.4:5", "[v6]:5",
+# "[fe80::1]%eth0:5", "[::ffff:1.2.3.4]:5"); return 1 when it does not parse.
+_norm_peer() {
+  local p="$1"
+  [[ "$p" =~ ^(.+):[0-9]+$ ]] || return 1
+  p="${BASH_REMATCH[1]}"
+  p="${p%%%*}"                 # drop a %zone suffix
+  p="${p#[}"; p="${p%]}"       # drop brackets
+  p="${p#::ffff:}"             # IPv4-mapped IPv6
+  [[ "$p" =~ ^[0-9a-fA-F:.]+$ && "$p" == *[.:]* ]] || return 1
+  printf '%s\n' "$p"
+}
+
+# ssh_peer_ips: one entry per line for each AUTHENTICATED SSH peer we can see.
+# Sources: (1) the first SSH_CONNECTION found walking up from this process to
+# pid 1 through ${QOD_PROC_ROOT:-/proc} (sudo's own process keeps it even though
+# env_reset strips it from ours); (2) established sockets on local port 22
+# whose owning sshd process is post-auth ("sshd: user@pts/N" or "@notty"), so
+# pre-auth internet scanners (cmdline "[preauth]", "[net]", "[priv]") are
+# ignored. A peer that cannot be parsed is warned about and printed raw, so the
+# caller's CIDR check rejects it (fail closed).
 ssh_peer_ips() {
-  {
-    ss -Htn state established '( sport = :22 )' 2>/dev/null | awk '{print $4}'
-    printf '%s\n' "${SSH_CONNECTION:-}" "${SSH_CLIENT:-}"
-    who -m 2>/dev/null | sed -n 's/.*(\(.*\)).*/\1/p'
-  } | awk '
-    NF {
-      p = $1
-      if (p ~ /^\[/) { sub(/\]:[0-9]+$/, "", p); sub(/^\[/, "", p) }
-      else if (p ~ /^[0-9.]+:[0-9]+$/) { sub(/:[0-9]+$/, "", p) }
-      sub(/%.*/, "", p)
-      sub(/^::ffff:/, "", p)
-      if (p ~ /^[0-9a-fA-F:.]+$/ && p ~ /[.:]/) print p
-    }' | sort -u
+  local root="${QOD_PROC_ROOT:-/proc}" pid="$$" i env line raw ip pids cmd ok pp
+  if [ -n "${SSH_CONNECTION:-}" ]; then printf '%s\n' "${SSH_CONNECTION%% *}"; fi
+  for i in $(seq 1 64); do
+    [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null || break
+    env="$({ tr '\0' '\n' <"$root/$pid/environ"; } 2>/dev/null | sed -n 's/^SSH_CONNECTION=//p' | head -1 || true)"
+    if [ -n "$env" ]; then printf '%s\n' "${env%% *}"; break; fi
+    pp="$(sed 's/.*) //' "$root/$pid/stat" 2>/dev/null | awk '{print $2}' || true)"
+    pid="$pp"
+  done
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    raw="$(awk '{print $4}' <<<"$line")"
+    pids="$(grep -o 'pid=[0-9]*' <<<"$line" | cut -d= -f2 || true)"
+    ok=0
+    for pid in $pids; do
+      cmd="$({ tr '\0' ' ' <"$root/$pid/cmdline"; } 2>/dev/null || true)"
+      if [[ "$cmd" =~ sshd:\ [^\ ]+@ ]]; then ok=1; break; fi
+    done
+    [ "$ok" = 1 ] || continue
+    if ip="$(_norm_peer "$raw")"; then printf '%s\n' "$ip"
+    else warn "cannot parse SSH peer address '$raw': treating it as not allowed"; printf '%s\n' "$raw"; fi
+  done < <(ss -Htnp state established '( sport = :22 )' 2>/dev/null)
 }
 
 ip_in_cidrs() {

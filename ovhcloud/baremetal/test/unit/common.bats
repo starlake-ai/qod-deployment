@@ -44,8 +44,8 @@ EOT
   stub apt-get 0
   CHANGED=0
   ensure_pkgs jq nftables
-  grep -q "apt-get update -qq" "$CALLS"
-  grep -q "apt-get install -y --no-install-recommends jq nftables" "$CALLS"
+  grep -q "update -qq" "$CALLS"
+  grep -q "install -y --no-install-recommends jq nftables" "$CALLS"
   [ "$CHANGED" -eq 1 ]
 }
 
@@ -65,11 +65,12 @@ EOT
   stub apt-get 0
   CHANGED=0
   ensure_pkgs jq
-  grep -q "apt-get install -y --no-install-recommends jq" "$CALLS"
+  grep -q "install -y --no-install-recommends jq" "$CALLS"
   [ "$CHANGED" -eq 1 ]
 }
 
 @test "ensure_pkgs repairs an interrupted dpkg first" {
+  stub flock 0
   stub dpkg 0 "jq half-configured"
   stub dpkg-query 0 installed
   stub apt-get 0
@@ -79,27 +80,65 @@ EOT
   [ "$CHANGED" -eq 1 ]
 }
 
-@test "ssh_peer_ips parses v4, v6 and mapped v6 peers" {
-  stub who 0
-  stub ss 0 "0 0 192.0.2.10:22 203.0.113.4:51234
-0 0 [2001:db8::10]:22 [2001:db8:1::5]:40000
-0 0 [::ffff:192.0.2.10]:22 [::ffff:198.51.100.7]:40001"
+# Fake /proc: sshd_proc PID CMDLINE
+sshd_proc() { mkdir -p "$QOD_PROC_ROOT/$1"; printf '%s' "$2" >"$QOD_PROC_ROOT/$1/cmdline"; }
+peer_setup() {
+  export QOD_PROC_ROOT="$TMP/proc"; mkdir -p "$QOD_PROC_ROOT"
   unset SSH_CONNECTION SSH_CLIENT
+}
+
+@test "ssh_peer_ips keeps authenticated peers, normalises v4, v6, mapped, zone" {
+  peer_setup
+  sshd_proc 101 "sshd: alice@pts/0"
+  sshd_proc 102 "sshd: bob@notty"
+  sshd_proc 103 "sshd: carol@pts/1"
+  sshd_proc 104 "sshd: dave@pts/2"
+  stub ss 0 '0 0 192.0.2.10:22 203.0.113.4:51234 users:((sshd,pid=101,fd=4))
+0 0 [2001:db8::10]:22 [2001:db8:1::5]:40000 users:((sshd,pid=102,fd=4))
+0 0 [::ffff:192.0.2.10]:22 [::ffff:198.51.100.7]:40001 users:((sshd,pid=103,fd=4))
+0 0 [fe80::10]:22 [fe80::1]%eno1:40002 users:((sshd,pid=104,fd=4))'
   run ssh_peer_ips
   [ "$status" -eq 0 ]
   [[ "$output" == *203.0.113.4* ]]
   [[ "$output" == *2001:db8:1::5* ]]
   [[ "$output" == *198.51.100.7* ]]
-  [[ "$output" != *ffff* ]]
-  [ "$(echo "$output" | wc -l)" -eq 3 ]
+  [[ "$output" == *fe80::1* ]]
+  [[ "$output" != *ffff* && "$output" != *eno1* ]]
+  [ "$(echo "$output" | wc -l)" -eq 4 ]
 }
 
-@test "ssh_peer_ips adds SSH_CONNECTION and prints nothing without peers" {
-  stub who 0
-  stub ss 0 ""
-  unset SSH_CONNECTION SSH_CLIENT
+@test "ssh_peer_ips ignores pre-auth scanner connections" {
+  peer_setup
+  sshd_proc 201 "sshd: unknown [net]"
+  sshd_proc 202 "sshd: unknown [priv]"
+  sshd_proc 203 "sshd: [accepted]"
+  sshd_proc 204 "sshd: root [preauth]"
+  stub ss 0 '0 0 192.0.2.10:22 198.51.100.66:1111 users:((sshd,pid=201,fd=4),(sshd,pid=202,fd=4))
+0 0 192.0.2.10:22 198.51.100.67:1112 users:((sshd,pid=203,fd=4))
+0 0 192.0.2.10:22 198.51.100.68:1113 users:((sshd,pid=204,fd=4))
+0 0 192.0.2.10:22 198.51.100.69:1114'
   run ssh_peer_ips
   [ -z "$output" ]
-  SSH_CONNECTION="198.51.100.9 5000 192.0.2.10 22" run ssh_peer_ips
+}
+
+@test "ssh_peer_ips picks SSH_CONNECTION from an ancestor environ" {
+  peer_setup
+  stub ss 0 ""
+  mkdir -p "$QOD_PROC_ROOT/$$" "$QOD_PROC_ROOT/200" "$QOD_PROC_ROOT/150"
+  echo "$$ (bash) S 150 1 1" >"$QOD_PROC_ROOT/$$/stat"
+  printf 'A=b\0' >"$QOD_PROC_ROOT/$$/environ"
+  echo "150 (sudo) S 200 1 1" >"$QOD_PROC_ROOT/150/stat"
+  printf 'SSH_CONNECTION=198.51.100.9 5000 192.0.2.10 22\0X=y\0' >"$QOD_PROC_ROOT/150/environ"
+  echo "200 (sshd) S 1 1 1" >"$QOD_PROC_ROOT/200/stat"
+  run ssh_peer_ips
   [ "$output" = 198.51.100.9 ]
+}
+
+@test "ssh_peer_ips warns and fails closed on an unparseable peer" {
+  peer_setup
+  sshd_proc 301 "sshd: erin@pts/3"
+  stub ss 0 '0 0 192.0.2.10:22 weird-peer users:((sshd,pid=301,fd=4))'
+  run ssh_peer_ips
+  [[ "$output" == *"cannot parse SSH peer address 'weird-peer'"* ]]
+  [[ "$output" == *weird-peer* ]]
 }
