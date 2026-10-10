@@ -326,3 +326,74 @@ EOS
   host() { cat >/dev/null; printf 'INFO 1 short\nLEAK ps\n'; return 1; }
   run x7_secrets; [ "$status" -ne 0 ]; [[ "$output" == *"LEAK ps"* ]]
 }
+
+# x2 curl stub: path -> "CODE BODY" from $X2_MAP (lines "path|code|body"); default 404 html.
+# Logs argv; exits $X2_CURL_RC_<n> never: a path listed with code "fail" makes curl exit 7.
+x2_setup() {
+  ws_setup
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$TMP/bin/nc"
+  cat >"$TMP/bin/curl" <<'EOS'
+#!/usr/bin/env bash
+echo "curl $*" >>"$CALLS"
+url="${@: -1}"; path="/${url#https://*/}"
+fmt=""; outf=""; prev=""
+for a in "$@"; do [ "$prev" = -w ] && fmt="$a"; [ "$prev" = -o ] && outf="$a"; prev="$a"; done
+code=404; body="<html>not found</html>"
+while IFS='|' read -r p c b; do
+  [ -n "$p" ] || continue
+  if [ "$p" = "$path" ]; then code="$c"; body="$b"; fi
+done <<<"${X2_MAP:-}"
+[ "$code" = fail ] && exit 7
+if [ -n "$outf" ]; then printf '%b' "$body" >"$outf"; else printf '%b' "$body"; fi
+w="${fmt//%\{http_code\}/$code}"; printf '%b' "$w"
+EOS
+  chmod +x "$TMP/bin/nc" "$TMP/bin/curl"
+  host() { echo "${X2_LOOPBACK_TYPES:-12}"; }
+}
+
+@test "x2 passes when every variant is blocked and the loopback marker is confirmed" {
+  x2_setup
+  export X2_MAP='/METRICS|200|<html>qod ui</html>'
+  run x2_metrics
+  [ "$status" -eq 0 ]
+  for p in //metrics /METRICS /Metrics /%6Detrics /metrics/ '/metrics?x=1'; do
+    grep -qF -- "--path-as-is" "$CALLS"
+    grep -qF "https://qod.example.com$p" "$CALLS" || { echo "not probed: $p"; false; }
+  done
+}
+
+@test "x2 fails when a variant serves metrics content, even with another status" {
+  x2_setup
+  export X2_MAP='//metrics|200|# HELP qod_up up\n# TYPE qod_up gauge\nqod_up 1'
+  run x2_metrics
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"//metrics"*"metrics content"* ]]
+  export X2_MAP='/%6Detrics|403|# TYPE qod_up gauge'
+  run x2_metrics
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"/%6Detrics"*"metrics content"* ]]
+}
+
+@test "x2 still requires a 404 on the canonical paths" {
+  x2_setup
+  export X2_MAP='/metrics/anything|200|<html>ui</html>'
+  run x2_metrics
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"/metrics/anything returned '200'"* ]]
+}
+
+@test "x2 fails when a variant cannot be fetched, never a vacuous pass" {
+  x2_setup
+  export X2_MAP='/Metrics|fail|'
+  run x2_metrics
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"/Metrics"* ]]
+}
+
+@test "x2 fails when the loopback /metrics does not show the marker it looks for" {
+  x2_setup
+  X2_LOOPBACK_TYPES=0
+  run x2_metrics
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"loopback"* ]]
+}
