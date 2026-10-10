@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Loopback-only Prometheus + Grafana for the QoD single-node dashboard.
 #   sudo ./observability/install-observability.sh
+# GF_SECURITY_ADMIN_PASSWORD only applies on Grafana's first start; to rotate it later
+# use the grafana-cli command documented in backup.md.
 # Access: ssh -L 3000:127.0.0.1:3000 <host>, then http://localhost:3000
 set -euo pipefail
 shopt -s lastpipe   # pipes into install_content must update CHANGED in this shell
@@ -21,11 +23,25 @@ if [ ! -f "$QOD_ROOT/etc/apt/sources.list.d/grafana.list" ]; then
   apt-get update -qq; CHANGED=$((CHANGED + 1))
   log "changed: grafana apt repository"
 fi
+# Block the package postinst auto-start (both daemons would otherwise listen on all
+# interfaces until we configure them); they are started after configuration below.
+policy="$QOD_ROOT/usr/sbin/policy-rc.d"
+if [ ! -e "$policy" ]; then
+  mkdir -p "$(dirname "$policy")"
+  printf '#!/bin/sh\nexit 101\n' >"$policy"; chmod 755 "$policy"
+  trap 'rm -f "$policy"' EXIT
+fi
 ensure_pkgs prometheus grafana
+rm -f "$policy"; trap - EXIT
 
-# Fetch the dashboard first: a failed download must never overwrite the installed copy with an empty file.
-dashboard="$(curl -fsSL "$DASH_URL")"
-[ -n "$dashboard" ] || die "empty dashboard download from $DASH_URL"
+dashfile="$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
+# Fetch the dashboard first: a failed download must never overwrite the installed copy with an
+# empty file, and an existing non-empty copy (pinned tag) is kept so a GitHub outage cannot fail a re-run.
+dashboard=""
+if [ ! -s "$dashfile" ]; then
+  dashboard="$(curl -fsSL "$DASH_URL")"
+  [ -n "$dashboard" ] || die "empty dashboard download from $DASH_URL"
+fi
 
 before=$CHANGED
 install_file "$HERE/prometheus.yml" /etc/prometheus/prometheus.yml 644 root:root
@@ -35,10 +51,15 @@ if [ "$CHANGED" -gt "$before" ]; then systemctl restart prometheus; fi
 before=$CHANGED
 install_file "$HERE/grafana-datasource.yaml" /etc/grafana/provisioning/datasources/qod.yaml 640 root:grafana
 install_file "$HERE/grafana-dashboards.yaml" /etc/grafana/provisioning/dashboards/qod.yaml 640 root:grafana
-printf '%s\n' "$dashboard" | install_content /var/lib/grafana/dashboards/grafana-dashboard-single.json 644 grafana:grafana
-# printf is a builtin: the password never reaches an argv.
-printf '[Service]\nEnvironment=GF_SERVER_HTTP_ADDR=127.0.0.1\nEnvironment=GF_SECURITY_ADMIN_PASSWORD=%s\nEnvironment=GF_AUTH_ANONYMOUS_ENABLED=false\n' \
-  "$QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD" | install_content /etc/systemd/system/grafana-server.service.d/10-qod.conf 600 root:root
+if [ -n "$dashboard" ]; then
+  printf '%s\n' "$dashboard" | install_content /var/lib/grafana/dashboards/grafana-dashboard-single.json 644 grafana:grafana
+fi
+# The secret lives in a 600 env file (printf is a builtin: never on an argv). It must not sit in the
+# unit drop-in: unit Environment= properties are world-readable via systemctl show.
+printf 'GF_SECURITY_ADMIN_PASSWORD=%s\n' "$QOD_DEPLOY_GRAFANA_ADMIN_PASSWORD" \
+  | install_content /etc/grafana/grafana-qod.env 600 root:root
+printf '[Service]\nEnvironmentFile=/etc/grafana/grafana-qod.env\nEnvironment=GF_SERVER_HTTP_ADDR=127.0.0.1\nEnvironment=GF_AUTH_ANONYMOUS_ENABLED=false\n' \
+  | install_content /etc/systemd/system/grafana-server.service.d/10-qod.conf 644 root:root
 if [ "$CHANGED" -gt "$before" ]; then
   systemctl daemon-reload
   systemctl enable grafana-server >/dev/null 2>&1

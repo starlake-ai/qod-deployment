@@ -39,10 +39,14 @@ teardown() { teardown_common; }
   [[ "$output" == *"install-observability.sh: done, changed: "* ]]
   ! grep -q "$PW" "$CALLS"
   [[ "$output" != *"$PW"* ]]
-  f="$QOD_ROOT/etc/systemd/system/grafana-server.service.d/10-qod.conf"
-  grep -q "GF_SECURITY_ADMIN_PASSWORD=$PW" "$f"
-  grep -q "GF_SERVER_HTTP_ADDR=127.0.0.1" "$f"
+  f="$QOD_ROOT/etc/grafana/grafana-qod.env"
+  grep -q "^GF_SECURITY_ADMIN_PASSWORD=$PW$" "$f"
   [ "$(stat -c %a "$f")" = 600 ]
+  d="$QOD_ROOT/etc/systemd/system/grafana-server.service.d/10-qod.conf"
+  ! grep -q "$PW" "$d"
+  grep -q "^EnvironmentFile=/etc/grafana/grafana-qod.env$" "$d"
+  grep -q "GF_SERVER_HTTP_ADDR=127.0.0.1" "$d"
+  [ ! -e "$QOD_ROOT/usr/sbin/policy-rc.d" ]
   grep -q "listen-address=127.0.0.1:9090" "$QOD_ROOT/etc/default/prometheus"
   grep -q qod-single "$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json"
 }
@@ -63,4 +67,12 @@ teardown() { teardown_common; }
   run "$OBS/install-observability.sh"
   [ "$status" -ne 0 ]
   [ ! -s "$QOD_ROOT/var/lib/grafana/dashboards/grafana-dashboard-single.json" ] || false
+}
+
+@test "existing dashboard is kept without any download" {
+  run "$OBS/install-observability.sh"; [ "$status" -eq 0 ]
+  stub curl 22
+  run "$OBS/install-observability.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"done, changed: 0" ]]
 }
