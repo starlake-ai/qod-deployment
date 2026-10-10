@@ -44,6 +44,7 @@ case "$*" in
     esac ;;
   "tag delete"*) ;;
   *"database list"*) echo '[{"name":"demo_tpch","dataPath":"s3://bkt/pfx-1/"}]' ;;
+  *"maintenance policy"*) echo '{"rows":[],"effective":{"cleanupGraceDays":1,"retentionDays":7}}' ;;
   *"maintenance run "*) echo '{"id":42}' ;;
   *"maintenance runs"*) cat "$ST/runs.json" ;;
 esac
@@ -76,19 +77,21 @@ teardown() { teardown_common; }
   [ "$status" -ne 0 ]
 }
 
-@test "d2_verdict: shrink passes, nothing eligible skips with 77, silent no-op and failed runs fail" {
-  run d2_verdict succeeded 10 1000 4 400 0 0 ""
+@test "d2_verdict: shrink passes, nothing eligible skips with 77 and the time, eligible but unshrunk fails, failed runs fail" {
+  run d2_verdict succeeded 10 1000 4 400 0 0 "" ""
   [ "$status" -eq 0 ]
-  run d2_verdict succeeded 10 1000 10 1000 0 0 ""
+  run d2_verdict succeeded 10 1000 10 1000 0 0 "2026-10-12 03:00:00" ""
   [ "$status" -eq 77 ]
-  [[ "$output" == *"1 day"* ]]
-  run d2_verdict succeeded 10 1000 10 1000 3 0 ""
+  [[ "$output" == *"2026-10-12 03:00:00 UTC"* ]]
+  run d2_verdict succeeded 10 1000 10 1000 3 3 "" ""
   [ "$status" -eq 1 ]
   [[ "$output" == *"silent no-op"* ]]
-  run d2_verdict failed 10 1000 4 400 0 0 "boom"
+  run d2_verdict succeeded 10 1000 10 1000 0 2 "" ""
+  [ "$status" -eq 1 ]
+  run d2_verdict failed 10 1000 4 400 0 0 "" "boom"
   [ "$status" -eq 1 ]
   [[ "$output" == *"boom"* ]]
-  run d2_verdict partial 10 1000 4 400 0 0 "pinned"
+  run d2_verdict partial 10 1000 4 400 0 0 "" "pinned"
   [ "$status" -eq 1 ]
 }
 
@@ -125,7 +128,7 @@ EOS
   run check D1 "d1" d1_time_travel
   [[ "$output" == FAIL*"tag create failed"* ]]
   grep -q "DROP TABLE IF EXISTS tpch1.smoke_tt" "$CALLS"
-  ! grep -q "tag delete" "$CALLS"
+  grep -q "tag delete" "$CALLS"
 }
 
 @test "D1 keeps secrets off every argv and passes them through the environment" {
@@ -135,43 +138,53 @@ EOS
   grep -q "QOD_API_KEY=set" "$CALLS.env"
 }
 
-prep_d2() { # prep_d2 STATS1 STATS2 RUNS_JSON
-  printf 'STATS %s\n' "$1" >"$ST/stats-1"; printf 'STATS %s\n' "$2" >"$ST/stats-2"; printf '%s\n' "$3" >"$ST/runs.json"
+prep_d2() { # prep_d2 ELIG_BEFORE STATS1 STATS2 ELIG_AFTER RUNS_JSON ; ssh call order: elig, stats, stats, elig
+  printf '%s\n' "$1" >"$ST/stats-1"; printf 'STATS %s\n' "$2" >"$ST/stats-2"
+  printf 'STATS %s\n' "$3" >"$ST/stats-3"; printf '%s\n' "$4" >"$ST/stats-4"; printf '%s\n' "$5" >"$ST/runs.json"
 }
+OK_RUN='[{"id":42,"status":"succeeded","filesCleaned":6,"bytesReclaimed":600}]'
 
 @test "D2 passes when the managed prefix shrinks, measures only that prefix, no credential on argv" {
-  prep_d2 "10 1000" "4 400" '[{"id":42,"status":"succeeded","filesCleaned":6,"orphansDeleted":0,"bytesReclaimed":600}]'
+  prep_d2 "ELIGIBILITY 4 6 2026-10-10 03:00:00" "10 1000" "4 400" "ELIGIBILITY 0 2 2026-10-11 03:00:00" "$OK_RUN"
   run check D2 "d2" d2_maintenance
   [[ "$output" == PASS* ]]
   [[ "$output" == *"10 objs/1000 B -> 4 objs/400 B"* ]]
   grep -q "ssh .* sudo bash -s -- 'pfx-1/'" "$CALLS"
+  grep -q "ssh .* sudo bash -s -- 'demo_tpch' 1 7" "$CALLS"
   grep -q -- "--prefix \"\$1\"" "$CALLS.stdin"
+  grep -q "ducklake_files_scheduled_for_deletion" "$CALLS.stdin"
   ! grep -qE "adm-S3cr3t|API-KEY-SECRET|R_QOD_MANAGED_STORE" "$CALLS" "$CALLS.stdin"
-  # the maintenance policy is never touched
-  ! grep -q "policy" "$CALLS"
+  # the maintenance policy is only read, never written
+  ! grep -q "policy-upsert" "$CALLS"
   grep -q "DROP TABLE IF EXISTS tpch1.smoke_maint" "$CALLS"
 }
 
-@test "D2 SKIPs, not passes, when the run succeeds but nothing was eligible" {
-  prep_d2 "10 1000" "10 1000" '[{"id":42,"status":"succeeded","filesCleaned":0,"orphansDeleted":0,"bytesReclaimed":0}]'
+@test "D2 SKIPs with the earliest eligible UTC time when nothing is old enough" {
+  prep_d2 "ELIGIBILITY 0 3 2026-10-12 03:00:00" "10 1000" "10 1000" "ELIGIBILITY 0 3 2026-10-12 03:00:00" "$OK_RUN"
   run check D2 "d2" d2_maintenance
   [[ "$output" == SKIP\ D2* ]]
-  [[ "$output" == *"1 day"* ]]
+  [[ "$output" == *"2026-10-12 03:00:00 UTC"* ]]
 }
 
-@test "D2 FAILs on a run that reports cleaning but left the prefix unchanged" {
-  prep_d2 "10 1000" "10 1000" '[{"id":42,"status":"succeeded","filesCleaned":5,"bytesReclaimed":900}]'
+@test "D2 ignores run counters: counters claiming cleanup with nothing eligible is a SKIP, not a FAIL" {
+  prep_d2 "ELIGIBILITY 0 5 2026-10-12 03:00:00" "10 1000" "10 1000" "ELIGIBILITY 0 5 2026-10-12 03:00:00" '[{"id":42,"status":"succeeded","filesCleaned":5,"bytesReclaimed":900}]'
+  run check D2 "d2" d2_maintenance
+  [[ "$output" == SKIP\ D2* ]]
+}
+
+@test "D2 FAILs when files were eligible and the prefix did not shrink" {
+  prep_d2 "ELIGIBILITY 4 6 2026-10-10 03:00:00" "10 1000" "10 1000" "ELIGIBILITY 4 6 2026-10-10 03:00:00" "$OK_RUN"
   run check D2 "d2" d2_maintenance
   [[ "$output" == FAIL*"silent no-op"* ]]
 }
 
 @test "D2 FAILs on a failed run and on a run that never finishes, and still drops its table" {
-  prep_d2 "10 1000" "10 1000" '[{"id":42,"status":"failed","error":"cleanup: boom"}]'
+  prep_d2 "ELIGIBILITY 0 0 x" "10 1000" "10 1000" "ELIGIBILITY 0 0 x" '[{"id":42,"status":"failed","error":"cleanup: boom"}]'
   run check D2 "d2" d2_maintenance
   [[ "$output" == FAIL*"cleanup: boom"* ]]
   grep -q "DROP TABLE IF EXISTS tpch1.smoke_maint" "$CALLS"
   : >"$CALLS"; echo 0 >"$ST/ssh-n"
-  prep_d2 "10 1000" "10 1000" '[{"id":42,"status":"running"}]'
+  prep_d2 "ELIGIBILITY 0 0 x" "10 1000" "10 1000" "ELIGIBILITY 0 0 x" '[{"id":42,"status":"running"}]'
   run check D2 "d2" d2_maintenance
   [[ "$output" == FAIL*"did not finish"* ]]
   grep -q "DROP TABLE IF EXISTS tpch1.smoke_maint" "$CALLS"

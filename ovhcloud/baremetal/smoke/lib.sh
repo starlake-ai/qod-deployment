@@ -16,7 +16,8 @@ NODE_PROCESS="${NODE_PROCESS:-duckdb}"
 # The command runs with errexit off: it must test every step that matters.
 # Output lines starting with "INFO " from a passing check are shown after its PASS line.
 # A command that exits 77 means "cannot be verified here": the check prints SKIP with the last
-# non-INFO output line as the reason and does not count as a failure.
+# non-INFO output line as the reason and does not count as a failure. 77 collides with curl's
+# CURLE_SSL_CACERT_BADFILE: a check whose last command is a bare curl must map its status explicitly.
 check() {
   local id="$1" desc="$2" out rc; shift 2
   if out="$("$@" 2>&1)"; then

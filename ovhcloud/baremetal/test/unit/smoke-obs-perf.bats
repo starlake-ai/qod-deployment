@@ -22,6 +22,7 @@ case "$*" in
   *"up%7B"*) if [ -n "${PROM_UP:-}" ]; then echo "$PROM_UP"; else echo '{"data":{"result":[{"value":[1,"1"]}]}}'; fi ;;
   *statements_total*) echo '{"data":{"result":[{"value":[1,"5"]}]}}' ;;
   *"uid/qod-single"*) if [ -n "${DASH:-}" ]; then echo "$DASH"; else echo '{"dashboard":{"uid":"qod-single","title":"QoD - Single Node"}}'; fi ;;
+  *"prometheus-local/health"*) if [ -n "${HEALTH:-}" ]; then echo "$HEALTH"; else echo '{"status":"OK"}'; fi ;;
   *"uid/prometheus-local"*) echo '{"uid":"prometheus-local","type":"prometheus"}' ;;
   *) exit 1 ;;
 esac
@@ -52,6 +53,11 @@ teardown() { teardown_common; }
 @test "O1 fails when the dashboard has another title" {
   DASH='{"dashboard":{"uid":"qod-single","title":"Other"}}' run check O1 "o1" o1_prometheus_grafana
   [[ "$output" == FAIL*"not provisioned"* ]]
+}
+
+@test "O1 fails when the datasource health is not OK" {
+  HEALTH='{"status":"ERROR"}' run check O1 "o1" o1_prometheus_grafana
+  [[ "$output" == FAIL*"not healthy"* ]]
 }
 
 @test "grafana_get refuses a path that could inject shell" {
@@ -101,6 +107,7 @@ EOS
   f="$(ls "$TMP"/results/perf-*.txt)"
   grep -q "Queries failed:   0" "$f"
   grep -q "loadtest-sha256=$LOADTEST_SHA256" "$f"
+  grep -q "server=" "$f"
   [[ "$(basename "$f")" =~ ^perf-[0-9]{8}T[0-9]{6}Z\.txt$ ]]
   grep -q -- "--workers 24 --iterations 50" "$CALLS"
   ! grep -q "adm-S3cr3t" "$CALLS" "$f"
