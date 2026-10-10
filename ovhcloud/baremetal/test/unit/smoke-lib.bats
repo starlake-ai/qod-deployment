@@ -115,3 +115,10 @@ EOS
   QOD_SMOKE_HOST=h host true
   grep -q 'ConnectTimeout=10' "$CALLS"
 }
+
+@test "a command exiting 77 is a SKIP with its last non-INFO line, not a failure" {
+  out="$(check X9 "unverifiable" bash -c 'echo "INFO detail"; echo "cannot tell: reason here"; exit 77')"
+  [[ "$out" == *"SKIP X9 unverifiable: cannot tell: reason here"* ]]
+  [[ "$out" == *"INFO detail"* ]]
+  [ "$FAILS" -eq 0 ]
+}
