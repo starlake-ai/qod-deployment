@@ -1,0 +1,29 @@
+#!/usr/sbin/nft -f
+# QoD on OVHcloud bare metal (spec section 6). Installed as /etc/nftables.conf.
+# Default deny inbound. Public: 443 (Caddy). Allowlisted: 31338 (Flight SQL),
+# 9494 (Quack), 22 (SSH). 20900, node ports 21900-22500, Prometheus 9090 and
+# Grafana 3000 stay loopback only. ADMIN_CIDRS and CLIENT_CIDRS come from the
+# generated sets file (install.sh renders it from /etc/qod/qod.env).
+flush ruleset
+
+include "/etc/qod/firewall-sets.nft"
+
+table inet qod {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    ct state established,related accept
+    ct state invalid drop
+    iif lo accept
+    ip protocol icmp accept
+    ip6 nexthdr ipv6-icmp accept
+    tcp dport 22 ip saddr $ADMIN_CIDRS accept
+    tcp dport 443 accept
+    tcp dport { 31338, 9494 } ip saddr $CLIENT_CIDRS accept
+  }
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+  }
+}
