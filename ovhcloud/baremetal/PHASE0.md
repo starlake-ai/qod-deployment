@@ -23,6 +23,6 @@ Run date: <fill>. Server model: <fill>. Region: gra. PG plan: <fill>.
       ATTACH 'quack:qod.<domain>' AS qod (TYPE quack, TOKEN 'tenant=demo&pool=bi&user=alice&password=<pw>');
       SELECT count(*) FROM qod.tpch1.nation;"
 
-Paste the command and output here.
+Paste the command and output here. Redact the password before committing.
 
 ## Evidence

@@ -8,7 +8,7 @@
 # Q7 runs from a laptop: see PHASE0.md.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="$HERE/../PHASE0.md"
 ENV_FILE="${ENV_FILE:-/etc/qod/qod.env}"
 QOD_PIN="0.9.11"
@@ -18,39 +18,97 @@ DUCKDB_PY_PIN="1.5.6"
 . "$HERE/../lib/common.sh"
 load_env_file "$ENV_FILE"
 
+# Names of environment variables that look like secrets and hold a usable value.
+secret_names() {
+  local k v
+  while IFS= read -r k; do
+    v="${!k:-}"
+    [ "${#v}" -ge 4 ] || continue
+    case "$v" in *$'\n'*) continue ;; esac
+    printf '%s\n' "$k"
+  done < <(compgen -e | grep -Ei 'PASSWORD|SECRET|TOKEN|KEY' || true)
+}
+
 redact() {
-  local line k v
-  while IFS= read -r line; do
-    for k in QOD_PG_PASSWORD QOD_S3_SECRET_ACCESS_KEY QOD_MANAGED_STORE_SECRET_ACCESS_KEY \
-             QOD_ADMIN_PASSWORD QOD_API_KEY QOD_SESSION_JWT_SECRET; do
-      v="${!k:-}"
-      [ -n "$v" ] && line="${line//"$v"/<redacted:$k>}"
-    done
+  local line k v names
+  names="$(secret_names)"
+  while IFS= read -r line || [ -n "$line" ]; do
+    while IFS= read -r k; do
+      [ -n "$k" ] || continue
+      v="${!k}"
+      line="${line//"$v"/<redacted:$k>}"
+    done <<<"$names"
     printf '%s\n' "$line"
   done
 }
 
-evidence() { # evidence "<title>" cmd...
-  local title="$1"; shift
-  {
-    printf '\n#### %s\n\n```\n$ %s\n' "$title" "$*"
-    "$@" 2>&1 || printf '[exit %s]\n' "$?"
-    printf '```\n'
-  } | redact >>"$OUT"
+LEAK_TMP=""
+trap '[ -z "$LEAK_TMP" ] || rm -f "$LEAK_TMP"' EXIT
+
+# leak_check <size-before> <label>: fail closed if a secret value reached PHASE0.md.
+leak_check() {
+  local size="$1" label="$2" k trunc
+  [ -n "$LEAK_TMP" ] || { LEAK_TMP="$(umask 077; mktemp)"; chmod 600 "$LEAK_TMP"; }
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    printf '%s\n' "${!k}" >"$LEAK_TMP"
+    if tail -c +$((size + 1)) "$OUT" | grep -qF -f "$LEAK_TMP"; then
+      trunc="$(umask 077; mktemp)"
+      head -c "$size" "$OUT" >"$trunc"; cat "$trunc" >"$OUT"; rm -f "$trunc"
+      : >"$LEAK_TMP"
+      die "secret value of $k found in the $label evidence; PHASE0.md truncated to its previous size"
+    fi
+  done < <(secret_names)
+  : >"$LEAK_TMP"
 }
 
-pg() { PGPASSWORD="$QOD_PG_PASSWORD" psql "host=$QOD_PG_HOST port=$QOD_PG_PORT user=$QOD_PG_USER dbname=${2:-defaultdb} sslmode=${3:-require}" -XAtc "$1"; }
+EV_RC=0
+evidence() { # evidence "<title>" cmd...   (never fails; exit code in EV_RC)
+  local title="$1" out
+  shift
+  out="$("$@" 2>&1)" && EV_RC=0 || EV_RC=$?
+  {
+    printf '\n#### %s\n\n```\n$ %s\n' "$title" "$*"
+    [ -z "$out" ] || printf '%s\n' "$out"
+    [ "$EV_RC" -eq 0 ] || printf '[exit %s]\n' "$EV_RC"
+    printf '```\n'
+  } | redact >>"$OUT"
+  return 0
+}
+
+note() { printf '\n%s\n' "$*" | redact >>"$OUT"; }
+
+pg_as() { # pg_as <user> <password> <sql> [db] [sslmode]
+  PGPASSWORD="$2" psql "host=$QOD_PG_HOST port=$QOD_PG_PORT user=$1 dbname=${4:-defaultdb} sslmode=${5:-require}" -XAtc "$3"
+}
+pg() { pg_as "$QOD_PG_USER" "$QOD_PG_PASSWORD" "$1" "${2:-defaultdb}" "${3:-require}"; }
+
+# role_attrs <connect-user> <connect-password> <role>: attributes, or an explicit absence line.
+role_attrs() {
+  local row
+  row="$(pg_as "$1" "$2" "SELECT rolname, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = '$3'")"
+  if [ -n "$row" ]; then printf '%s\n' "$row"; else echo "role $3 does not exist"; fi
+}
 
 q0() { echo "### Q0 (added): vRack reachability" >>"$OUT"
   evidence "private hostname resolves" getent ahostsv4 "$QOD_PG_HOST"
   evidence "pg_isready over vRack" pg_isready -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -t 5
 }
 
-q1() { echo "### Q1: CREATEDB for avnadmin and a dedicated qod role" >>"$OUT"
-  evidence "current user attributes" pg "SELECT rolname, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user"
-  evidence "qod role has CREATEDB" pg "SELECT rolname, rolcreatedb FROM pg_roles WHERE rolname = 'qod'"
-  evidence "qod role can create a database" pg "CREATE DATABASE phase0_probe" defaultdb
-  evidence "cleanup" pg "DROP DATABASE IF EXISTS phase0_probe" defaultdb
+q1() { echo "### Q1: CREATEDB for the admin and a dedicated qod role" >>"$OUT"
+  local admin="${PHASE0_ADMIN_USER:-avnadmin}"
+  evidence "$QOD_PG_USER (QOD_PG_USER) attributes: rolname, rolcreatedb, rolcreaterole" \
+    pg "SELECT rolname, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user"
+  evidence "$QOD_PG_USER can create a database" pg "CREATE DATABASE phase0_probe" defaultdb
+  evidence "cleanup of phase0_probe" pg "DROP DATABASE IF EXISTS phase0_probe" defaultdb
+  if [ -n "${PHASE0_ADMIN_PASSWORD:-}" ]; then
+    evidence "admin $admin attributes: rolname, rolcreatedb, rolcreaterole" \
+      role_attrs "$admin" "$PHASE0_ADMIN_PASSWORD" "$admin"
+    evidence "role qod attributes as seen by $admin: rolname, rolcreatedb, rolcreaterole" \
+      role_attrs "$admin" "$PHASE0_ADMIN_PASSWORD" qod
+  else
+    note "admin checks skipped: PHASE0_ADMIN_PASSWORD not set"
+  fi
 }
 
 q2() { echo "### Q2: TLS required on managed PostgreSQL" >>"$OUT"
@@ -61,8 +119,12 @@ q2() { echo "### Q2: TLS required on managed PostgreSQL" >>"$OUT"
 q4() { echo "### Q4: DuckLake on OVH Object Storage, vhost vs path" >>"$OUT"
   local style
   for style in vhost path; do
-    pg "DROP DATABASE IF EXISTS phase0_$style" defaultdb >/dev/null
-    pg "CREATE DATABASE phase0_$style" defaultdb >/dev/null
+    evidence "drop stale phase0_$style database" pg "DROP DATABASE IF EXISTS phase0_$style" defaultdb
+    evidence "create phase0_$style database" pg "CREATE DATABASE phase0_$style" defaultdb
+    if [ "$EV_RC" -ne 0 ]; then
+      note "SKIPPED DuckLake test for URL_STYLE=$style: CREATE DATABASE phase0_$style failed (see above)"
+      continue
+    fi
     evidence "DuckLake write/delete/cleanup with URL_STYLE=$style" env STYLE="$style" \
       uv run --no-project --with "duckdb==$DUCKDB_PY_PIN" python3 - <<'PY'
 import os, duckdb
@@ -90,6 +152,7 @@ after = count()
 print(f"style={style} rows={con.execute('SELECT count(*) FROM lake.t').fetchone()[0]} files_before={before} files_after={after}")
 print("RESULT", "OK" if after < before else "CLEANUP_NO_OP")
 PY
+    evidence "drop phase0_$style database" pg "DROP DATABASE IF EXISTS phase0_$style" defaultdb
   done
 }
 
@@ -99,29 +162,49 @@ q5() { echo "### Q5: connection ceiling" >>"$OUT"
     pg "SELECT datname, count(*) FROM pg_stat_activity WHERE usename = current_user GROUP BY 1 ORDER BY 1"
 }
 
+QOD_Q3_STARTED=0
 start_transient_manager() {
   systemctl stop qod-phase0 2>/dev/null || true
   mkdir -p /var/lib/qod-phase0 && chown qod:qod /var/lib/qod-phase0
-  systemd-run --unit qod-phase0 --uid qod --gid qod \
+  evidence "start transient manager" systemd-run --unit qod-phase0 --uid qod --gid qod \
     --property EnvironmentFile="$ENV_FILE" \
     --setenv QOD_VERSION="$QOD_PIN" --setenv XDG_DATA_HOME=/var/lib/qod-phase0 \
     --setenv HOME=/var/lib/qod-phase0 --property KillMode=control-group \
     /usr/local/bin/qod start
+  QOD_Q3_STARTED=1
   for _ in $(seq 1 90); do curl -fsS http://127.0.0.1:20900/ready >/dev/null 2>&1 && return 0; sleep 5; done
+  note "Q3 ABORTED: transient manager not ready after 450s (journalctl -u qod-phase0)"
   die "transient manager not ready after 450s (journalctl -u qod-phase0)"
+}
+
+# One line per non-JVM process of user qod: the PGSSLMODE it runs with.
+node_sslmode() {
+  local p found=0 args comm env_txt val
+  for p in $(pgrep -u qod || true); do
+    args="$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)"
+    case "$args" in *java*) continue ;; esac
+    found=1
+    comm="$(cat "/proc/$p/comm" 2>/dev/null || echo '?')"
+    if env_txt="$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null)"; then
+      val="$(printf '%s\n' "$env_txt" | sed -n 's/^PGSSLMODE=//p' | head -n1)"
+      echo "pid $p ($comm): PGSSLMODE=${val:-UNSET}"
+    else
+      echo "pid $p ($comm): PGSSLMODE=UNKNOWN (environ unreadable)"
+    fi
+  done
+  [ "$found" = 1 ] || echo "no node process found"
 }
 
 q3() { echo "### Q3: PGSSLMODE reaches local-runtime nodes, node catalog sessions use TLS" >>"$OUT"
   start_transient_manager
   export QOD_MANAGER_URL=http://127.0.0.1:20900
-  qod tenant create phase0 || true
-  qod database create --tenant phase0 --name lake --kind ducklake --managed-storage --encrypted \
-    --init-sql "SET memory_limit='4GB'; SET threads=2; SET temp_directory='/fastdisk/duckdb-tmp';" || true
-  qod pool create --tenant phase0 --db phase0_lake --pool bi --size 3 --dual 3 || true
+  evidence "tenant create" qod tenant create phase0
+  evidence "database create" qod database create --tenant phase0 --name lake --kind ducklake --managed-storage --encrypted \
+    --init-sql "SET memory_limit='4GB'; SET threads=2; SET temp_directory='/fastdisk/duckdb-tmp';"
+  evidence "pool create" qod pool create --tenant phase0 --db phase0_lake --pool bi --size 3 --dual 3
   sleep 90
   evidence "processes of the service user (identify the node process name)" ps -u qod -o pid,args
-  evidence "PGSSLMODE in node environments" bash -c \
-    'for p in $(pgrep -u qod -x duckdb || true); do tr "\0" "\n" </proc/$p/environ | grep -E "^PGSSLMODE=" | sed "s/^/pid $p: /"; done'
+  evidence "PGSSLMODE per non-JVM process of user qod" node_sslmode
   evidence "every qod session on the cluster is TLS" pg \
     "SELECT a.datname, s.ssl, count(*) FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) WHERE a.usename = current_user GROUP BY 1,2 ORDER BY 1"
 }
@@ -132,6 +215,19 @@ q6() { echo "### Q6: entry point" >>"$OUT"
   evidence "manager reaches managed PG" pg "SELECT datname FROM pg_database WHERE datname IN ('qod','phase0_lake')"
 }
 
-[ "$#" -ge 1 ] || die "usage: spike.sh q0|q1|q2|q3|q4|q5|q6 ..."
-for q in "$@"; do "$q"; done
-echo "evidence appended to $OUT"
+main() {
+  [ "$#" -ge 1 ] || die "usage: spike.sh q0|q1|q2|q3|q4|q5|q6 ..."
+  local q size
+  printf '\n### Run %s on %s: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(hostname)" "$*" >>"$OUT"
+  for q in "$@"; do
+    size="$(wc -c <"$OUT")"
+    "$q"
+    leak_check "$size" "$q"
+  done
+  echo "evidence appended to $OUT"
+  if [ "$QOD_Q3_STARTED" = 1 ]; then
+    echo "stop the transient manager: sudo systemctl stop qod-phase0"
+  fi
+}
+
+[ "${SPIKE_SOURCE_ONLY:-0}" = 1 ] || main "$@"
