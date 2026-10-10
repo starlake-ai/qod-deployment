@@ -47,18 +47,22 @@ trap '[ -z "$LEAK_TMP" ] || rm -f "$LEAK_TMP"' EXIT
 
 # leak_check <size-before> <label>: fail closed if a secret value reached PHASE0.md.
 leak_check() {
-  local size="$1" label="$2" k trunc
+  local size="$1" label="$2" k trunc region
   [ -n "$LEAK_TMP" ] || { LEAK_TMP="$(umask 077; mktemp)"; chmod 600 "$LEAK_TMP"; }
+  region="$(umask 077; mktemp)"
+  tail -c +$((size + 1)) "$OUT" >"$region"
   while IFS= read -r k; do
     [ -n "$k" ] || continue
     printf '%s\n' "${!k}" >"$LEAK_TMP"
-    if tail -c +$((size + 1)) "$OUT" | grep -qF -f "$LEAK_TMP"; then
+    if grep -qF -f "$LEAK_TMP" "$region"; then
+      rm -f "$region"
       trunc="$(umask 077; mktemp)"
       head -c "$size" "$OUT" >"$trunc"; cat "$trunc" >"$OUT"; rm -f "$trunc"
       : >"$LEAK_TMP"
       die "secret value of $k found in the $label evidence; PHASE0.md truncated to its previous size"
     fi
   done < <(secret_names)
+  rm -f "$region"
   : >"$LEAK_TMP"
 }
 
@@ -86,7 +90,7 @@ pg() { pg_as "$QOD_PG_USER" "$QOD_PG_PASSWORD" "$1" "${2:-defaultdb}" "${3:-requ
 # role_attrs <connect-user> <connect-password> <role>: attributes, or an explicit absence line.
 role_attrs() {
   local row
-  row="$(pg_as "$1" "$2" "SELECT rolname, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = '$3'")"
+  row="$(pg_as "$1" "$2" "SELECT rolname, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = '$3'")" || return $?
   if [ -n "$row" ]; then printf '%s\n' "$row"; else echo "role $3 does not exist"; fi
 }
 
@@ -177,12 +181,14 @@ start_transient_manager() {
   die "transient manager not ready after 450s (journalctl -u qod-phase0)"
 }
 
-# One line per non-JVM process of user qod: the PGSSLMODE it runs with.
+# One line per process of user qod except the manager: the PGSSLMODE it runs with.
 node_sslmode() {
-  local p found=0 args comm env_txt val
+  local p found=0 args comm env_txt val mainpid
+  mainpid="$(systemctl show -p MainPID --value qod-phase0 2>/dev/null || true)"
   for p in $(pgrep -u qod || true); do
+    [ "$p" != "$mainpid" ] || continue
     args="$(tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null || true)"
-    case "$args" in *java*) continue ;; esac
+    case "$args" in *quack-on-demand-assembly*) continue ;; esac
     found=1
     comm="$(cat "/proc/$p/comm" 2>/dev/null || echo '?')"
     if env_txt="$(tr '\0' '\n' <"/proc/$p/environ" 2>/dev/null)"; then
@@ -204,7 +210,7 @@ q3() { echo "### Q3: PGSSLMODE reaches local-runtime nodes, node catalog session
   evidence "pool create" qod pool create --tenant phase0 --db phase0_lake --pool bi --size 3 --dual 3
   sleep 90
   evidence "processes of the service user (identify the node process name)" ps -u qod -o pid,args
-  evidence "PGSSLMODE per non-JVM process of user qod" node_sslmode
+  evidence "PGSSLMODE per process of user qod except the manager" node_sslmode
   evidence "every qod session on the cluster is TLS" pg \
     "SELECT a.datname, s.ssl, count(*) FROM pg_stat_activity a JOIN pg_stat_ssl s USING (pid) WHERE a.usename = current_user GROUP BY 1,2 ORDER BY 1"
 }
