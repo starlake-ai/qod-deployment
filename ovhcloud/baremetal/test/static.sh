@@ -8,7 +8,9 @@ nft_check() { # LABEL ADMIN_CIDRS CLIENT_CIDRS (empty args keep the fixture valu
   echo "== nft -c firewall.nft ($1)"
   ( . "$ROOT/lib/common.sh"; . "$ROOT/lib/render.sh"
     load_env_file "$ROOT/test/fixtures/qod.env.valid"
+    # shellcheck disable=SC2034 # read by render_firewall_sets
     [ -z "$2" ] || QOD_DEPLOY_ADMIN_CIDRS="$2"
+    # shellcheck disable=SC2034 # read by render_firewall_sets
     [ -z "$3" ] || QOD_DEPLOY_CLIENT_CIDRS="$3"
     render_firewall_sets ) >"$TMP/firewall-sets.nft"
   docker run --rm --cap-add NET_ADMIN -v "$ROOT:/code:ro" -v "$TMP:/etc/qod:ro" ubuntu:24.04 bash -c \
@@ -21,3 +23,21 @@ echo "== caddy validate"
 docker run --rm -e QOD_DEPLOY_DOMAIN=qod.example.com -e QOD_DEPLOY_ACME_EMAIL=ops@example.com \
   -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.6.2 \
   caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+echo "== systemd-analyze verify"
+( . "$ROOT/lib/common.sh"; . "$ROOT/lib/render.sh"
+  load_env_file "$ROOT/test/fixtures/qod.env.valid"; render_cert_sync_path ) >"$TMP/qod-cert-sync.path"
+docker run --rm -v "$ROOT/systemd:/units:ro" -v "$TMP/qod-cert-sync.path:/rendered/qod-cert-sync.path:ro" ubuntu:24.04 bash -c '
+  apt-get update -qq >/dev/null && apt-get install -y -qq systemd >/dev/null
+  useradd --system qod
+  mkdir -p /opt/qod-deploy /var/lib/qod /fastdisk/duckdb-tmp /etc/qod \
+    /var/lib/caddy/.local/share/caddy/certificates/acme-v02.api.letsencrypt.org-directory
+  for f in /opt/qod-deploy/preflight.sh /opt/qod-deploy/caddy-cert-hook.sh /usr/local/bin/qod; do
+    printf "#!/bin/sh\n" >"$f"; chmod +x "$f"; done
+  touch /etc/qod/qod.env /etc/qod/caddy.env
+  cp /units/* /rendered/* /etc/systemd/system/
+  systemd-analyze verify /etc/systemd/system/qod-manager.service \
+    /etc/systemd/system/qod-cert-sync.service /etc/systemd/system/qod-cert-sync.path \
+    /etc/systemd/system/qod-cert-sync.timer >/tmp/v 2>&1; rc=$?
+  cat /tmp/v
+  [ "$rc" -eq 0 ] && ! grep -qiE "error|unknown|invalid" /tmp/v && echo OK'
