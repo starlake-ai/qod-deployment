@@ -1,0 +1,17 @@
+CREATE SCHEMA IF NOT EXISTS tpch1;
+DROP TABLE IF EXISTS tpch1.region;
+CREATE TABLE tpch1.region   AS SELECT * FROM read_parquet('{{STAGING}}/region.parquet');
+DROP TABLE IF EXISTS tpch1.nation;
+CREATE TABLE tpch1.nation   AS SELECT * FROM read_parquet('{{STAGING}}/nation.parquet');
+DROP TABLE IF EXISTS tpch1.customer;
+CREATE TABLE tpch1.customer AS SELECT * FROM read_parquet('{{STAGING}}/customer.parquet');
+DROP TABLE IF EXISTS tpch1.supplier;
+CREATE TABLE tpch1.supplier AS SELECT * FROM read_parquet('{{STAGING}}/supplier.parquet');
+DROP TABLE IF EXISTS tpch1.part;
+CREATE TABLE tpch1.part     AS SELECT * FROM read_parquet('{{STAGING}}/part.parquet');
+DROP TABLE IF EXISTS tpch1.partsupp;
+CREATE TABLE tpch1.partsupp AS SELECT * FROM read_parquet('{{STAGING}}/partsupp.parquet');
+DROP TABLE IF EXISTS tpch1.orders;
+CREATE TABLE tpch1.orders   AS SELECT * FROM read_parquet('{{STAGING}}/orders.parquet');
+DROP TABLE IF EXISTS tpch1.lineitem;
+CREATE TABLE tpch1.lineitem AS SELECT * FROM read_parquet('{{STAGING}}/lineitem.parquet');
