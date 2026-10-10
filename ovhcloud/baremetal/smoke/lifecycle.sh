@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Section 9, "Install and lifecycle". L1 (fresh install) is proven by Task 16's
-# run log, not here. L2 idempotency, L3 restart and reboot, L4 node respawn.
+# Section 9, "Install and lifecycle". L1 (fresh install) is proven by the first
+# deployment's install.sh run log, not here. L2 idempotency, L3 restart and reboot, L4 node respawn.
 
 # pool_serving: the demo pool answers and TPC-H nation holds its 25 rows.
 pool_serving() {

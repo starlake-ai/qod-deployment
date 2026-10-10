@@ -10,7 +10,7 @@ Phase 0 evidence: [`PHASE0.md`](PHASE0.md). Backup and restore: [`backup.md`](ba
 
 ## Run order (on the server, as root)
 
-    git clone https://github.com/starlake-ai/qod-deployment /opt/qod-deploy-src
+    sudo git clone https://github.com/starlake-ai/qod-deployment /opt/qod-deploy-src
     cd /opt/qod-deploy-src/ovhcloud/baremetal
     sudo ./install.sh                 # first run installs /etc/qod/qod.env and stops: fill it
     sudo ./install.sh                 # second run does the work
@@ -31,6 +31,11 @@ Grafana is reached through `ssh -L 3000:127.0.0.1:3000 <host>`.
 
 ## Smoke test (from your workstation)
 
+From your checkout of this repository, in `ovhcloud/baremetal`. The ssh user needs
+passwordless sudo on the host: the checks run `ssh -o BatchMode=yes ... sudo ...`,
+so a sudo password prompt fails them.
+
+    cd ovhcloud/baremetal
     QOD_SMOKE_HOST=ubuntu@qod.<domain> QOD_SMOKE_DOMAIN=qod.<domain> ./smoke-test.sh
     ./smoke-test.sh --only S2b,D2        # IDs as printed (prefix match: X4 runs X4a and X4b)
     ./smoke-test.sh --skip-disruptive    # skips L2, L3a, L3b, L4
@@ -44,7 +49,7 @@ Optional variables:
 | `QOD_SMOKE_OPENSSL` | Path to an OpenSSL 1.1.1+/3 binary for X3 |
 | `NODE_PROCESS` | Node process name for L4 (default `duckdb`; see PHASE0.md Q3) |
 
-Workstation prerequisites: ssh access with sudo on the host, OpenSSL 1.1.1+ or 3
+Workstation prerequisites: ssh access with passwordless sudo on the host, OpenSSL 1.1.1+ or 3
 (not LibreSSL: on macOS `brew install openssl@3`), java 17+, the `duckdb` CLI,
 `uv`/`uvx`, `jq`, `nc`, `dig`, `curl`.
 
@@ -59,6 +64,26 @@ the check cannot be verified here, and prints why.
 - DuckDB client attaches over `quack:` with certificate verification (PHASE0.md Q7).
 - A real spill to NVMe under memory pressure (S2b only checks the effective `temp_directory`).
 - D2 may SKIP until files become eligible for cleanup: v0.9.11 enforces a 1 day minimum for retention, grace and orphan age. The SKIP prints the earliest UTC time; re-run `--only D2` after it.
+
+## Troubleshooting
+
+### TPC-H load fails
+
+`provision-demo.sh` generates TPC-H SF1 parquet on the host, stages it under
+`s3://<QOD_MANAGED_STORE_BUCKET>/qod-staging/tpch/` and loads it with
+`CREATE TABLE ... AS SELECT * FROM read_parquet('s3://...')` through the edge
+(nodes cannot read host files). The staging prefix is removed whether the load
+succeeds or not. An S3 403 on `qod-staging/` means the node's S3 secret for the
+managed-storage database does not cover that prefix. Fallbacks, in this order:
+
+1. Stage under the database's own managed prefix: read `dataPath` from
+   `qod --json database list --tenant demo` and set `STAGING_PREFIX` in
+   `provision-demo.sh` to that prefix followed by `qod-staging/tpch`.
+2. Generate the tables locally with DuckDB, `ATTACH 'quack:<domain>'` as the admin and
+   `INSERT INTO qod.tpch1.<table> SELECT * FROM <local table>` table by table.
+
+Record the path that worked as `TPCH_LOAD_PATH` in `PHASE0.md`, then re-run
+`sudo /opt/qod-deploy/provision-demo.sh` (idempotent).
 
 ## Upgrading QoD
 
