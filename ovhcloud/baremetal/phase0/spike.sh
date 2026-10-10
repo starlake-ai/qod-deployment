@@ -4,12 +4,21 @@
 # (command + output, secrets redacted) to PHASE0.md next to this script.
 #
 #   sudo ./spike.sh q0 q1 q2 q4 q5     # host-only questions
-#   sudo ./spike.sh q3 q6              # need a transient manager (started here)
+#   sudo ./spike.sh q3 q5 q6           # need a transient manager (started by q3)
 # Q7 runs from a laptop: see PHASE0.md.
+#
+# Prerequisites: install.sh has run (qod CLI, service user, /etc/qod/qod.env) and,
+# for q3, the certificate is synced to /etc/qod/tls (PROXY_TLS_* and QOD_QUACK_TLS_*
+# point there: `sudo systemctl start qod-cert-sync.service`, then `ls /etc/qod/tls`).
+# The real qod-manager must be stopped (same ports).
+# q3 never touches the production control plane: the transient manager runs with
+# QOD_PG_DBNAME=qod_phase0. At the end of the run (after every question given, so
+# q5 and q6 can inspect it) the pool, the tenant-db (with its PG database and managed
+# prefix), the tenant and the qod_phase0 database are deleted, each with evidence.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-OUT="$HERE/../PHASE0.md"
+OUT="${PHASE0_OUT:-$HERE/../PHASE0.md}"
 ENV_FILE="${ENV_FILE:-/etc/qod/qod.env}"
 QOD_PIN="0.9.11"
 DUCKDB_PY_PIN="1.5.6"
@@ -43,7 +52,22 @@ redact() {
 }
 
 LEAK_TMP=""
-trap '[ -z "$LEAK_TMP" ] || rm -f "$LEAK_TMP"' EXIT
+QOD_Q3_STARTED=0
+PHASE0_CP_DB=qod_phase0
+PHASE0_ENV="${PHASE0_ENV:-/run/qod-phase0.env}"
+# A run that dies after q3 started still tears the transient objects down.
+spike_exit() {
+  local size rc=0
+  if [ "$QOD_Q3_STARTED" = 1 ]; then
+    size="$(wc -c <"$OUT")"
+    q3_teardown
+    [ -n "$LEAK_TMP" ] || LEAK_TMP="$(umask 077; mktemp)"
+    ( leak_check "$size" q3_teardown ) || rc=1
+  fi
+  [ -z "$LEAK_TMP" ] || rm -f "$LEAK_TMP"
+  [ "$rc" = 0 ] || exit 1
+}
+trap 'spike_exit' EXIT
 
 # leak_check <size-before> <label>: fail closed if a secret value reached PHASE0.md.
 leak_check() {
@@ -169,19 +193,59 @@ q5() { echo "### Q5: connection ceiling" >>"$OUT"
     pg "SELECT datname, count(*) FROM pg_stat_activity WHERE usename = current_user GROUP BY 1 ORDER BY 1"
 }
 
-QOD_Q3_STARTED=0
+# EnvironmentFile= overrides Environment= (systemd.exec), so --setenv cannot replace
+# QOD_PG_DBNAME: the transient manager reads a root-only copy with its own control plane db.
+write_phase0_env() {
+  ( umask 077
+    { grep -v '^QOD_PG_DBNAME=' "$ENV_FILE" || true; } >"$PHASE0_ENV"
+    printf 'QOD_PG_DBNAME=%s\n' "$PHASE0_CP_DB" >>"$PHASE0_ENV" )
+  chmod 600 "$PHASE0_ENV"
+}
+
 start_transient_manager() {
   systemctl stop qod-phase0 2>/dev/null || true
+  ! systemctl is-active --quiet qod-manager \
+    || die "qod-manager is running: stop it first (sudo systemctl stop qod-manager), the transient manager uses the same ports"
+  [ -s "${PROXY_TLS_CERT_CHAIN:-}" ] && [ -s "${PROXY_TLS_PRIVATE_KEY:-}" ] \
+    || die "no certificate in /etc/qod/tls yet: run install.sh, wait for Caddy, then sudo systemctl start qod-cert-sync.service"
   mkdir -p /var/lib/qod-phase0 && chown qod:qod /var/lib/qod-phase0
+  write_phase0_env
+  evidence "transient manager control plane database (never the production one)" \
+    grep -E '^QOD_PG_DBNAME=' "$PHASE0_ENV"
+  QOD_Q3_STARTED=1
   evidence "start transient manager" systemd-run --unit qod-phase0 --uid qod --gid qod \
-    --property EnvironmentFile="$ENV_FILE" \
+    --property EnvironmentFile="$PHASE0_ENV" \
     --setenv QOD_VERSION="$QOD_PIN" --setenv XDG_DATA_HOME=/var/lib/qod-phase0 \
     --setenv HOME=/var/lib/qod-phase0 --property KillMode=control-group \
     /usr/local/bin/qod start
-  QOD_Q3_STARTED=1
   for _ in $(seq 1 90); do curl -fsS http://127.0.0.1:20900/ready >/dev/null 2>&1 && return 0; sleep 5; done
   note "Q3 ABORTED: transient manager not ready after 450s (journalctl -u qod-phase0)"
   die "transient manager not ready after 450s (journalctl -u qod-phase0)"
+}
+
+# q3_teardown: remove everything q3 created (v0.9.11 CLI: pool delete --force stops the nodes
+# first, PoolSupervisor.scala deletePool; database delete takes the full tenant-db name and drops
+# its PG database, PoolSupervisor.scala:1834-1880; tenant delete needs no pools left), then the
+# transient control plane. Runs once, from main or from the EXIT trap.
+q3_teardown() {
+  QOD_Q3_STARTED=0
+  echo "### Q3 teardown: transient objects and control plane removed" >>"$OUT"
+  export QOD_MANAGER_URL=http://127.0.0.1:20900
+  if curl -fsS http://127.0.0.1:20900/ready >/dev/null 2>&1; then
+    evidence "teardown: pool delete" qod pool delete --tenant phase0 --db phase0_lake --pool bi --force
+    evidence "teardown: tenant-db delete, managed prefix purged" \
+      qod database delete --tenant phase0 --name phase0_lake --purge-managed-data
+    evidence "teardown: tenant delete" qod tenant delete phase0
+  else
+    note "teardown: transient manager not reachable, QoD objects not deleted through the API"
+  fi
+  evidence "teardown: stop transient manager" systemctl stop qod-phase0
+  evidence "teardown: drop tenant-db database if still present" pg "DROP DATABASE IF EXISTS phase0_lake WITH (FORCE)" defaultdb
+  evidence "teardown: drop transient control plane" pg "DROP DATABASE IF EXISTS $PHASE0_CP_DB WITH (FORCE)" defaultdb
+  evidence "teardown: nothing left (expect no rows)" \
+    pg "SELECT datname FROM pg_database WHERE datname IN ('$PHASE0_CP_DB', 'phase0_lake')" defaultdb
+  rm -f "$PHASE0_ENV"
+  rm -rf /var/lib/qod-phase0
 }
 
 # One line per process of user qod except the manager: the PGSSLMODE it runs with.
@@ -221,7 +285,8 @@ q3() { echo "### Q3: PGSSLMODE reaches local-runtime nodes, node catalog session
 q6() { echo "### Q6: entry point" >>"$OUT"
   evidence "no local postgres process" bash -c 'pgrep -a postgres || echo "none"'
   evidence "manager unit command" systemctl show qod-phase0 -p ExecStart
-  evidence "manager reaches managed PG" pg "SELECT datname FROM pg_database WHERE datname IN ('qod','phase0_lake')"
+  evidence "manager reaches managed PG (transient control plane and tenant-db)" \
+    pg "SELECT datname FROM pg_database WHERE datname IN ('$PHASE0_CP_DB','phase0_lake')"
 }
 
 main() {
@@ -233,10 +298,12 @@ main() {
     "$q"
     leak_check "$size" "$q"
   done
-  echo "evidence appended to $OUT"
   if [ "$QOD_Q3_STARTED" = 1 ]; then
-    echo "stop the transient manager: sudo systemctl stop qod-phase0"
+    size="$(wc -c <"$OUT")"
+    q3_teardown
+    leak_check "$size" q3_teardown
   fi
+  echo "evidence appended to $OUT"
 }
 
 [ "${SPIKE_SOURCE_ONLY:-0}" = 1 ] || main "$@"
