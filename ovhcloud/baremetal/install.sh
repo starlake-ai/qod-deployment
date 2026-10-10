@@ -27,7 +27,7 @@ LIVE=1
 { [ "${QOD_INSTALL_SKIP_LIVE:-0}" = 1 ] || [ ! -d /run/systemd/system ]; } && LIVE=0
 [ "$(id -u)" = 0 ] || die "run as root"
 grep -q 'VERSION_ID="24.04"' /etc/os-release || warn "tested on Ubuntu 24.04 only"
-PENDING=/var/lib/qod
+PENDING=/var/lib/qod-deploy
 
 # --- service user and directories -------------------------------------------
 if ! id -u qod >/dev/null 2>&1; then
@@ -44,12 +44,13 @@ ensure_dir /etc/qod 750 root:qod
 ensure_dir /etc/qod/tls 700 qod:qod
 ensure_dir /var/lib/qod 750 qod:qod
 ensure_dir /var/lib/qod/cache 750 qod:qod
+ensure_dir /var/lib/qod-deploy 700 root:root
 ensure_dir /fastdisk 755 root:root
 ensure_dir /fastdisk/duckdb-tmp 700 qod:qod
 
-# Pending markers (LIVE only): set when a config file changed, cleared only after
+# Pending markers (always written, consumed only when LIVE): set when a config file changed, cleared only after
 # the matching apply succeeded, so a failed run is retried by the next one.
-mark()    { if [ "$LIVE" = 1 ]; then touch "$PENDING/.install-pending-$1"; fi; }
+mark()    { touch "$PENDING/.install-pending-$1"; }
 pending() { [ -e "$PENDING/.install-pending-$1" ]; }
 clear_mark() { rm -f "$PENDING/.install-pending-$1"; }
 
@@ -82,14 +83,14 @@ enable_unit() {
 # strips SSH_CLIENT, so look at the real TCP sessions as well).
 ssh_lockout_guard() {
   local ip peers
-  peers="$(ssh_peer_ips)"
+  peers="$(ssh_peer_ips | sort -u)"
   if [ -z "$peers" ]; then
     warn "no SSH session detected (console?): cannot check the admin CIDRs against your address"
     return 0
   fi
   while IFS= read -r ip; do
-    ip_in_cidrs "$ip" "$QOD_DEPLOY_ADMIN_CIDRS" \
-      || die "SSH peer $ip is not in QOD_DEPLOY_ADMIN_CIDRS: refusing to apply a firewall that locks you out"
+    ip_in_cidrs "$ip" "$QOD_DEPLOY_ADMIN_CIDRS" 2>/dev/null \
+      || die "authenticated SSH session from $ip is not in QOD_DEPLOY_ADMIN_CIDRS: refusing to apply a firewall that locks you out"
   done <<<"$peers"
 }
 
@@ -99,7 +100,7 @@ vrack_nic_guard() {
   local nic="$QOD_DEPLOY_VRACK_IFACE"
   ip link show "$nic" >/dev/null 2>&1 \
     || die "QOD_DEPLOY_VRACK_IFACE=$nic does not exist on this host (see 'ip link')"
-  { ip -o route show default; ip -6 -o route show default; } 2>/dev/null | grep -Eq "(^|[[:space:]])dev $nic([[:space:]]|$)" \
+  { ip -o route show default; ip -6 -o route show default || true; } 2>/dev/null | grep -Eq "(^|[[:space:]])dev $nic([[:space:]]|$)" \
     && die "QOD_DEPLOY_VRACK_IFACE=$nic carries the default route: the vRack NIC must not be the public NIC"
   return 0
 }
@@ -171,9 +172,9 @@ if [ "$LIVE" = 1 ]; then
   if pending fw || ! nft list table inet qod >/dev/null 2>&1; then
     nft -c -f /etc/nftables.conf || die "nft -c rejected /etc/nftables.conf: not applying (rerun after fixing)"
     nft -f /etc/nftables.conf
-    enable_unit nftables.service
     clear_mark fw
   fi
+  enable_unit nftables.service
 fi
 
 # --- vRack private interface ------------------------------------------------
@@ -194,7 +195,9 @@ if [ "$CHANGED" -gt "$before" ]; then mark caddy; mark units; fi
 # --- systemd units -------------------------------------------------------------
 before=$CHANGED
 for u in qod-manager.service qod-cert-sync.service qod-cert-sync.timer; do
+  b2=$CHANGED
   install_file "$HERE/systemd/$u" "/etc/systemd/system/$u" 644 root:root
+  if [ "$u" = qod-manager.service ] && [ "$CHANGED" -gt "$b2" ]; then qod_changed=1; fi
 done
 # The path unit watches the domain's certificate file, so it is rendered from QOD_DEPLOY_DOMAIN.
 b2=$CHANGED
