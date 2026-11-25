@@ -63,7 +63,7 @@ modules (network, postgres, storage) plus two of its own:
 | `haproxy_image` | `haproxy:3.0.31` | Heartbeat proxy image, exact versions only |
 | `duckdb_memory_fraction` | `0.5` | Share of each VM's RAM for its quack node |
 | `admin_password` | required | Same on every manager, 12+ characters |
-| `tls_mode` | `self-signed` | `self-signed`: each manager has its own cert, clients skip verification. `provided`: `tls_cert_pem` / `tls_key_pem` on every manager. |
+| `tls_mode` | `self-signed` | `self-signed`: one Terraform-generated certificate on every manager (FlightSQL clients skip verification, DuckDB pins it). `provided`: `tls_cert_pem` / `tls_key_pem` on every manager. |
 
 ## Usage
 
@@ -103,6 +103,26 @@ sudo docker exec qod-manager qod fleet servers
 Clients use `terraform output -raw flightsql_endpoint` (FlightSQL, TLS) or
 `ATTACH '$(terraform output -raw duckdb_endpoint)'` in DuckDB. FlightSQL and
 9494 stay closed until `flightsql_allowed_cidrs` lists your ranges.
+
+**DuckDB** (`quack:` on 9494) speaks TLS with the managers' certificate, and
+DuckDB verifies it, so a self-signed one (the default) must be pinned. With
+`tls_mode = "self-signed"` Terraform generates one certificate for every
+manager, so a single fingerprint fits whichever manager the load balancer
+picks:
+
+```bash
+terraform output -raw tls_cert_pem | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2
+```
+
+```sql
+ATTACH 'quack:<lb address>' AS qod (TYPE quack,
+  TOKEN 'tenant=acme&pool=bi&user=admin&password=<password>&superuser=true',
+  SSL_FINGERPRINT '<fingerprint>');
+```
+
+A certificate from `tls_mode = "provided"` that names the load balancer
+address verifies without a pin. The token takes a user and password;
+personal access tokens are not accepted on this wire.
 
 **First use.** QoD 0.14 has no static API key (a `QOD_API_KEY` is ignored):
 sign in as `admin` with your `admin_password`, and give scripts a personal

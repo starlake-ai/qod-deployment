@@ -64,7 +64,7 @@ state. It is the multi-VM sibling of [`../single-node`](../single-node/).
 | `db_deletion_protection` | `true` | Cloud SQL deletion protection |
 | `qod_version`, `haproxy_image` | `0.14.2`, `haproxy:3.0.31` | Exact pins only |
 | `duckdb_memory_fraction` | `0.5` | Node `memory_limit` as a share of VM RAM (manager VMs share RAM with the JVM) |
-| `tls_mode` | `self-signed` | `provided` installs `tls_cert_pem`/`tls_key_pem` on every manager |
+| `tls_mode` | `self-signed` | One Terraform-generated certificate on every manager; `provided` installs `tls_cert_pem`/`tls_key_pem` instead |
 
 ## Usage
 
@@ -91,6 +91,26 @@ done
 terraform output -raw flightsql_endpoint   # <lb>:31338, TLS (self-signed unless tls_mode = "provided")
 terraform output -raw duckdb_endpoint      # ATTACH 'quack:<lb>:9494'
 ```
+
+**DuckDB** (`quack:` on 9494) speaks TLS with the managers' certificate, and
+DuckDB verifies it, so a self-signed one (the default) must be pinned. With
+`tls_mode = "self-signed"` Terraform generates one certificate for every
+manager, so a single fingerprint fits whichever manager the load balancer
+picks:
+
+```bash
+terraform output -raw tls_cert_pem | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2
+```
+
+```sql
+ATTACH 'quack:<lb address>' AS qod (TYPE quack,
+  TOKEN 'tenant=acme&pool=bi&user=admin&password=<password>&superuser=true',
+  SSL_FINGERPRINT '<fingerprint>');
+```
+
+A certificate from `tls_mode = "provided"` that names the load balancer
+address verifies without a pin. The token takes a user and password;
+personal access tokens are not accepted on this wire.
 
 On manager 0 (`$(terraform output -raw ssh_manager0)` opens a shell there),
 sign in once inside the manager container, then list the fleet servers:

@@ -226,7 +226,7 @@ DUCK_MEM_MB="$(awk -v t="$${MEM_TOTAL_MB}" 'BEGIN{printf "%d", t*${duckdb_memory
 UMASK_SAVED="$(umask)"
 umask 077
 CERT_DIR="$${STATE_DIR}/certs"
-%{ if tls_mode == "provided" ~}
+%{ if tls_cert_pem != "" ~}
 cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
 ${tls_cert_pem}
 CERTEOF
@@ -235,7 +235,6 @@ ${tls_key_pem}
 KEYEOF
 chmod 600 "$${CERT_DIR}/server-key.pem"
 %{ endif ~}
-# self-signed mode: leave the dir empty; this manager generates its own cert.
 chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${STATE_ROOT}"
 
 # Env file (SR-6: root-owned 600; docker hands the values to the container).

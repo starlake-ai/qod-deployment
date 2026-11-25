@@ -106,6 +106,26 @@ sudo docker exec qod-manager qod fleet servers
 verification) or `duckdb_endpoint`. In private mode run all of this from a
 host that reaches the private network.
 
+**DuckDB** (`quack:` on 9494) speaks TLS with the managers' certificate, and
+DuckDB verifies it, so a self-signed one (the default) must be pinned. With
+`tls_mode = "self-signed"` Terraform generates one certificate for every
+manager, so a single fingerprint fits whichever manager the load balancer
+picks:
+
+```bash
+terraform output -raw tls_cert_pem | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2
+```
+
+```sql
+ATTACH 'quack:<lb address>' AS qod (TYPE quack,
+  TOKEN 'tenant=acme&pool=bi&user=admin&password=<password>&superuser=true',
+  SSL_FINGERPRINT '<fingerprint>');
+```
+
+A certificate from `tls_mode = "provided"` that names the load balancer
+address verifies without a pin. The token takes a user and password;
+personal access tokens are not accepted on this wire.
+
 **First use.** QoD 0.14 has no static API key (a `QOD_API_KEY` is ignored):
 sign in as `admin` with your `admin_password`, and give scripts a personal
 access token (`qod auth pat create`). A fresh install has no tenant, and

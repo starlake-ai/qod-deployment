@@ -163,7 +163,7 @@ chmod 600 /etc/qod/worker.env
 %{ if is_manager ~}
 # --- TLS material (SR-2) ----------------------------------------------------
 CERT_DIR="$${STATE_DIR}/certs"
-%{ if tls_mode == "provided" ~}
+%{ if tls_cert_pem != "" ~}
 cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
 ${tls_cert_pem}
 CERTEOF
@@ -172,7 +172,6 @@ ${tls_key_pem}
 KEYEOF
 chmod 600 "$${CERT_DIR}/server-key.pem"
 %{ endif ~}
-# self-signed mode: leave the dir empty; this manager generates its own cert.
 
 # Manager env. Secrets/values below come straight from Terraform interpolation
 # and must never pass through bash expansion (a `$`, backtick or backslash

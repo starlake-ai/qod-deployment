@@ -136,7 +136,7 @@ chmod 600 /etc/qod/worker.env
 STATE_DIR="$${STATE_ROOT}/quack-on-demand"
 CERT_DIR="$${STATE_DIR}/certs"
 mkdir -p "$${CERT_DIR}"
-%{ if tls_mode == "provided" ~}
+%{ if tls_cert_pem != "" ~}
 cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
 ${tls_cert_pem}
 CERTEOF
@@ -145,7 +145,6 @@ ${tls_key_pem}
 KEYEOF
 chmod 600 "$${CERT_DIR}/server-key.pem"
 %{ endif ~}
-# self-signed mode: leave the dir empty; this manager generates its own cert.
 chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${STATE_DIR}"
 
 # DuckDB memory budget of the nodes: a fraction of the VM's RAM (all fleet

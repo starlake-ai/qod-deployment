@@ -88,6 +88,35 @@ module "storage" {
   resource_group_name = azurerm_resource_group.this.name
 }
 
+# self-signed (default): ONE certificate for the whole fleet, generated here
+# and installed on every manager like a provided one. The load balancer sends
+# a client to any manager, so a client that pins the certificate (DuckDB's
+# ssl_fingerprint) must get the same one from each. Same shape as QoD's own
+# self-signed certificate: RSA, PKCS#8 key, localhost / 127.0.0.1, 10 years.
+resource "tls_private_key" "fleet" {
+  count     = var.tls_mode == "self-signed" ? 1 : 0
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "tls_self_signed_cert" "fleet" {
+  count           = var.tls_mode == "self-signed" ? 1 : 0
+  private_key_pem = tls_private_key.fleet[0].private_key_pem
+
+  subject {
+    common_name = "localhost"
+  }
+  dns_names             = ["localhost"]
+  ip_addresses          = ["127.0.0.1"]
+  validity_period_hours = 87600
+  allowed_uses          = ["digital_signature", "key_encipherment", "server_auth"]
+}
+
+locals {
+  tls_cert_pem = var.tls_mode == "provided" ? var.tls_cert_pem : tls_self_signed_cert.fleet[0].cert_pem
+  tls_key_pem  = var.tls_mode == "provided" ? var.tls_key_pem : tls_private_key.fleet[0].private_key_pem_pkcs8
+}
+
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -133,8 +162,8 @@ module "vms" {
     maintenance_enabled          = var.maintenance_enabled
     maintenance_min_interval_min = var.maintenance_min_interval_min
     tls_mode                     = var.tls_mode
-    tls_cert_pem                 = var.tls_cert_pem
-    tls_key_pem                  = var.tls_key_pem
+    tls_cert_pem                 = local.tls_cert_pem
+    tls_key_pem                  = local.tls_key_pem
   })]
 }
 
