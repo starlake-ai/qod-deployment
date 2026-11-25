@@ -1,0 +1,134 @@
+# quack-on-demand on Microsoft Azure: single-node deployment
+
+A Terraform stack that provisions a QoD gateway on one Azure VM in a single
+`terraform apply`. QoD runs as the pinned `starlakeai/quack-on-demand` Docker
+image under systemd, on the host network. It is the Azure twin of
+[`../ovhcloud`](../ovhcloud/) and [`../aws/single-node`](../aws/single-node/):
+same setup options, same hardening, same operating commands.
+
+Three setup options shape the stack (defaults first):
+
+| Variable | Values | What changes |
+| --- | --- | --- |
+| `ducklake_storage` | `s3`, `local` | DuckLake data in Azure Blob Storage (the value keeps the name shared with the other clouds: "the cloud's object storage"), or on a persistent managed disk mounted at `/srv/qod-data` |
+| `postgres_mode` | `managed`, `local` | Catalog in Azure Database for PostgreSQL Flexible Server with private access, or in a PostgreSQL container on the VM (127.0.0.1 only, data on the disk) |
+| `network_mode` | `public`, `private` | Static public IP on the VM, or no public IP with egress through a NAT gateway |
+
+Layout: [`single-node/`](single-node/) is the stack (run Terraform there),
+[`modules/`](modules/) holds its modules (network, postgres, storage,
+instance).
+
+## Architecture
+
+The default setup (`s3`, `managed`, `public`):
+
+```
+                               Internet
+                                  |
+             allowed CIDRs --+-- operator_cidr (SSH only)
+                                 |               |
+                                 v               v
++------------------------------------------------------------+
+| Resource group <prefix>-rg, VNet 10.42.0.0/16              |
+|                                                            |
+|  +------------------------------------------------------+  |
+|  | manager VM (static public IP, NSG on its subnet)     |  |
+|  |                                                      |  |
+|  | FlightSQL :31338 (TLS) -- allowed CIDRs only         |  |
+|  | REST      :20900       -- closed, SSH tunnel         |  |
+|  |                                                      |  |
+|  | quack-on-demand.service (systemd, Docker image)      |  |
+|  | scratch: NVMe, temp disk or OS disk (DuckDB spill)   |  |
+|  +------------------------------------------------------+  |
+|                      |  delegated subnet, private DNS      |
+|                      v                                     |
+|      +----------------------------------------------+      |
+|      | PostgreSQL Flexible Server (catalog)         |      |
+|      | private access only, no public endpoint      |      |
+|      +----------------------------------------------+      |
+|                                                            |
+|      +----------------------------------------------+      |
+|      | Storage account, container "ducklake"        |      |
+|      | dedicated to this deployment                 |      |
+|      +----------------------------------------------+      |
++------------------------------------------------------------+
+```
+
+With the default setup the VM holds no durable state: the catalog lives in
+Flexible Server and the data in the Blob container
+(`az://ducklake/qod`). Either local mode moves that state onto the persistent
+managed disk instead, which survives a VM replacement but is destroyed by
+`terraform destroy`. Local NVMe or the temp disk on the VM is scratch only.
+
+## Usage
+
+Credentials come from the environment, never from tfvars: `az login` (or a
+service principal through `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`,
+`ARM_TENANT_ID`), plus `ARM_SUBSCRIPTION_ID`, which azurerm 4.x requires.
+
+```bash
+cd single-node
+export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+cp terraform.tfvars.example terraform.tfvars   # operator_cidr, flightsql_allowed_cidrs, ssh_public_key, admin_password
+terraform init
+terraform apply
+```
+
+Flexible Server is the long pole of the apply. Then:
+
+```bash
+IP=$(terraform output -raw manager_public_ip)    # network_mode = "private": manager_private_ip
+ssh ubuntu@"$IP" 'sudo cloud-init status --wait && systemctl is-active quack-on-demand'
+ssh -f -N -L 20900:localhost:20900 ubuntu@"$IP"  # REST/UI is never public by default
+terraform output -raw flightsql_endpoint         # FlightSQL, TLS (self-signed unless tls_mode = "provided")
+```
+
+FlightSQL is closed until `flightsql_allowed_cidrs` lists your ranges. With
+`ducklake_storage = "local"` create DuckLake databases under
+`/srv/qod-data/ducklake/<name>`; with Blob storage under
+`az://ducklake/<name>`.
+
+**Secrets** are never Terraform outputs. Read them on the host:
+`ssh ubuntu@"$IP" sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env`
+(likewise `QOD_ADMIN_PASSWORD`, `QOD_AZURE_CONNECTION_STRING`,
+`QOD_PG_PASSWORD`). They are in the Terraform state too: keep it private.
+
+**Managed PostgreSQL user:** QoD connects as the Flexible Server
+administrator `qodadmin`, a member of `azure_pg_admin` with CREATEDB (QoD
+creates one database per tenant-db). The `postgres` maintenance database QoD
+creates tenant databases from exists on every Flexible Server.
+
+**Blob storage credential:** QoD authenticates with the storage account
+connection string. Its key is account-wide, which is why the account holds
+nothing but this deployment's container.
+
+**Upgrade in place** (no rebuild): set `QOD_VERSION=<new>` in
+`/etc/quack-on-demand.env` and `sudo systemctl restart quack-on-demand`; the
+unit pulls the new image tag once. Set the same `qod_version` in
+`terraform.tfvars` too: a later rebuild runs whatever tag Terraform renders
+into cloud-init, and changing `qod_version` there replaces the VM.
+
+**Logs:** `sudo journalctl CONTAINER_NAME=qod-manager -f` for QoD itself,
+`sudo journalctl -u quack-on-demand` for the unit (preflight, database wait,
+image pull). Local PostgreSQL runs as the `qod-postgres` unit
+(`sudo journalctl CONTAINER_NAME=qod-postgres`).
+
+**Rebuild:** `terraform apply -replace=module.instance.azurerm_linux_virtual_machine.qod`.
+The static public IP is kept; the data disk (local modes) is reattached as
+is. Nothing backs the data disk up: snapshot it yourself
+(`az snapshot create --source $(terraform output -raw data_disk_id) ...`) if
+you run a local mode.
+
+**Teardown:** `terraform destroy` removes the resource group content,
+including Flexible Server, the storage
+account with its data, and the data disk, with no snapshot.
+
+## Status
+
+`terraform validate` and `terraform test` (10 runs against mock providers,
+covering the setup options and the input guards) pass. A real-subscription
+`terraform apply` has not been run yet: the data disk device paths, the
+scratch disk detection, Flexible Server private access, the NAT gateway
+egress and the Docker daemon settings are only proven by one. Treat this
+stack as ready for a first real apply, not as a validated production
+deployment.
