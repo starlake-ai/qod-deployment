@@ -1,0 +1,31 @@
+# Copy to terraform.tfvars (gitignored) and edit.
+
+region        = "eu-west-3"
+operator_cidr = "203.0.113.10/32" # your.ip/32 - reaches the EKS API + the NLBs are open to all
+
+# --- Optional overrides (defaults shown) ---
+# name_prefix         = "qod"
+# aws_profile         = "my-profile"
+# cluster_version     = "1.31"
+# node_instance_types = ["r6id.4xlarge"]   # instance-store NVMe; ~950 GB local per node
+# node_count          = 4                   # fixed; no autoscaler
+# db_instance_class   = "db.r6g.large"
+# manager_image_tag   = "0.6.1"
+# node_image          = "starlakeai/quack-on-demand-node:0.6.1@sha256:..."
+#   Release tags resumed at 0.6.1 (2026-08-07; tags were stalled at 0.3.8
+#   before that). Keep the digest in the pin for immutability.
+# admin_password      = ""                  # empty auto-generates
+# node_default_cpu    = "3"                 # LimitRange default request per node pod
+# node_default_memory = "32Gi"
+
+# --- FlightSQL edge TLS (optional CA-signed cert) ---
+# Default: TLS on with a self-signed cert (clients connect with verification off).
+# To serve a CA-signed cert instead, pre-create a Secret in the release namespace,
+# then set its name here. Empty = keep self-signed.
+#   kubectl -n quack-on-demand create secret generic qod-flightsql-tls \
+#     --from-file=server-cert.pem=chain.pem --from-file=server-key.pem=key.pem
+# NOTE: requires chart support that mounts flightsql.tls.existingSecret (not yet
+# wired in the chart), so this is inert until that lands.
+# flightsql_tls_existing_secret = ""                  # e.g. "qod-flightsql-tls"
+# flightsql_tls_cert_key        = "server-cert.pem"
+# flightsql_tls_key_key         = "server-key.pem"

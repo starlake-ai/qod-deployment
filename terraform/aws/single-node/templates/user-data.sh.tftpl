@@ -1,0 +1,329 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+# ---------------------------------------------------------------------------
+# quack-on-demand single-node bootstrap (Ubuntu 22.04)
+# Installs Docker and runs the pinned starlakeai/quack-on-demand image under
+# systemd, with the PostgreSQL catalog on RDS or in a local container and the
+# DuckLake data on S3 or on a local persistent EBS volume. Every container uses
+# the host network, so 127.0.0.1, the ports and every path mean the same
+# thing on the host and inside the containers.
+#
+# Setup options (Terraform):
+#   postgres_mode    = ${postgres_mode}
+#   ducklake_storage = ${ducklake_storage}
+# ---------------------------------------------------------------------------
+
+export DEBIAN_FRONTEND=noninteractive
+STATE=/var/lib/quack-on-demand
+# The image runs as its built-in non-root user `quack` (uid/gid 1000): every
+# host directory a container writes to is owned by that id.
+CONTAINER_UID=1000
+
+# Docker daemon: host networking only (no docker0 bridge), no iptables rules
+# of its own, logs to the journal (journalctl CONTAINER_NAME=qod-manager).
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "bridge": "none",
+  "iptables": false,
+  "ip6tables": false,
+  "log-driver": "journald"
+}
+JSON
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates curl postgresql-client docker.io
+systemctl enable --now docker
+
+mkdir -p "$${STATE}/certs" "$${STATE}/state"
+
+# --- Persistent data volume (local modes) -----------------------------------
+# Terraform attaches the EBS volume after the instance starts: wait for it.
+# It is formatted ONLY when it carries no filesystem, so a replaced instance
+# mounts the previous instance's data untouched.
+%{ if data_volume_id != "" ~}
+DATA_MNT=/srv/qod-data
+VOL_ID="${data_volume_id}"
+DATA_DEV=""
+for _ in $(seq 1 120); do
+  # Nitro exposes EBS as NVMe with the volume id (no dash) as serial; Xen
+  # types keep the requested /dev/sdf name as /dev/xvdf.
+  for CAND in "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_$${VOL_ID//-/}" /dev/xvdf; do
+    if [ -e "$${CAND}" ]; then
+      DATA_DEV="$(readlink -f "$${CAND}")"
+      break 2
+    fi
+  done
+  sleep 5
+done
+[ -n "$${DATA_DEV}" ] || { echo "data volume $${VOL_ID} not attached after 600s" >&2; exit 1; }
+if [ -z "$(blkid -o value -s TYPE "$${DATA_DEV}" || true)" ]; then
+  mkfs.ext4 -L qod-data "$${DATA_DEV}"
+fi
+mkdir -p "$${DATA_MNT}"
+DATA_UUID="$(blkid -s UUID -o value "$${DATA_DEV}")"
+grep -q "UUID=$${DATA_UUID} " /etc/fstab || echo "UUID=$${DATA_UUID} $${DATA_MNT} ext4 defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q "$${DATA_MNT}" || mount "$${DATA_MNT}"
+%{ endif ~}
+%{ if ducklake_storage == "local" ~}
+mkdir -p "$${DATA_MNT}/ducklake"
+chown "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${DATA_MNT}/ducklake"
+%{ endif ~}
+%{ if postgres_mode == "local" ~}
+# The postgres image chowns its data dir to its own user at start.
+mkdir -p "$${DATA_MNT}/postgres"
+chmod 700 "$${DATA_MNT}/postgres"
+%{ endif ~}
+
+# --- Local NVMe instance-store for scratch / spill --------------------------
+# DuckDB spills dbgen() and large queries to its temp_directory; put that and
+# the spawned-node spill on fast ephemeral instance-store NVMe when the
+# instance type provides it (r6id / i3 / i4i / *d). No-ops on types without it
+# (e.g. t3.*), falling back to the root disk. Instance-store is ephemeral by
+# design: only regenerable scratch goes here, never DuckLake data or the
+# local PostgreSQL (those live on S3/RDS or the persistent EBS volume).
+SCRATCH="$${STATE}/scratch"
+# Enumerate PHYSICAL instance-store disks via lsblk (one row per device, by
+# model). Globbing /dev/disk/by-id is unreliable: a single instance-store disk
+# is exposed under multiple aliases (e.g. ..._1), which would be mistaken for
+# multiple disks and sent to a (failing) RAID0. EBS volumes have another model.
+mapfile -t NVME < <(lsblk -dpno NAME,MODEL 2>/dev/null | grep 'Amazon EC2 NVMe Instance Storage' | awk '{print $1}' || true)
+if [ "$${#NVME[@]}" -ge 1 ]; then
+  if [ "$${#NVME[@]}" -eq 1 ]; then
+    DEV="$${NVME[0]}"
+  else
+    # Multiple ephemeral drives (i3en/i4i) -> RAID0 for aggregate throughput.
+    apt-get install -y --no-install-recommends mdadm
+    mdadm --create --verbose /dev/md0 --level=0 --raid-devices="$${#NVME[@]}" "$${NVME[@]}"
+    mdadm --detail --scan >> /etc/mdadm/mdadm.conf
+    update-initramfs -u
+    DEV=/dev/md0
+  fi
+  mkfs.ext4 -F "$DEV"
+  mkdir -p /mnt/nvme
+  mount "$DEV" /mnt/nvme
+  # Remount on plain reboots (instance-store survives reboot; lost on stop/start).
+  echo "UUID=$(blkid -s UUID -o value "$DEV") /mnt/nvme ext4 defaults,nofail 0 2" >> /etc/fstab
+  SCRATCH=/mnt/nvme
+  echo "scratch on instance-store NVMe: $DEV -> /mnt/nvme"
+fi
+mkdir -p "$${SCRATCH}/duckdb-tmp"
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${SCRATCH}" "$${STATE}/certs" "$${STATE}/state"
+
+# --- Env files (root-only 0600; docker hands the values to the containers) ---
+# Terraform-supplied values go through a QUOTED heredoc: bash never expands a
+# `$`, backtick or backslash in a password. `docker run --env-file` reads the
+# file literally too (no quote handling).
+cat > /etc/quack-on-demand.env <<'ENVEOF'
+QOD_IMAGE=${qod_image}
+QOD_VERSION=${qod_version}
+QOD_PG_HOST=${pg_host}
+QOD_PG_PORT=${pg_port}
+QOD_PG_USER=${pg_user}
+QOD_PG_PASSWORD=${pg_password}
+QOD_PG_DBNAME=qod
+QOD_PG_SCHEMA=main
+QOD_PG_ADMIN_DB=postgres
+%{ if ducklake_storage == "s3" ~}
+QOD_DUCKLAKE_DATA_PATH=s3://${s3_bucket}/qod
+QOD_S3_ENDPOINT=https://s3.${region}.amazonaws.com
+QOD_S3_REGION=${region}
+QOD_S3_URL_STYLE=vhost
+QOD_S3_USE_SSL=true
+QOD_S3_ACCESS_KEY_ID=${s3_access_key_id}
+QOD_S3_SECRET_ACCESS_KEY=${s3_secret_access_key}
+%{ else ~}
+QOD_DUCKLAKE_DATA_PATH=/srv/qod-data/ducklake/qod
+%{ endif ~}
+QOD_API_KEY=${api_key}
+QOD_SESSION_JWT_SECRET=${session_jwt_secret}
+QOD_ADMIN_USERNAME=${admin_username}
+QOD_ADMIN_PASSWORD=${admin_password}
+ENVEOF
+# Host paths known only at boot: UNQUOTED on purpose, appended.
+cat >> /etc/quack-on-demand.env <<EOF
+TEMP_DIR=$${SCRATCH}/duckdb-tmp
+EOF
+chmod 600 /etc/quack-on-demand.env
+%{ if postgres_mode == "local" ~}
+cat > /etc/qod-postgres.env <<'PGENVEOF'
+POSTGRES_USER=${pg_user}
+POSTGRES_PASSWORD=${pg_password}
+POSTGRES_DB=qod
+PGDATA=/var/lib/postgresql/data/pgdata
+PGENVEOF
+chmod 600 /etc/qod-postgres.env
+%{ endif ~}
+
+# --- docker run mounts, one argument per line --------------------------------
+# certs + state at the image's default paths (a recreated container keeps its
+# self-signed cert), the node spill dir at the paths the image's node launcher
+# uses (cwd-relative /app/.tmp and /duckdb-tmp), the scratch dir at its host
+# path (TEMP_DIR) and, for local DuckLake data, the data volume.
+{
+  printf '%s\n' -v "$${STATE}/certs:/app/certs" -v "$${STATE}/state:/app/state"
+  printf '%s\n' -v "$${SCRATCH}:$${SCRATCH}"
+  printf '%s\n' -v "$${SCRATCH}/duckdb-tmp:/app/.tmp" -v "$${SCRATCH}/duckdb-tmp:/duckdb-tmp"
+%{ if ducklake_storage == "local" ~}
+  printf '%s\n' -v "$${DATA_MNT}/ducklake:$${DATA_MNT}/ducklake"
+%{ endif ~}
+} > /etc/quack-on-demand.docker-args
+
+# --- Helpers ----------------------------------------------------------------
+cat > /usr/local/bin/qod-wait-for-db <<'WAITDB'
+#!/usr/bin/env bash
+set -u
+for _ in $(seq 1 60); do
+  pg_isready -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -t 5 >/dev/null 2>&1 && exit 0
+  sleep 5
+done
+echo "database $QOD_PG_HOST:$QOD_PG_PORT not reachable after 300s" >&2
+exit 1
+WAITDB
+chmod +x /usr/local/bin/qod-wait-for-db
+
+# Pulls an image only when it is missing, so restarts never depend on the
+# registry. An upgrade changes the tag, which is then pulled once.
+cat > /usr/local/bin/qod-image-pull <<'PULL'
+#!/usr/bin/env bash
+set -u
+IMG="$1"
+docker image inspect "$IMG" >/dev/null 2>&1 && exit 0
+for attempt in 1 2 3 4 5; do
+  docker pull "$IMG" && exit 0
+  sleep $((attempt * 10))
+done
+echo "could not pull $IMG" >&2
+exit 1
+PULL
+chmod +x /usr/local/bin/qod-image-pull
+
+# --- First-boot wrapper -----------------------------------------------------
+# NUKE / demo bootstrap / TPC loads must run ONCE (first boot), not on every
+# systemd restart, or a crash-loop would repeatedly wipe + reseed. A marker
+# file gates them; once touched, subsequent starts run the manager normally.
+# Without a data volume the marker is on the root disk: a re-apply that
+# replaces the instance seeds again (the loaders skip data already loaded).
+# With a data volume the marker lives ON the volume, next to the data it
+# guards, so an instance replacement never re-runs NUKE over persistent data.
+# Loaders run detached, next to the starting manager, like run-jar.sh did;
+# follow them with: journalctl CONTAINER_NAME=qod-load-acme_tpch -f
+cat > /usr/local/bin/qod-manager-start <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+IMAGE="$QOD_IMAGE:$QOD_VERSION"
+MARKER=${data_volume_id != "" ? "/srv/qod-data/.first-boot-done" : "/var/lib/quack-on-demand/.first-boot-done"}
+mapfile -t MOUNTS < /etc/quack-on-demand.docker-args
+EXTRA=()
+export PGPASSWORD="$QOD_PG_PASSWORD"
+psql_admin() {
+  psql -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -U "$QOD_PG_USER" -d "$QOD_PG_ADMIN_DB" -v ON_ERROR_STOP=1 -tAc "$1"
+}
+if [ ! -e "$MARKER" ]; then
+%{ if nuke_on_first_boot ~}
+  echo "NUKE: dropping the control plane and demo databases"
+  for db in "$QOD_PG_DBNAME" acme_tpch globex_tpcds; do
+    psql_admin "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"
+  done
+%{ if ducklake_storage == "local" ~}
+  find /srv/qod-data/ducklake -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+%{ endif ~}
+%{ endif ~}
+  if [ -z "$(psql_admin "SELECT 1 FROM pg_database WHERE datname = '$QOD_PG_DBNAME'")" ]; then
+    psql_admin "CREATE DATABASE \"$QOD_PG_DBNAME\""
+  fi
+%{ if load_tpch_scale > 0 || (load_tpcds_scale > 0 && demo_profile == "full") ~}
+  EXTRA+=(-e "QOD_BOOTSTRAP_YAML=classpath:${demo_profile == "minimal" ? "bootstrap-demo-minimal.yaml" : "bootstrap-demo.yaml"}")
+  ANCHOR="$(dirname "$QOD_DUCKLAKE_DATA_PATH")"
+  # Secrets reach the loader through the environment (-e NAME), never argv.
+  export PG_HOST="$QOD_PG_HOST" PG_PORT="$QOD_PG_PORT" PG_USER="$QOD_PG_USER"
+  export PG_PASS="$QOD_PG_PASSWORD" PG_ADMIN_DB="$QOD_PG_ADMIN_DB"
+  load() { # script db schema sf
+    docker rm -f "qod-load-$2" >/dev/null 2>&1 || true
+    docker run -d --rm --name "qod-load-$2" --network host \
+      --entrypoint /usr/bin/tini --env-file /etc/quack-on-demand.env "$${MOUNTS[@]}" \
+      -e PG_HOST -e PG_PORT -e PG_USER -e PG_PASS -e PG_ADMIN_DB \
+      -e "SF=$4" -e "DB_NAME=$2" -e "SCHEMA_NAME=$3" -e "DATA_PATH=$ANCHOR/$2" \
+      "$IMAGE" -- "/app/scripts/$1"
+  }
+%{ if load_tpch_scale > 0 ~}
+  load load-tpch-dbgen.sh acme_tpch tpch1 ${load_tpch_scale}
+%{ endif ~}
+%{ if load_tpcds_scale > 0 && demo_profile == "full" ~}
+  load load-tpcds-dbgen.sh globex_tpcds tpcds1 ${load_tpcds_scale}
+%{ endif ~}
+%{ endif ~}
+  touch "$MARKER"
+fi
+exec docker run --rm --name qod-manager --network host \
+  --ulimit nofile=65536:65536 --env-file /etc/quack-on-demand.env \
+  "$${MOUNTS[@]}" "$${EXTRA[@]}" "$IMAGE"
+WRAPPER
+chmod +x /usr/local/bin/qod-manager-start
+
+# --- systemd units ----------------------------------------------------------
+DB_UNIT=""
+MOUNT_DEPS=""
+%{ if ducklake_storage == "local" ~}
+MOUNT_DEPS="RequiresMountsFor=$${DATA_MNT}"
+%{ endif ~}
+%{ if postgres_mode == "local" ~}
+DB_UNIT=" qod-postgres.service"
+
+cat > /etc/systemd/system/qod-postgres.service <<EOF
+[Unit]
+Description=quack-on-demand local PostgreSQL (Docker)
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=$${DATA_MNT}
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/qod-image-pull ${local_postgres_image}
+ExecStartPre=-/usr/bin/docker rm -f qod-postgres
+ExecStart=/usr/bin/docker run --rm --name qod-postgres --network host --shm-size=1g \\
+  --env-file /etc/qod-postgres.env -v $${DATA_MNT}/postgres:/var/lib/postgresql/data \\
+  ${local_postgres_image} -c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=200
+ExecStop=/usr/bin/docker stop -t 120 qod-postgres
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target
+EOF
+%{ endif ~}
+
+cat > /etc/systemd/system/quack-on-demand.service <<EOF
+[Unit]
+Description=quack-on-demand manager (Docker)
+After=network-online.target docker.service$${DB_UNIT}
+Wants=network-online.target
+Requires=docker.service$${DB_UNIT}
+$${MOUNT_DEPS}
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/quack-on-demand.env
+ExecStartPre=/usr/local/bin/qod-wait-for-db
+ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStartPre=-/usr/bin/docker rm -f qod-manager
+ExecStart=/usr/local/bin/qod-manager-start
+ExecStop=/usr/bin/docker stop -t 60 qod-manager
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=1800
+TimeoutStopSec=70
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+%{ if postgres_mode == "local" ~}
+systemctl enable --now qod-postgres.service
+%{ endif ~}
+systemctl enable --now quack-on-demand.service
