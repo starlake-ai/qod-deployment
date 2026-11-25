@@ -6,3 +6,8 @@ output "self_links" {
 output "names" {
   value = google_compute_instance.vm[*].name
 }
+
+output "tags" {
+  description = "Network tags of each VM, in VM order"
+  value       = google_compute_instance.vm[*].tags
+}

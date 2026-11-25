@@ -8,7 +8,9 @@ terraform {
 
 # Fleet-only ingress rules, on top of the network module's SSH rule (which the
 # fleet points at the IAP range). The passthrough load balancer keeps the
-# client address, so filtering happens here, on the VMs.
+# client address, so filtering happens here, on the VMs. Client, REST/UI and
+# health-check rules target the manager VMs only: the load balancer sends
+# nothing to a worker-only VM.
 
 # Clients through the load balancer: FlightSQL and the DuckDB `quack:` front
 # door. No rule while the list is empty, so a fresh apply exposes nothing.
@@ -18,7 +20,7 @@ resource "google_compute_firewall" "clients" {
   network       = var.network_id
   direction     = "INGRESS"
   source_ranges = var.flightsql_allowed_cidrs
-  target_tags   = [var.target_tag]
+  target_tags   = [var.manager_tag]
 
   allow {
     protocol = "tcp"
@@ -33,7 +35,7 @@ resource "google_compute_firewall" "rest_ui" {
   network       = var.network_id
   direction     = "INGRESS"
   source_ranges = [var.operator_cidr]
-  target_tags   = [var.target_tag]
+  target_tags   = [var.manager_tag]
 
   allow {
     protocol = "tcp"
@@ -49,7 +51,7 @@ resource "google_compute_firewall" "health_checks" {
   network       = var.network_id
   direction     = "INGRESS"
   source_ranges = ["35.191.0.0/16", "130.211.0.0/22", "209.85.152.0/22", "209.85.204.0/22"]
-  target_tags   = [var.target_tag]
+  target_tags   = [var.manager_tag]
 
   allow {
     protocol = "tcp"

@@ -22,6 +22,11 @@ run "default_fleet_two_managers_of_three_public_lb" {
   command = plan
 
   assert {
+    condition     = length(tls_self_signed_cert.fleet) == 1
+    error_message = "self-signed mode must generate one certificate for every manager, so DuckDB can pin it"
+  }
+
+  assert {
     condition     = length(output.worker_ips) == 3 && length(output.manager_ips) == 2
     error_message = "defaults: 3 fleet VMs, the first 2 of them managers"
   }
@@ -84,6 +89,20 @@ run "all_vms_managers_accepted" {
   assert {
     condition     = length(output.manager_ips) == 2 && length(output.worker_ips) == 2
     error_message = "worker_count = manager_count is a valid fleet"
+  }
+}
+
+run "vpc_cidr_in_allow_lists_is_not_a_duplicate_rule" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["10.42.0.0/16", "203.0.113.0/24"]
+    operator_cidr           = "10.42.0.0/16"
+  }
+
+  assert {
+    condition     = join(",", module.security.client_rule_cidrs) == "203.0.113.0/24" && module.security.operator_rule_count == 0
+    error_message = "a range equal to the VPC CIDR is already covered by the intra rules and must not be added twice"
   }
 }
 

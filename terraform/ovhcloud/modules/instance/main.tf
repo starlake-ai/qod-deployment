@@ -49,6 +49,12 @@ resource "openstack_compute_instance_v2" "qod" {
   network {
     uuid = var.network_openstack_id
   }
+
+  # A newer Ubuntu image alone does not replace the instance; a changed script
+  # does, and the replacement boots the newest image.
+  lifecycle {
+    ignore_changes = [image_id]
+  }
 }
 
 # Attached after boot: cloud-init waits for the disk to appear.

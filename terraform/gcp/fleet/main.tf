@@ -3,6 +3,9 @@ locals {
   zone       = var.zone != "" ? var.zone : "${var.region}-b"
   public     = var.network_mode == "public"
   target_tag = "qod-fleet"
+  # Manager VMs only: the load balancer targets, so the only VMs that take
+  # client and health-check traffic.
+  manager_tag = "qod-fleet-manager"
   # IAP TCP forwarding: the only SSH source (no VM has an external IP).
   iap_cidr = "35.235.240.0/20"
 
@@ -75,6 +78,7 @@ module "fleet_firewall" {
   network_id              = module.network.network_id
   subnet_cidr             = var.subnet_cidr
   target_tag              = local.target_tag
+  manager_tag             = local.manager_tag
   operator_cidr           = var.operator_cidr
   flightsql_allowed_cidrs = var.flightsql_allowed_cidrs
   rest_ui_public          = var.rest_ui_public
@@ -102,6 +106,35 @@ module "storage" {
   depends_on = [google_project_service.apis]
 }
 
+# self-signed (default): ONE certificate for the whole fleet, generated here
+# and installed on every manager like a provided one. The load balancer sends
+# a client to any manager, so a client that pins the certificate (DuckDB's
+# ssl_fingerprint) must get the same one from each. Same shape as QoD's own
+# self-signed certificate: RSA, PKCS#8 key, localhost / 127.0.0.1, 10 years.
+resource "tls_private_key" "fleet" {
+  count     = var.tls_mode == "self-signed" ? 1 : 0
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "tls_self_signed_cert" "fleet" {
+  count           = var.tls_mode == "self-signed" ? 1 : 0
+  private_key_pem = tls_private_key.fleet[0].private_key_pem
+
+  subject {
+    common_name = "localhost"
+  }
+  dns_names             = ["localhost"]
+  ip_addresses          = ["127.0.0.1"]
+  validity_period_hours = 87600
+  allowed_uses          = ["digital_signature", "key_encipherment", "server_auth"]
+}
+
+locals {
+  tls_cert_pem = var.tls_mode == "provided" ? var.tls_cert_pem : tls_self_signed_cert.fleet[0].cert_pem
+  tls_key_pem  = var.tls_mode == "provided" ? var.tls_key_pem : tls_private_key.fleet[0].private_key_pem_pkcs8
+}
+
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -121,6 +154,8 @@ module "fleet_vm" {
   image           = var.image
   local_ssd_count = var.local_ssd_count
   target_tag      = local.target_tag
+  manager_tag     = local.manager_tag
+  manager_count   = var.manager_count
   subnet_id       = module.network.subnet_id
   ips             = local.vm_ips
   ssh_public_key  = var.ssh_public_key
@@ -152,8 +187,8 @@ module "fleet_vm" {
     maintenance_enabled          = var.maintenance_enabled
     maintenance_min_interval_min = var.maintenance_min_interval_min
     tls_mode                     = var.tls_mode
-    tls_cert_pem                 = i < var.manager_count ? var.tls_cert_pem : ""
-    tls_key_pem                  = i < var.manager_count ? var.tls_key_pem : ""
+    tls_cert_pem                 = i < var.manager_count ? local.tls_cert_pem : ""
+    tls_key_pem                  = i < var.manager_count ? local.tls_key_pem : ""
   })]
 
   depends_on = [terraform_data.topology_guard, terraform_data.tls_material_guard]

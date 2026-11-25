@@ -39,6 +39,12 @@ resource "aws_instance" "manager" {
     http_put_response_hop_limit = 1
   }
 
+  # A newer Ubuntu AMI alone does not replace the instance; a changed script
+  # does (user_data_replace_on_change), and the replacement boots the newest.
+  lifecycle {
+    ignore_changes = [ami]
+  }
+
   root_block_device {
     volume_size = 30
     volume_type = "gp3"

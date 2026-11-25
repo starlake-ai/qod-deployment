@@ -136,7 +136,7 @@ chmod 600 /etc/qod/worker.env
 STATE_DIR="$${STATE_ROOT}/quack-on-demand"
 CERT_DIR="$${STATE_DIR}/certs"
 mkdir -p "$${CERT_DIR}"
-%{ if tls_mode == "provided" ~}
+%{ if tls_cert_pem != "" ~}
 cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
 ${tls_cert_pem}
 CERTEOF
@@ -145,7 +145,6 @@ ${tls_key_pem}
 KEYEOF
 chmod 600 "$${CERT_DIR}/server-key.pem"
 %{ endif ~}
-# self-signed mode: leave the dir empty; this manager generates its own cert.
 chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${STATE_DIR}"
 
 # DuckDB memory budget of the nodes: a fraction of the VM's RAM (all fleet
@@ -190,9 +189,15 @@ QOD_FLEET_AUTO_APPROVE=${fleet_cidrs}
 ENVEOF
 # Host paths known only at boot: UNQUOTED on purpose, appended. The node's
 # temp_directory is /duckdb-tmp, the spill dir mounted in every worker.
+# The quack: front door (9494) is plain HTTP unless told otherwise, and the
+# DuckDB client speaks TLS to every host but loopback: it reuses the FlightSQL
+# edge's certificate, which the client does not verify when self-signed.
 cat >> /etc/quack-on-demand.env <<EOF
 PROXY_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
 PROXY_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
+QOD_QUACK_TLS_ENABLED=true
+QOD_QUACK_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
+QOD_QUACK_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
 dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='/duckdb-tmp';
 EOF
 chmod 600 /etc/quack-on-demand.env
