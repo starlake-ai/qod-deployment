@@ -58,6 +58,11 @@ run "default_fleet" {
     condition     = length(module.lb.listener_ports) == 1 && module.lb.listener_ports["ssh"] == 22
     error_message = "with no client range only the SSH listener exists (FlightSQL closed by default)"
   }
+
+  assert {
+    condition     = module.lb.ssh_members == { "10.43.0.10" = false, "10.43.0.11" = true }
+    error_message = "SSH goes to manager 0, with the other managers as backup members"
+  }
 }
 
 run "client_listeners_with_ranges" {

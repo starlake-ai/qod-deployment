@@ -50,9 +50,12 @@ resource "azurerm_subnet" "postgres" {
 }
 
 # --- Packet filter (SR-4) ----------------------------------------------------
-# Applied to the VM subnet. Azure's built-in rules still allow VNet-internal
-# traffic and deny everything else inbound; the rules below are the only
-# inbound openings from outside the VNet.
+# Applied to the VM subnet. The rules below are the only inbound openings.
+# Azure's built-in AllowVnetInBound (65000) would also admit anything tagged
+# VirtualNetwork, which covers peered VNets and VPN or ExpressRoute ranges as
+# well as this VNet: deny-vnet-inbound overrides it, so a host reaching the
+# private network gets no more than the allow-lists give it. The load
+# balancer's health probes (AllowAzureLoadBalancerInBound) are not affected.
 resource "azurerm_network_security_group" "vm" {
   name                = "${var.name}-vm-nsg"
   location            = var.location
@@ -120,6 +123,37 @@ resource "azurerm_network_security_rule" "rest_ui" {
   source_port_range           = "*"
   destination_port_range      = "20900"
   source_address_prefix       = var.operator_cidr
+  destination_address_prefix  = "*"
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.vm.name
+}
+
+# Between the VMs of the subnet (fleet stacks): heartbeats, node callbacks,
+# the node port, the client ports and the SSH jump from manager 0.
+resource "azurerm_network_security_rule" "vm_subnet" {
+  count                       = length(var.vm_subnet_ports) > 0 ? 1 : 0
+  name                        = "vm-subnet-internal"
+  priority                    = 3000
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_ranges     = var.vm_subnet_ports
+  source_address_prefix       = local.vm_subnet_cidr
+  destination_address_prefix  = local.vm_subnet_cidr
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.vm.name
+}
+
+resource "azurerm_network_security_rule" "deny_vnet" {
+  name                        = "deny-vnet-inbound"
+  priority                    = 4000
+  direction                   = "Inbound"
+  access                      = "Deny"
+  protocol                    = "*"
+  source_port_range           = "*"
+  destination_port_range      = "*"
+  source_address_prefix       = "VirtualNetwork"
   destination_address_prefix  = "*"
   resource_group_name         = var.resource_group_name
   network_security_group_name = azurerm_network_security_group.vm.name

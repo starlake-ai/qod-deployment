@@ -87,6 +87,20 @@ run "all_vms_managers_accepted" {
   }
 }
 
+run "vpc_cidr_in_allow_lists_is_not_a_duplicate_rule" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["10.42.0.0/16", "203.0.113.0/24"]
+    operator_cidr           = "10.42.0.0/16"
+  }
+
+  assert {
+    condition     = join(",", module.security.client_rule_cidrs) == "203.0.113.0/24" && module.security.operator_rule_count == 0
+    error_message = "a range equal to the VPC CIDR is already covered by the intra rules and must not be added twice"
+  }
+}
+
 run "rejects_single_manager" {
   command = plan
 

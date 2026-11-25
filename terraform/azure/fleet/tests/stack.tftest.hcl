@@ -13,6 +13,11 @@ run "default_fleet_is_three_vms_two_managers_public_lb" {
   command = plan
 
   assert {
+    condition     = contains(module.network.nsg_rule_names, "deny-vnet-inbound") && contains(module.network.nsg_rule_names, "vm-subnet-internal")
+    error_message = "the NSG must override AllowVnetInBound and open the fleet ports to the VM subnet only"
+  }
+
+  assert {
     condition     = length(output.worker_ips) == 3 && length(output.manager_ips) == 2
     error_message = "defaults: 3 VMs, the first 2 also managers"
   }

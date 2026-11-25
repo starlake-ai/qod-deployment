@@ -32,8 +32,7 @@ resource "aws_instance" "vm" {
   key_name                    = aws_key_pair.this.key_name
   associate_public_ip_address = false
   user_data                   = var.user_data[count.index]
-  # cloud-init only runs at first boot, so a user_data change must recreate the
-  # instance to actually re-bootstrap it.
+  # cloud-init only runs at first boot: a replaced VM must boot the new script.
   user_data_replace_on_change = true
 
   # IMDSv2 only, one hop. Containers run on the host network, so the hop
@@ -54,5 +53,13 @@ resource "aws_instance" "vm" {
   tags = {
     Name = "${var.name}-vm-${count.index}"
     Role = count.index < var.manager_count ? "manager+worker" : "worker"
+  }
+
+  # A fleet is upgraded one VM at a time (see the README), so an apply never
+  # replaces VMs on its own: a changed script (qod_version, manager_count,
+  # TLS material) or a newer Ubuntu image reaches a VM only when that VM is
+  # replaced on purpose, with terraform apply -replace.
+  lifecycle {
+    ignore_changes = [ami, user_data]
   }
 }

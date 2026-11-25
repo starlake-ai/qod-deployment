@@ -14,7 +14,12 @@ variable "subnet_cidr" {
 }
 
 variable "target_tag" {
-  description = "Network tag of the fleet VMs"
+  description = "Network tag of every fleet VM"
+  type        = string
+}
+
+variable "manager_tag" {
+  description = "Network tag of the manager VMs, the load balancer's backends"
   type        = string
 }
 

@@ -11,3 +11,8 @@ output "listener_ports" {
   description = "Listener name => port, for the listeners that exist"
   value       = { for k, v in local.listeners : k => v.port }
 }
+
+output "ssh_members" {
+  description = "SSH listener members: address => whether it is a backup member"
+  value       = { for k, m in local.members : m.address => m.backup if m.listener == "ssh" }
+}

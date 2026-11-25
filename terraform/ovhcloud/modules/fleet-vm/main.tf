@@ -24,7 +24,7 @@ data "openstack_compute_flavor_v2" "flavor" {
 # rendered cloud-init expects (advertise host, internal URL, HAProxy
 # backends); egress through the Public Cloud Gateway. user_data rides a config
 # drive so cloud-init does not depend on the metadata service on the private
-# network. Changing a VM's user_data replaces that VM.
+# network.
 resource "openstack_compute_instance_v2" "vm" {
   count           = length(var.ips)
   name            = "${var.name}-w${count.index}"
@@ -38,5 +38,13 @@ resource "openstack_compute_instance_v2" "vm" {
   network {
     uuid        = var.network_openstack_id
     fixed_ip_v4 = var.ips[count.index]
+  }
+
+  # A fleet is upgraded one VM at a time (see the README), so an apply never
+  # replaces VMs on its own: a changed script (qod_version, manager_count,
+  # TLS material) or a newer Ubuntu image reaches a VM only when that VM is
+  # replaced on purpose, with terraform apply -replace.
+  lifecycle {
+    ignore_changes = [image_id, user_data]
   }
 }

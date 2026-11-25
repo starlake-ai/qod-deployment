@@ -47,3 +47,13 @@ variable "ssh_public_key" {
   description = "SSH public key for the ubuntu user"
   type        = string
 }
+
+variable "manager_tag" {
+  description = "Extra network tag of the manager VMs (the first manager_count), which the client and health-check firewall rules target"
+  type        = string
+}
+
+variable "manager_count" {
+  description = "How many of the VMs, from the first, run a manager"
+  type        = number
+}

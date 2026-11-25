@@ -18,7 +18,7 @@ OVH Object Storage; the VMs hold no durable state.
               | Public Cloud Load Balancer   |  .5
               | 31338 FlightSQL, 9494 DuckDB |  allowed_cidrs = flightsql_allowed_cidrs
               | 20900 REST (rest_ui_public)  |  allowed_cidrs = operator_cidr
-              | 22 SSH -> manager 0 only     |  allowed_cidrs = operator_cidr
+              | 22 SSH -> manager 0         |  allowed_cidrs = operator_cidr
               +--------------+---------------+
                              |   private network (vRack), no public IPs
      +-----------------+-----+-----------+-------------------+
@@ -57,7 +57,7 @@ and at most 90 VMs.
 | `manager_count` | 2 | Managers on the first VMs; at least 2, at most `worker_count` |
 | `network_mode` | `public` | `public`: floating IP on the load balancer; `private`: private VIP only. VMs never have public IPs |
 | `flightsql_allowed_cidrs` | `[]` | Client ranges for 31338 and 9494; empty means no client listener |
-| `operator_cidr` | required | SSH (port 22 to manager 0) and, with `rest_ui_public`, REST/UI |
+| `operator_cidr` | required | SSH (port 22 to manager 0, another manager while it is down) and, with `rest_ui_public`, REST/UI |
 | `rest_ui_public` | `false` | Adds the 20900 listener; otherwise use the SSH tunnel |
 | `instance_flavor` | `b3-16` | Every VM (4 vCPU / 16 GB); `i1-*` adds local NVMe spill |
 | `db_flavor` | `db1-15` | About 375 connections (OVH: about 100 per 4 GB); a fleet needs well over 100 |
@@ -80,7 +80,9 @@ terraform apply
 ```
 
 Managed PostgreSQL is the long pole. Then, through the load balancer's SSH
-listener (manager 0) and jumps from there:
+listener (manager 0) and jumps from there. The other managers are backup
+members of that listener: while manager 0 is down, `ssh ubuntu@"$LB"` lands on
+the next one, and ssh warns that the host key changed.
 
 ```bash
 LB=$(terraform output -raw lb_address)
@@ -127,19 +129,39 @@ REST goes through a tunnel).
 `/etc/quack-on-demand.env` on the managers and the join token in
 `/etc/qod/worker.env` on every VM (root only).
 
-**Scaling.** Raising `worker_count` adds VMs, which join on boot. Lowering it
-destroys the highest-numbered VMs: their nodes stop with them, and the
-managers reassign what they hosted. Changing `manager_count` changes every
-VM's HAProxy backend list and therefore every VM's cloud-init, which
-replaces all VMs.
+**Inside the fleet** traffic is plain HTTP: heartbeats (which carry the join
+token), node assignments (which carry the PostgreSQL and storage credentials)
+and the managers' calls to the nodes. QoD's fleet mode works that way and
+needs a private network between managers and servers. Here the fleet ports
+are open only to the private subnet: keep other machines off it.
 
-**Upgrade (rolling).** On each VM, managers one at a time first, then the
-workers: set `QOD_VERSION=<new>` in `/etc/quack-on-demand.env` (managers) and
-`/etc/qod/worker.env`, then `sudo systemctl restart qod-worker` (and
-`sudo systemctl restart quack-on-demand` on managers; worker-only VMs have no
-manager unit); each unit pulls the new tag once. Set
-the same `qod_version` in `terraform.tfvars` too, or a later replacement
-brings back the old tag.
+**Scaling.** Raise `worker_count` and apply: the new VMs boot and join.
+Lowering it destroys the highest-numbered VMs: their nodes stop with them, and
+the managers reassign what they hosted. `manager_count`, like everything else
+rendered into the VMs' scripts, reaches a VM only when that VM is replaced (see
+Upgrade): after changing it, rebuild the VMs whose role changed, then the
+others one at a time so their heartbeat proxies list the new managers. Until it
+is rebuilt, a VM that stopped being a manager still runs one and holds its
+secrets.
+
+**Upgrade (rolling).** Set the new `qod_version` in `terraform.tfvars` and
+apply: nothing restarts, because an apply never replaces a fleet VM for a
+changed script (the VMs ignore it). Then roll the VMs one at a time, managers
+first, so at least one manager stays up. Drain each VM's server first
+(`qod fleet drain <name>`) so its node moves before the VM goes, and undrain it
+(`qod fleet undrain <name>`) once `qod fleet servers` shows it back. Per VM,
+either:
+
+- rebuild it: `terraform apply
+  -replace='module.vms.openstack_compute_instance_v2.vm[<i>]'`, a fresh VM with
+  the new script and the newest Ubuntu image; or
+- upgrade in place: set `QOD_VERSION=<new>` in `/etc/qod/worker.env` (every VM)
+  and `/etc/quack-on-demand.env` (managers), then `sudo systemctl restart
+  qod-worker` (and `quack-on-demand` on managers; worker-only VMs have no
+  manager unit). Each unit pulls the new tag once.
+
+Either way `terraform.tfvars` and the VMs agree, so a later rebuild keeps the
+version.
 
 **Logs:** `sudo journalctl CONTAINER_NAME=qod-manager -f`,
 `CONTAINER_NAME=qod-worker`, `CONTAINER_NAME=qod-haproxy`; the units

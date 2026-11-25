@@ -48,3 +48,9 @@ variable "open_duckdb_port" {
   type        = bool
   default     = false
 }
+
+variable "vm_subnet_ports" {
+  description = "TCP ports the VMs of the VM subnet may reach each other on (fleet stacks). Empty: no traffic between VMs."
+  type        = list(string)
+  default     = []
+}

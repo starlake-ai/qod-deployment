@@ -106,25 +106,60 @@ chmod 700 "$${DATA_MNT}/postgres"
 # never scratch. Without local SSDs, fall back to the boot disk. Scratch is
 # regenerable by definition.
 SCRATCH="$${STATE_ROOT}/scratch"
-mapfile -t LSSD < <(find /dev/disk/by-id -name 'google-local-nvme-ssd-*' 2>/dev/null | sort | xargs -r -n1 readlink -f)
-if [ "$${#LSSD[@]}" -ge 1 ]; then
-  if [ "$${#LSSD[@]}" -eq 1 ]; then
-    DEV="$${LSSD[0]}"
+cat > /usr/local/bin/qod-scratch <<'SCRATCH_SH'
+#!/usr/bin/env bash
+# qod-scratch <root> <dir>...: prepare the DuckDB spill dirs <root>/<dir>,
+# owned by the container user. With local SSDs, <root> is /mnt/nvme and the
+# SSDs are mounted there first: at every start, not from fstab, because a stop
+# and start hands back blank SSDs (new device, no filesystem), which are then
+# formatted again. A mount that fails stops the unit rather than letting the
+# spill land on the boot disk.
+set -euo pipefail
+exec 9>/run/qod-scratch.lock
+flock 9
+
+ROOT="$1"; shift
+MNT=/mnt/nvme
+CONTAINER_UID=1000
+if [ -n "$${QOD_SCRATCH_DEVICES+x}" ]; then
+  read -r -a DEVS <<< "$QOD_SCRATCH_DEVICES"
+else
+  mapfile -t DEVS < <(find /dev/disk/by-id -name 'google-local-nvme-ssd-*' 2>/dev/null | sort | xargs -r -n1 readlink -f)
+fi
+
+if [ "$${#DEVS[@]}" -ge 1 ] && ! mountpoint -q "$MNT"; then
+  if [ "$${#DEVS[@]}" -eq 1 ]; then
+    DEV="$${DEVS[0]}"
   else
-    apt-get install -y --no-install-recommends mdadm
-    mdadm --create --verbose /dev/md0 --level=0 --raid-devices="$${#LSSD[@]}" "$${LSSD[@]}"
-    mdadm --detail --scan >> /etc/mdadm/mdadm.conf
-    update-initramfs -u
-    DEV=/dev/md0
+    # An array that survived a reboot is assembled by udev, under any md name.
+    DEV="$(lsblk -nrpo NAME,TYPE "$${DEVS[0]}" | awk '$2 ~ /^raid/ {print $1; exit}')"
+    if [ -z "$DEV" ] && [ "$(blkid -s TYPE -o value "$${DEVS[0]}" || true)" = linux_raid_member ]; then
+      mdadm --assemble --scan || true
+      DEV="$(lsblk -nrpo NAME,TYPE "$${DEVS[0]}" | awk '$2 ~ /^raid/ {print $1; exit}')"
+    fi
+    if [ -z "$DEV" ]; then
+      DEV=/dev/md0
+      mdadm --create "$DEV" --run --level=0 --raid-devices="$${#DEVS[@]}" "$${DEVS[@]}"
+    fi
   fi
-  mkfs.ext4 -F "$${DEV}"
-  mkdir -p /mnt/nvme
-  mount "$${DEV}" /mnt/nvme
-  echo "UUID=$(blkid -s UUID -o value "$${DEV}") /mnt/nvme ext4 defaults,nofail 0 2" >> /etc/fstab
+  [ -n "$(blkid -s TYPE -o value "$DEV" || true)" ] || mkfs.ext4 -F -q "$DEV"
+  mkdir -p "$MNT"
+  mount "$DEV" "$MNT"
+fi
+
+install -d -o "$CONTAINER_UID" -g "$CONTAINER_UID" "$ROOT"
+
+for d in "$@"; do
+  install -d -o "$CONTAINER_UID" -g "$CONTAINER_UID" "$ROOT/$d"
+done
+SCRATCH_SH
+chmod +x /usr/local/bin/qod-scratch
+LSSD_COUNT="$(find /dev/disk/by-id -name 'google-local-nvme-ssd-*' 2>/dev/null | wc -l)"
+if [ "$${LSSD_COUNT}" -ge 1 ]; then
+  [ "$${LSSD_COUNT}" -eq 1 ] || apt-get install -y --no-install-recommends mdadm
   SCRATCH=/mnt/nvme
 fi
-mkdir -p "$${SCRATCH}/duckdb-tmp"
-chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${SCRATCH}"
+/usr/local/bin/qod-scratch "$${SCRATCH}" duckdb-tmp
 
 # --- DuckDB memory budget (FR-16) -------------------------------------------
 MEM_TOTAL_MB="$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
@@ -324,10 +359,10 @@ Type=simple
 EnvironmentFile=/etc/quack-on-demand.env
 ExecStartPre=/usr/local/bin/qod-preflight
 ExecStartPre=/usr/local/bin/qod-wait-for-db
-# Ephemeral scratch (temp disk, local SSD) comes back empty after a stop:
-# recreate the spill dir owned by the container user before docker would
-# create it as root.
-ExecStartPre=/usr/bin/install -d -o $${CONTAINER_UID} -g $${CONTAINER_UID} $${SCRATCH}/duckdb-tmp
+# Local SSDs come back blank after a stop and start: qod-scratch formats and
+# mounts them again, then creates the spill dir owned by the container user
+# before docker would create it as root.
+ExecStartPre=/usr/local/bin/qod-scratch $${SCRATCH} duckdb-tmp
 ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
 ExecStartPre=-/usr/bin/docker rm -f qod-manager
 ExecStart=/usr/bin/docker run --rm --name qod-manager --network host \\

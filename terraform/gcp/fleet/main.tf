@@ -3,6 +3,9 @@ locals {
   zone       = var.zone != "" ? var.zone : "${var.region}-b"
   public     = var.network_mode == "public"
   target_tag = "qod-fleet"
+  # Manager VMs only: the load balancer targets, so the only VMs that take
+  # client and health-check traffic.
+  manager_tag = "qod-fleet-manager"
   # IAP TCP forwarding: the only SSH source (no VM has an external IP).
   iap_cidr = "35.235.240.0/20"
 
@@ -75,6 +78,7 @@ module "fleet_firewall" {
   network_id              = module.network.network_id
   subnet_cidr             = var.subnet_cidr
   target_tag              = local.target_tag
+  manager_tag             = local.manager_tag
   operator_cidr           = var.operator_cidr
   flightsql_allowed_cidrs = var.flightsql_allowed_cidrs
   rest_ui_public          = var.rest_ui_public
@@ -121,6 +125,8 @@ module "fleet_vm" {
   image           = var.image
   local_ssd_count = var.local_ssd_count
   target_tag      = local.target_tag
+  manager_tag     = local.manager_tag
+  manager_count   = var.manager_count
   subnet_id       = module.network.subnet_id
   ips             = local.vm_ips
   ssh_public_key  = var.ssh_public_key

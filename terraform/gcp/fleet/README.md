@@ -130,19 +130,39 @@ in each manager VM's `user-data` metadata, which anyone who can read the
 instance in this project (for example `roles/viewer`) can see; on the VM
 only root can read it. Worker-only VMs carry the join token only.
 
-**Scaling:** raise `worker_count` and apply; the new VMs join on boot.
-Lowering it destroys the highest-numbered VMs: their nodes go away with
-them, and QoD reassigns their slots after `reassignAfterSec` (600 s by
-default). Changing `manager_count` re-renders every VM's HAProxy backend
-list, so every VM is replaced: plan it as a maintenance window.
+**Inside the fleet** traffic is plain HTTP: heartbeats (which carry the join
+token), node assignments (which carry the PostgreSQL and storage credentials)
+and the managers' calls to the nodes. QoD's fleet mode works that way and
+needs a private network between managers and servers. Here the fleet ports
+are open only to the fleet subnet: keep other machines off it.
 
-**Upgrade in place** (no rebuild), one VM at a time, managers one at a time:
-set `QOD_VERSION=<new>` in `/etc/qod/worker.env` (every VM) and
-`/etc/quack-on-demand.env` (managers), then `sudo systemctl restart qod-worker`
-(and `quack-on-demand` on managers; worker-only VMs have no manager unit); the
-units pull the new image tag once. Set the same `qod_version` in `terraform.tfvars` too: a later
-rebuild runs whatever tag Terraform renders into cloud-init, and changing
-`qod_version` there replaces every VM.
+**Scaling.** Raise `worker_count` and apply: the new VMs boot and join.
+Lowering it destroys the highest-numbered VMs: their nodes go away with them,
+and QoD reassigns their slots after `reassignAfterSec` (600 s by default).
+`manager_count`, like everything else rendered into the VMs' scripts, reaches a
+VM only when that VM is replaced (see Upgrade): after changing it, rebuild the
+VMs whose role changed, then the others one at a time so their heartbeat
+proxies list the new managers. Until it is rebuilt, a VM that stopped being a
+manager still runs one and holds its secrets.
+
+**Upgrade (rolling).** Set the new `qod_version` in `terraform.tfvars` and
+apply: nothing restarts, because an apply never replaces a fleet VM for a
+changed script (the VMs ignore it). Then roll the VMs one at a time, managers
+first, so at least one manager stays up. Drain each VM's server first
+(`qod fleet drain <name>`) so its node moves before the VM goes, and undrain it
+(`qod fleet undrain <name>`) once `qod fleet servers` shows it back. Per VM,
+either:
+
+- rebuild it: `terraform apply
+  -replace='module.fleet_vm.google_compute_instance.vm[<i>]'`, a fresh VM with
+  the new script and the newest Ubuntu image; or
+- upgrade in place: set `QOD_VERSION=<new>` in `/etc/qod/worker.env` (every VM)
+  and `/etc/quack-on-demand.env` (managers), then `sudo systemctl restart
+  qod-worker` (and `quack-on-demand` on managers; worker-only VMs have no
+  manager unit). Each unit pulls the new tag once.
+
+Either way `terraform.tfvars` and the VMs agree, so a later rebuild keeps the
+version.
 
 **Logs:** `sudo journalctl CONTAINER_NAME=qod-manager -f`, `CONTAINER_NAME=qod-worker`,
 `CONTAINER_NAME=qod-haproxy`; `sudo journalctl -u quack-on-demand` (or
@@ -150,8 +170,6 @@ rebuild runs whatever tag Terraform renders into cloud-init, and changing
 pull).
 
 **Rebuild one VM:** `terraform apply -replace='module.fleet_vm.google_compute_instance.vm[<i>]'`.
-Any change to a VM's rendered cloud-init also replaces that VM: GCP applies a
-metadata change in place, and cloud-init would not run again.
 
 **Teardown:** the Cloud SQL instance has deletion protection on by default
 (`db_deletion_protection = true`), so `terraform destroy` refuses it. Set it
