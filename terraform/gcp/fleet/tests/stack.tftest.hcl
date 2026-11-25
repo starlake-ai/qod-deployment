@@ -14,6 +14,11 @@ run "default_fleet_is_two_managers_of_three_public" {
   command = plan
 
   assert {
+    condition     = length(tls_self_signed_cert.fleet) == 1
+    error_message = "self-signed mode must generate one certificate for every manager, so DuckDB can pin it"
+  }
+
+  assert {
     condition     = [for t in module.fleet_vm.tags : contains(t, "qod-fleet-manager")] == [true, true, false]
     error_message = "only the manager VMs carry the manager tag"
   }

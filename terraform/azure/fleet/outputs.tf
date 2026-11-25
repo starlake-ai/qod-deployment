@@ -73,3 +73,8 @@ output "ducklake_container" {
 # Deliberately NO admin_password / join token / storage connection
 # string / PostgreSQL password outputs (SR-6). Read them on a manager:
 #   ssh ubuntu@<lb_address> sudo cat /etc/quack-on-demand.env
+
+output "tls_cert_pem" {
+  description = "The managers' certificate (public). Self-signed by default: pin it in DuckDB with ssl_fingerprint (see the README)."
+  value       = nonsensitive(local.tls_cert_pem) # a certificate is public; only the variable carrying it is marked sensitive
+}

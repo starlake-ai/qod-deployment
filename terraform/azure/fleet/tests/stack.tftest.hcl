@@ -13,6 +13,11 @@ run "default_fleet_is_three_vms_two_managers_public_lb" {
   command = plan
 
   assert {
+    condition     = length(tls_self_signed_cert.fleet) == 1
+    error_message = "self-signed mode must generate one certificate for every manager, so DuckDB can pin it"
+  }
+
+  assert {
     condition     = contains(module.network.nsg_rule_names, "deny-vnet-inbound") && contains(module.network.nsg_rule_names, "vm-subnet-internal")
     error_message = "the NSG must override AllowVnetInBound and open the fleet ports to the VM subnet only"
   }

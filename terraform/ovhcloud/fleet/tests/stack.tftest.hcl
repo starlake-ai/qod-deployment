@@ -40,6 +40,11 @@ run "default_fleet" {
   command = plan
 
   assert {
+    condition     = length(tls_self_signed_cert.fleet) == 1
+    error_message = "self-signed mode must generate one certificate for every manager, so DuckDB can pin it"
+  }
+
+  assert {
     condition     = length(module.vms.names) == 3
     error_message = "default fleet has 3 VMs"
   }

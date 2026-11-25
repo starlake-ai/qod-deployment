@@ -22,6 +22,11 @@ run "default_fleet_two_managers_of_three_public_lb" {
   command = plan
 
   assert {
+    condition     = length(tls_self_signed_cert.fleet) == 1
+    error_message = "self-signed mode must generate one certificate for every manager, so DuckDB can pin it"
+  }
+
+  assert {
     condition     = length(output.worker_ips) == 3 && length(output.manager_ips) == 2
     error_message = "defaults: 3 fleet VMs, the first 2 of them managers"
   }
