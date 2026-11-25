@@ -248,3 +248,14 @@ variable "tls_key_pem" {
   default     = ""
   sensitive   = true
 }
+
+variable "bucket_name" {
+  description = "Name of the GCS bucket holding the DuckLake data. Empty (default) generates <name_prefix>-ducklake-<8 hex>. Bucket names are global across all of GCS, and changing it on an existing stack replaces the bucket (refused while it holds data)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.bucket_name == "" || (can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", var.bucket_name)) && !startswith(var.bucket_name, "goog") && !can(regex("\\.\\.", var.bucket_name)))
+    error_message = "bucket_name must be empty (generated) or a valid GCS name: 3-63 characters of lowercase letters, digits, dashes, underscores and dots, starting and ending with a letter or digit, not starting with \"goog\"."
+  }
+}

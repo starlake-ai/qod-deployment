@@ -94,9 +94,10 @@ module "postgres" {
 }
 
 module "storage" {
-  source = "../modules/storage"
-  name   = local.name
-  region = var.region
+  source      = "../modules/storage"
+  name        = local.name
+  region      = var.region
+  bucket_name = var.bucket_name
 
   depends_on = [google_project_service.apis]
 }

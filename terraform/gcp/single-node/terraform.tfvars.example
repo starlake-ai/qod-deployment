@@ -29,6 +29,7 @@ admin_password = "change-me-to-a-real-passphrase"
 # --- Setup options -----------------------------------------------------------
 
 # ducklake_storage    = "s3"       # GCS bucket (S3-compatible API), or "local": persistent disk at /srv/qod-data
+# bucket_name         = ""         # with "s3": exact GCS bucket name; empty generates <name_prefix>-ducklake-<8 hex>
 # postgres_mode       = "managed"  # Cloud SQL, or "local": PostgreSQL container on the VM, 127.0.0.1 only
 # network_mode        = "public"   # or "private": no external IP, egress through Cloud NAT
 # data_volume_size_gb = 100        # created when either local mode is used

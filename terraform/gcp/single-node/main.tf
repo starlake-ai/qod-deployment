@@ -67,10 +67,11 @@ module "postgres" {
 }
 
 module "storage" {
-  count  = local.use_s3 ? 1 : 0
-  source = "../modules/storage"
-  name   = local.name
-  region = var.region
+  count       = local.use_s3 ? 1 : 0
+  source      = "../modules/storage"
+  name        = local.name
+  region      = var.region
+  bucket_name = var.bucket_name
 
   depends_on = [google_project_service.apis]
 }
