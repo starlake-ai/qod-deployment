@@ -1,5 +1,4 @@
-# Benchmark profile: iso-resource single node (pairs with the EKS root's
-# 4x i4i.4xlarge = 64 vCPU / 512 GiB). See
+# Benchmark profile: iso-resource single node. See
 # docs/superpowers/specs/2026-07-29-qod-benchmark-design.md.
 region         = "eu-west-3"           # same region as the DuckLake bucket
 operator_cidr  = "203.0.113.10/32"     # your.ip/32
@@ -10,7 +9,7 @@ instance_type = "i4i.16xlarge"         # 64 vCPU, 512 GiB, 4x instance-store NVM
 
 ducklake_storage     = "s3"            # the benchmark queries DuckLake on real S3
 s3_access_logging    = true            # ground-truth GET/byte counts
-db_instance_class    = "db.r6g.large"  # match the EKS root
+db_instance_class    = "db.r6g.large"
 db_allocated_storage = 100
 
 nuke_on_first_boot = true

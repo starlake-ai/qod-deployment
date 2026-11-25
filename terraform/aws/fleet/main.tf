@@ -1,0 +1,144 @@
+locals {
+  name   = var.name_prefix
+  public = var.network_mode == "public"
+
+  # The network module carves its private subnets as cidrsubnet(vpc, 8, 2 + i)
+  # (i = 0, 1, one per AZ). VM i lives in private subnet i % 2, at host 10 + i:
+  # its address is fixed before anything exists, so every VM's cloud-init can
+  # name every manager (HAProxy backends, QOD_INTERNAL_URL).
+  private_subnet_cidrs = [for i in range(2) : cidrsubnet(var.vpc_cidr, 8, 2 + i)]
+  vm_ips               = [for i in range(var.worker_count) : cidrhost(local.private_subnet_cidrs[i % 2], 10 + i)]
+  # min(): a manager_count above worker_count is reported by the guard below,
+  # not by a slice() out-of-range error.
+  managers    = min(var.manager_count, var.worker_count)
+  manager_ips = slice(local.vm_ips, 0, local.managers)
+}
+
+# Plan-time guards that a variable validation cannot express (they compare two
+# variables, or need certificate material).
+resource "terraform_data" "guards" {
+  input = [var.worker_count, var.manager_count, var.tls_mode]
+
+  lifecycle {
+    precondition {
+      condition     = var.manager_count <= var.worker_count
+      error_message = "manager_count must not exceed worker_count: managers run on worker VMs."
+    }
+    precondition {
+      condition     = var.tls_mode != "provided" || (length(var.tls_cert_pem) > 0 && length(var.tls_key_pem) > 0)
+      error_message = "tls_mode = \"provided\" requires tls_cert_pem and tls_key_pem."
+    }
+  }
+}
+
+# Two public subnets (NLB, NAT gateway) and two private subnets (VMs, RDS),
+# one NAT gateway, and the free S3 gateway endpoint so bucket traffic skips it.
+module "network" {
+  source                 = "../modules/network"
+  name                   = local.name
+  vpc_cidr               = var.vpc_cidr
+  enable_private_subnets = true
+}
+
+module "security" {
+  source                  = "../modules/fleet-security"
+  name                    = local.name
+  vpc_id                  = module.network.vpc_id
+  vpc_cidr                = var.vpc_cidr
+  operator_cidr           = var.operator_cidr
+  flightsql_allowed_cidrs = var.flightsql_allowed_cidrs
+  rest_ui_public          = var.rest_ui_public
+}
+
+module "rds" {
+  source              = "../modules/rds"
+  name                = local.name
+  subnet_ids          = module.network.private_subnet_ids
+  sg_id               = module.security.rds_sg_id
+  instance_class      = var.db_instance_class
+  username            = var.db_username
+  allocated_storage   = var.db_allocated_storage
+  skip_final_snapshot = var.db_skip_final_snapshot
+}
+
+module "s3" {
+  source = "../modules/s3"
+  name   = local.name
+}
+
+resource "random_password" "api_key" {
+  length  = 40
+  special = false
+}
+
+resource "random_password" "jwt_secret" {
+  length  = 48
+  special = false
+}
+
+# Shared secret of every fleet heartbeat (workers -> managers).
+resource "random_password" "join_token" {
+  length  = 48
+  special = false
+}
+
+locals {
+  user_data = [for i in range(var.worker_count) : templatefile("${path.module}/templates/cloud-init.sh.tftpl", {
+    index                        = i
+    is_manager                   = i < local.managers
+    name_prefix                  = local.name
+    vm_ip                        = local.vm_ips[i]
+    manager_ips                  = local.manager_ips
+    fleet_cidrs                  = join(",", local.private_subnet_cidrs)
+    qod_image                    = var.qod_image
+    qod_version                  = var.qod_version
+    haproxy_image                = var.haproxy_image
+    region                       = var.region
+    pg_host                      = module.rds.host
+    pg_port                      = module.rds.port
+    pg_user                      = module.rds.username
+    pg_password                  = module.rds.password
+    s3_bucket                    = module.s3.bucket
+    s3_access_key_id             = module.s3.access_key_id
+    s3_secret_access_key         = module.s3.secret_access_key
+    api_key                      = random_password.api_key.result
+    session_jwt_secret           = random_password.jwt_secret.result
+    join_token                   = random_password.join_token.result
+    admin_username               = var.admin_username
+    admin_password               = var.admin_password
+    duckdb_memory_fraction       = var.duckdb_memory_fraction
+    maintenance_enabled          = var.maintenance_enabled
+    maintenance_min_interval_min = var.maintenance_min_interval_min
+    tls_mode                     = var.tls_mode
+    tls_cert_pem                 = var.tls_cert_pem
+    tls_key_pem                  = var.tls_key_pem
+  })]
+}
+
+module "vms" {
+  source         = "../modules/fleet-vm"
+  name           = local.name
+  instance_type  = var.instance_type
+  sg_id          = module.security.vm_sg_id
+  ssh_public_key = var.ssh_public_key
+  vm_count       = var.worker_count
+  manager_count  = local.managers
+  subnet_ids     = [for i in range(var.worker_count) : module.network.private_subnet_ids[i % 2]]
+  private_ips    = local.vm_ips
+  user_data      = local.user_data
+
+  depends_on = [terraform_data.guards]
+}
+
+# Client entry point: internet-facing in public mode (public subnets),
+# internal in private mode (private subnets).
+module "nlb" {
+  source               = "../modules/fleet-nlb"
+  name                 = local.name
+  internal             = !local.public
+  subnet_ids           = local.public ? module.network.public_subnet_ids : module.network.private_subnet_ids
+  vpc_id               = module.network.vpc_id
+  manager_count        = local.managers
+  manager_instance_ids = slice(module.vms.instance_ids, 0, local.managers)
+  rest_ui_public       = var.rest_ui_public
+}

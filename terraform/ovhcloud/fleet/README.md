@@ -1,0 +1,137 @@
+# quack-on-demand fleet on OVHcloud
+
+A QoD fleet on OVHcloud Public Cloud: `worker_count` identical VMs, each
+running a QoD fleet worker (one query node), with QoD managers on the first
+`manager_count` of them (at least 2, active-active, leader elected through
+PostgreSQL). Everything runs as Docker containers under systemd on the host
+network. The catalog lives in OVH managed PostgreSQL and the DuckLake data in
+OVH Object Storage; the VMs hold no durable state.
+
+## Topology
+
+```
+                     clients / operator
+                             |
+               public: floating IP (Ext-Net)
+                             |
+              +--------------v---------------+
+              | Public Cloud Load Balancer   |  .5
+              | 31338 FlightSQL, 9494 DuckDB |  allowed_cidrs = flightsql_allowed_cidrs
+              | 20900 REST (rest_ui_public)  |  allowed_cidrs = operator_cidr
+              | 22 SSH -> manager 0 only     |  allowed_cidrs = operator_cidr
+              +--------------+---------------+
+                             |   private network (vRack), no public IPs
+     +-----------------+-----+-----------+-------------------+
+     v                 v                 v                   |
+ VM 0  .10         VM 1  .11         VM 2  .12   ...         |
+ qod-manager       qod-manager       qod-worker              |
+ qod-worker        qod-worker        qod-haproxy             |
+ qod-haproxy       qod-haproxy                               |
+     |                 |                 |                   |
+     +--------+--------+--------+--------+                   |
+              |                 |                            |
+   Managed PostgreSQL     Object Storage (S3)      Public Cloud Gateway
+   (catalog, HA leader)   (DuckLake data)          (the only egress)
+```
+
+- **qod-manager** (managers only): the QoD manager in the fleet runtime with
+  HA on (`QOD_RUNTIME_TYPE=fleet`, `QOD_HA_ENABLED=true`). Each replica has
+  its own `QOD_INTERNAL_URL` (`http://<its ip>:20901`) for node callbacks.
+- **qod-worker** (every VM): `qod fleet join` in the same image, holding only
+  the join token. The manager sends PostgreSQL and storage settings in each
+  node assignment. Only servers on the private subnet are auto-approved.
+- **qod-haproxy** (every VM): `qod fleet join` heartbeats to one manager URL.
+  HAProxy listens on `127.0.0.1:20990` and balances over every manager's REST
+  port, health-checked on `GET /health`, so a worker keeps a live manager
+  when one dies.
+
+Addresses are fixed: `.5` the load balancer, `.10 + i` VM i, and DHCP hands
+out `.100` and up (gateway, database nodes). Hence a `/24` or larger subnet
+and at most 90 VMs.
+
+## Variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `worker_count` | 3 | VMs; every VM runs a worker (2 to 90) |
+| `manager_count` | 2 | Managers on the first VMs; at least 2, at most `worker_count` |
+| `network_mode` | `public` | `public`: floating IP on the load balancer; `private`: private VIP only. VMs never have public IPs |
+| `flightsql_allowed_cidrs` | `[]` | Client ranges for 31338 and 9494; empty means no client listener |
+| `operator_cidr` | required | SSH (port 22 to manager 0) and, with `rest_ui_public`, REST/UI |
+| `rest_ui_public` | `false` | Adds the 20900 listener; otherwise use the SSH tunnel |
+| `instance_flavor` | `b3-16` | Every VM (4 vCPU / 16 GB); `i1-*` adds local NVMe spill |
+| `db_flavor` | `db1-15` | About 375 connections (OVH: about 100 per 4 GB); a fleet needs well over 100 |
+| `lb_flavor` | `small` | Octavia flavor |
+| `qod_version` / `haproxy_image` | `0.14.2` / `haproxy:3.0.31` | Exact tags only |
+| `duckdb_memory_fraction` | 0.5 | Node memory_limit as a share of VM RAM (managers share their VM) |
+| `name_prefix` / `vlan_id` | `qodfleet` / 143 | Differ from single-node so both can share a project |
+
+## Usage
+
+Credentials come from the environment: the OVH API (`OVH_ENDPOINT`,
+`OVH_APPLICATION_KEY`, `OVH_APPLICATION_SECRET`, `OVH_CONSUMER_KEY`) and the
+OpenRC file of a Public Cloud OpenStack user (`source openrc.sh`).
+
+```bash
+cd terraform/ovhcloud/fleet
+cp terraform.tfvars.example terraform.tfvars   # service_name, operator_cidr, flightsql_allowed_cidrs, ssh_public_key, admin_password
+terraform init
+terraform apply
+```
+
+Managed PostgreSQL is the long pole. Then, through the load balancer's SSH
+listener (manager 0) and jumps from there:
+
+```bash
+LB=$(terraform output -raw lb_address)
+ssh ubuntu@"$LB" 'sudo cloud-init status --wait'                   # manager 0
+for ip in $(terraform output -json worker_ips | jq -r '.[]'); do   # every VM
+  ssh -J ubuntu@"$LB" ubuntu@"$ip" 'sudo cloud-init status --wait && systemctl is-active qod-haproxy qod-worker'
+done
+
+ssh -f -N -L 20900:localhost:20900 ubuntu@"$LB"                   # REST/UI of manager 0
+API_KEY=$(ssh ubuntu@"$LB" sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env | cut -d= -f2)
+QOD_MANAGER_URL=http://localhost:20900 QOD_API_KEY=$API_KEY uvx qod@0.14.2 fleet list
+```
+
+`fleet list` shows every VM as a server with its liveness. Clients use
+`terraform output -raw flightsql_endpoint` (TLS, self-signed by default: skip
+verification) or `duckdb_endpoint`. In private mode run all of this from a
+host that reaches the private network.
+
+**Secrets** are never Terraform outputs. They live in
+`/etc/quack-on-demand.env` on the managers and the join token in
+`/etc/qod/worker.env` on every VM (root only).
+
+**Scaling.** Raising `worker_count` adds VMs, which join on boot. Lowering it
+destroys the highest-numbered VMs: their nodes stop with them, and the
+managers reassign what they hosted. Changing `manager_count` changes every
+VM's HAProxy backend list and therefore every VM's cloud-init, which
+replaces all VMs.
+
+**Upgrade (rolling).** On each VM, managers one at a time first, then the
+workers: set `QOD_VERSION=<new>` in `/etc/quack-on-demand.env` (managers) and
+`/etc/qod/worker.env`, then `sudo systemctl restart quack-on-demand` and
+`sudo systemctl restart qod-worker`; each unit pulls the new tag once. Set
+the same `qod_version` in `terraform.tfvars` too, or a later replacement
+brings back the old tag.
+
+**Logs:** `sudo journalctl CONTAINER_NAME=qod-manager -f`,
+`CONTAINER_NAME=qod-worker`, `CONTAINER_NAME=qod-haproxy`; the units
+themselves with `journalctl -u quack-on-demand` (preflight, database wait,
+image pull), `-u qod-worker`, `-u qod-haproxy`.
+
+**Teardown:** the managed PostgreSQL cluster has deletion protection on by
+default (`db_deletion_protection = true`): set it to `false`, `terraform
+apply`, then `terraform destroy`.
+
+## Status
+
+`terraform validate` and `terraform test` (11 runs against mock providers:
+fleet shape, listeners, private mode, size guards, input guards) pass, and
+the cloud-init renders for a manager VM and a worker-only VM pass `bash -n`
+and shellcheck. No real `terraform apply` has been run. Unverified until one:
+Octavia `allowed_cidrs` on OVH, the floating IP on the load balancer VIP
+through the Public Cloud Gateway's router, the `db1-15` flavor on the
+`essential` plan, the HA failover of the managers in fleet mode, and the
+`/health` path the health checks use.

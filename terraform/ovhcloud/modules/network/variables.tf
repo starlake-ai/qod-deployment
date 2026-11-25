@@ -29,3 +29,21 @@ variable "gateway_model" {
   type        = string
   default     = "s"
 }
+
+variable "vlan_id" {
+  description = "vRack VLAN of the private network; two stacks in one project need different values"
+  type        = number
+  default     = 142
+}
+
+variable "dhcp_pool_start" {
+  description = "First DHCP-assigned address of the subnet; empty = the whole subnet"
+  type        = string
+  default     = ""
+}
+
+variable "dhcp_pool_end" {
+  description = "Last DHCP-assigned address of the subnet (with dhcp_pool_start)"
+  type        = string
+  default     = ""
+}

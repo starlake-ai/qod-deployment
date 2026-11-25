@@ -40,6 +40,16 @@ resource "google_sql_database_instance" "pg" {
     backup_configuration {
       enabled = true
     }
+
+    # Optional explicit connection ceiling (the fleet sets it: every node holds
+    # its own catalog connections). null keeps Cloud SQL's memory-based default.
+    dynamic "database_flags" {
+      for_each = var.max_connections == null ? [] : [var.max_connections]
+      content {
+        name  = "max_connections"
+        value = tostring(database_flags.value)
+      }
+    }
   }
 }
 

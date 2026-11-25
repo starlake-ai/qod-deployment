@@ -22,9 +22,9 @@ reference architecture is the deliverable that makes such a partnership
 concrete. End users who want to run QoD durably in their own OVHcloud
 account are the secondary audience, and this same stack is what they use.
 
-Layout: [`single-node/`](single-node/) is the stack (run Terraform there),
-[`modules/`](modules/) holds its provider modules (network, postgres, s3,
-security, instance, volume), reusable by a later OVH stack.
+Layout: [`single-node/`](single-node/) is the single-VM stack described
+here, [`fleet/`](fleet/) a multi-VM fleet (2+ managers, N workers, behind a
+load balancer), and [`modules/`](modules/) the provider modules both use.
 
 ## Architecture
 

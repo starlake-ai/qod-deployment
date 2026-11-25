@@ -1,0 +1,149 @@
+# quack-on-demand on AWS: fleet deployment
+
+A QoD fleet on EC2: `worker_count` VMs that each run a QoD fleet worker (one
+Quack node), and `manager_count` QoD managers (at least 2) running active-active
+on the first VMs, behind one Network Load Balancer. The catalog lives in RDS
+PostgreSQL 16, the DuckLake data in a dedicated S3 bucket. Everything runs as
+the pinned `starlakeai/quack-on-demand` Docker image under systemd, on the host
+network. The VMs have no public IPs.
+
+Modules: [`../modules/`](../modules/) (`network`, `rds`, `s3`, plus the
+fleet-only `fleet-security`, `fleet-nlb`, `fleet-vm`).
+
+## Topology
+
+```
+          clients (flightsql_allowed_cidrs)      operator (operator_cidr)
+                 |  31338 FlightSQL, 9494 quack:     |  22 SSH (to manager 0)
+                 v                                   v
+        +--------------------------------------------------+
+        | Network Load Balancer (public, or internal when   |
+        | network_mode = "private"); health: GET /health     |
+        +--------------------------------------------------+
+                 |                 |
+   private subnets (2 AZs), NAT gateway for egress, S3 gateway endpoint
+   +----------------------+ +----------------------+ +------------------+
+   | VM 0  10.42.2.10     | | VM 1  10.42.3.11     | | VM 2  10.42.2.12 |
+   | qod-manager          | | qod-manager          | |                  |
+   | qod-worker  (node)   | | qod-worker  (node)   | | qod-worker (node)|
+   | qod-haproxy          | | qod-haproxy          | | qod-haproxy      |
+   +----------------------+ +----------------------+ +------------------+
+                 |                 |                     |
+         RDS PostgreSQL 16 (private)          S3 bucket (DuckLake data)
+```
+
+- **Managers** run in fleet runtime with HA on (`QOD_RUNTIME_TYPE=fleet`,
+  `QOD_HA_ENABLED=true`). They share the control plane in PostgreSQL and elect
+  a leader there; any manager serves any client. Each one is called back by
+  the nodes on its own private address (`QOD_INTERNAL_URL=http://<vm ip>:20901`).
+- **Workers** run `qod fleet join` (the image's `worker` role) and host one
+  node each. They hold no database or storage credentials: the manager sends
+  them with each assignment. Joins are approved only from the private subnets.
+- **HAProxy** on every VM (`127.0.0.1:20990`) health-checks every manager's
+  `GET /health` and forwards the worker's heartbeats to a live one, so losing a
+  manager never strands a worker.
+- **VM addresses are fixed**: VM `i` is host `10 + i` of private subnet `i % 2`,
+  so every VM's cloud-init already knows every manager.
+
+## Variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `worker_count` | `3` | Fleet VMs; every one runs a worker |
+| `manager_count` | `2` | Managers, on VMs `0 .. manager_count-1`; at least 2, at most `worker_count` |
+| `instance_type` | `m6i.xlarge` | Size of every VM (4 vCPU, 16 GiB) |
+| `network_mode` | `public` | `public`: internet-facing NLB. `private`: internal NLB. VMs are private either way |
+| `operator_cidr` | (required) | SSH (NLB port 22 to manager 0) and, with `rest_ui_public`, REST/UI |
+| `flightsql_allowed_cidrs` | `[]` | Who reaches 31338 and 9494. Empty: nobody |
+| `rest_ui_public` | `false` | Add a 20900 listener open to `operator_cidr` |
+| `db_instance_class` | `db.t3.medium` | RDS size; about 400 connections |
+| `qod_version` | `0.14.2` | Image tag on every VM; exact versions only |
+| `haproxy_image` | `haproxy:3.0.31` | Heartbeat proxy image; exact versions only |
+| `duckdb_memory_fraction` | `0.5` | Node `memory_limit` as a fraction of VM RAM |
+| `admin_password` | (required) | 12+ characters, never a default |
+| `tls_mode` | `self-signed` | Or `provided` with `tls_cert_pem` / `tls_key_pem` (same cert on every manager) |
+
+## Usage
+
+AWS credentials come from the usual chain (environment, SSO profile via
+`aws_profile`, ...).
+
+```bash
+cd terraform/aws/fleet
+cp terraform.tfvars.example terraform.tfvars   # operator_cidr, ssh_public_key, admin_password, flightsql_allowed_cidrs
+terraform init
+terraform apply
+```
+
+RDS is the long pole. Then wait for every VM, through manager 0:
+
+```bash
+LB=$(terraform output -raw lb_address)
+ssh ubuntu@"$LB" 'sudo cloud-init status --wait && systemctl is-active quack-on-demand qod-worker qod-haproxy'
+for ip in $(terraform output -json worker_ips | jq -r '.[]'); do
+  ssh -J ubuntu@"$LB" ubuntu@"$ip" 'sudo cloud-init status --wait; systemctl is-active qod-worker qod-haproxy'
+done
+```
+
+In `network_mode = "private"` the NLB is internal: run the same commands from a
+host inside the VPC or reached through a VPN or peering.
+
+Check the fleet through the REST API (the tunnel goes to manager 0):
+
+```bash
+ssh -f -N -L 20900:localhost:20900 ubuntu@"$LB"
+API_KEY=$(ssh ubuntu@"$LB" sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env | cut -d= -f2)
+QOD_MANAGER_URL=http://localhost:20900 QOD_API_KEY=$API_KEY uvx qod@0.14.2 fleet list
+```
+
+Every worker should be listed as reachable. Clients connect to
+`terraform output -raw flightsql_endpoint` (TLS; self-signed unless
+`tls_mode = "provided"`) or `terraform output -raw duckdb_endpoint`.
+
+**Secrets** are never Terraform outputs. Read them on a manager VM:
+`sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env` (likewise
+`QOD_ADMIN_PASSWORD`, `QOD_S3_*`, `QOD_PG_PASSWORD`, `QOD_FLEET_JOIN_TOKEN`).
+Worker-only VMs hold only the join token.
+
+## Scaling
+
+Raise `worker_count` and apply: the new VMs boot, join through their HAProxy
+and get nodes. Lowering it destroys the highest-numbered VMs without draining
+them first: the nodes they hosted are reassigned after the fleet's heartbeat
+timeout, and the sessions on them fail. Changing `manager_count` changes every
+VM's HAProxy backend list, so every VM is replaced: plan it as a full restart.
+
+## Upgrade
+
+Rolling, one VM at a time, managers one after the other so at least one stays
+up: on each VM set `QOD_VERSION=<new>` in `/etc/qod/worker.env` and, on
+managers, in `/etc/quack-on-demand.env`, then
+`sudo systemctl restart qod-worker` (and `quack-on-demand` on managers). The
+units pull the new tag once. Set the same `qod_version` in `terraform.tfvars`
+too: a later replacement runs whatever tag Terraform renders into user-data,
+and changing `qod_version` there replaces every VM at once.
+
+## Logs
+
+`sudo journalctl CONTAINER_NAME=qod-manager -f`, `CONTAINER_NAME=qod-worker`,
+`CONTAINER_NAME=qod-haproxy` for the containers; `sudo journalctl -u
+quack-on-demand` (or `-u qod-worker`) for the units themselves (preflight,
+database wait, image pull).
+
+## Teardown
+
+```bash
+aws s3 rm "s3://$(terraform output -raw ducklake_bucket)" --recursive   # the bucket is not force_destroy
+terraform destroy
+```
+
+RDS drops with no final snapshot by default (`db_skip_final_snapshot = true`).
+
+## Status
+
+`terraform validate` and `terraform test` (9 runs against mock providers:
+topology, network modes, listeners, guards) pass, and the cloud-init renders
+for manager and worker-only VMs pass `bash -n` and shellcheck. No real
+`terraform apply` has been run: the NLB health checks against `/health`, the
+fleet joins through HAProxy, HA failover between the managers and the IMDS
+lockdown on Ubuntu 24.04 are only proven by one.

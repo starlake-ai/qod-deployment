@@ -1,0 +1,27 @@
+# --- Required -------------------------------------------------------------------
+
+# Your workstation: SSH through the NLB (port 22 -> manager 0)
+operator_cidr = "203.0.113.4/32"
+
+ssh_public_key = "ssh-ed25519 AAAA... you@host"
+
+# Manager admin password. >= 12 chars, never "admin".
+admin_password = "change-me-to-a-real-passphrase"
+
+# Who may reach FlightSQL (31338) and DuckDB quack: (9494). Empty list = nobody.
+flightsql_allowed_cidrs = ["203.0.113.4/32"]
+
+# --- Topology -------------------------------------------------------------------
+
+# worker_count  = 3   # fleet VMs, each runs a worker (one node)
+# manager_count = 2   # managers on the first VMs; >= 2 and <= worker_count
+# instance_type = "m6i.xlarge"
+
+# --- Common overrides -----------------------------------------------------------
+
+# region         = "eu-west-3"
+# aws_profile    = "my-profile"
+# network_mode   = "public"   # or "private": internal NLB
+# rest_ui_public = false      # true: NLB port 20900 open to operator_cidr
+# qod_version    = "0.14.2"   # exact versions only
+# db_instance_class = "db.t3.medium"
