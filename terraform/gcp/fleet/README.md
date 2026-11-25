@@ -92,19 +92,39 @@ terraform output -raw flightsql_endpoint   # <lb>:31338, TLS (self-signed unless
 terraform output -raw duckdb_endpoint      # ATTACH 'quack:<lb>:9494'
 ```
 
-Check the fleet through a REST tunnel to manager 0:
+On manager 0 (`$(terraform output -raw ssh_manager0)` opens a shell there),
+sign in once inside the manager container, then list the fleet servers:
 
 ```bash
-$(terraform output -raw ssh_manager0) -- -N -L 20900:localhost:20900 &
-QOD_MANAGER_URL=http://localhost:20900 QOD_API_KEY=<key> uvx qod@0.14.2 fleet list
+sudo docker exec -it qod-manager qod login --url http://127.0.0.1:20900   # user admin, password = admin_password
+sudo docker exec qod-manager qod fleet servers
 ```
 
 Every VM should be listed and reachable. In `network_mode = "private"` the
 load balancer address is internal: reach it from the VPC, a VPN or peering.
 
+**First use.** QoD 0.14 has no static API key (a `QOD_API_KEY` is ignored):
+sign in as `admin` with your `admin_password`, and give scripts a personal
+access token (`qod auth pat create`). A fresh install has no tenant, and
+FlightSQL refuses queries until a tenant, a database and a pool exist. Create
+them with the `qod` CLI shipped in the manager container, on manager 0:
+
+```bash
+sudo docker exec -it qod-manager qod login --url http://127.0.0.1:20900          # user admin
+sudo docker exec -it qod-manager qod tenant create acme --display-name Acme
+sudo docker exec -it qod-manager qod database create --tenant acme --name lake   # database acme_lake
+sudo docker exec -it qod-manager qod pool create --tenant acme --db acme_lake --pool bi --size 1 --dual 1
+```
+
+Then connect a FlightSQL client with the `tenant` (`acme`) and `pool` (`bi`)
+headers, or `qod login --url <REST URL>` and
+`qod sql --tenant acme --pool bi --superuser "SELECT 42"` from your workstation
+(`qod sql` takes the FlightSQL host from the login URL: tunnel 31338 too when
+REST goes through a tunnel).
+
 **Secrets** are never Terraform outputs. Read them on a manager:
-`sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env` (likewise
-`QOD_ADMIN_PASSWORD`, `QOD_S3_*` for the HMAC key, `QOD_PG_PASSWORD`; the
+`sudo cat /etc/quack-on-demand.env` (`QOD_ADMIN_PASSWORD`, `QOD_S3_*` for
+the HMAC key, `QOD_PG_PASSWORD`; the
 join token is in `/etc/qod/worker.env` on every VM). The same secrets travel
 in each manager VM's `user-data` metadata, which anyone who can read the
 instance in this project (for example `roles/viewer`) can see; on the VM
@@ -118,9 +138,9 @@ list, so every VM is replaced: plan it as a maintenance window.
 
 **Upgrade in place** (no rebuild), one VM at a time, managers one at a time:
 set `QOD_VERSION=<new>` in `/etc/qod/worker.env` (every VM) and
-`/etc/quack-on-demand.env` (managers), then
-`sudo systemctl restart quack-on-demand qod-worker`; the units pull the new
-image tag once. Set the same `qod_version` in `terraform.tfvars` too: a later
+`/etc/quack-on-demand.env` (managers), then `sudo systemctl restart qod-worker`
+(and `quack-on-demand` on managers; worker-only VMs have no manager unit); the
+units pull the new image tag once. Set the same `qod_version` in `terraform.tfvars` too: a later
 rebuild runs whatever tag Terraform renders into cloud-init, and changing
 `qod_version` there replaces every VM.
 

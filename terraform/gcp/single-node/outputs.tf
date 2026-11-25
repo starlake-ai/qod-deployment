@@ -61,6 +61,6 @@ output "data_disk_id" {
   value       = local.data_volume ? module.disk[0].id : null
 }
 
-# Deliberately NO admin_password / api_key / HMAC / database password outputs
+# Deliberately NO admin_password / HMAC / database password outputs
 # (SR-6, AC-8). Read them on the host instead:
-#   ssh ubuntu@<ip> sudo grep QOD_API_KEY /etc/quack-on-demand.env
+#   ssh ubuntu@<ip> sudo cat /etc/quack-on-demand.env

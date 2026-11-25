@@ -5,3 +5,8 @@ output "ec2_sg_id" {
 output "rds_sg_id" {
   value = aws_security_group.rds.id
 }
+
+output "ingress_rules" {
+  description = "Ingress rules of the manager SG (for tests and review)"
+  value       = aws_security_group.ec2.ingress
+}

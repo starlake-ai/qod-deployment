@@ -64,6 +64,6 @@ output "instance_id" {
   value = module.instance.instance_id
 }
 
-# Deliberately NO admin_password / api_key / S3 credential / local PG
+# Deliberately NO admin_password / S3 credential / local PG
 # password outputs (SR-6, AC-8). Read them on the host instead:
-#   ssh ubuntu@<ip> sudo grep QOD_API_KEY /etc/quack-on-demand.env
+#   ssh ubuntu@<ip> sudo cat /etc/quack-on-demand.env

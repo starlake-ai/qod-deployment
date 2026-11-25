@@ -59,6 +59,6 @@ output "s3_endpoint" {
   value = module.s3.endpoint
 }
 
-# Deliberately NO admin_password / api_key / join token / S3 credential
+# Deliberately NO admin_password / join token / S3 credential
 # outputs (SR-6). Read them on a manager:
-#   sudo grep QOD_API_KEY /etc/quack-on-demand.env
+#   sudo cat /etc/quack-on-demand.env

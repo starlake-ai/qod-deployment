@@ -66,11 +66,6 @@ module "s3" {
   name   = local.name
 }
 
-resource "random_password" "api_key" {
-  length  = 40
-  special = false
-}
-
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -101,7 +96,6 @@ locals {
     s3_bucket                    = module.s3.bucket
     s3_access_key_id             = module.s3.access_key_id
     s3_secret_access_key         = module.s3.secret_access_key
-    api_key                      = random_password.api_key.result
     session_jwt_secret           = random_password.jwt_secret.result
     join_token                   = random_password.join_token.result
     admin_username               = var.admin_username

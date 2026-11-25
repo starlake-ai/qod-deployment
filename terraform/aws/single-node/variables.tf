@@ -17,8 +17,20 @@ variable "name_prefix" {
 }
 
 variable "operator_cidr" {
-  description = "CIDR allowed to reach SSH (22) in network_mode = \"public\". Set to your.ip/32."
+  description = "CIDR allowed to reach SSH (22) and, when rest_ui_public is true, the REST/UI port (20900) in network_mode = \"public\". Set to your.ip/32."
   type        = string
+}
+
+variable "flightsql_allowed_cidrs" {
+  description = "CIDRs allowed to reach the FlightSQL port (31338) in network_mode = \"public\". EMPTY by default: nobody can connect until you add your own ranges."
+  type        = list(string)
+  default     = []
+}
+
+variable "rest_ui_public" {
+  description = "Open the REST/UI port (20900) to operator_cidr in network_mode = \"public\". false (default) keeps the management surface reachable only through an SSH tunnel."
+  type        = bool
+  default     = false
 }
 
 variable "vpc_cidr" {
@@ -57,10 +69,14 @@ variable "admin_username" {
 }
 
 variable "admin_password" {
-  description = "Manager admin (UI/API) password. Leave empty to auto-generate a random one."
+  description = "Manager admin (UI/API) password. NO DEFAULT; the host refuses to boot QoD with a default-like value."
   type        = string
-  default     = "admin"
   sensitive   = true
+
+  validation {
+    condition     = length(var.admin_password) >= 12 && !contains(["admin", "password", "changeme", "qod"], lower(var.admin_password)) && !can(regex("[\\r\\n]", var.admin_password))
+    error_message = "admin_password must be at least 12 characters, must not be a default-like value, and must not contain a newline (it would corrupt /etc/quack-on-demand.env)."
+  }
 }
 
 variable "db_allocated_storage" {
@@ -82,9 +98,9 @@ variable "qod_image" {
 }
 
 variable "qod_version" {
-  description = "Tag of qod_image to run: an exact release (e.g. \"0.6.1\") or \"latest\" (the newest release, resolved once at first pull)"
+  description = "Tag of qod_image to run: an exact release (e.g. \"0.14.2\") or \"latest\" (the newest release, resolved once at first pull). Changing it replaces the instance."
   type        = string
-  default     = "latest"
+  default     = "0.14.2"
 
   validation {
     condition     = var.qod_version == "latest" || can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.qod_version))
@@ -149,7 +165,7 @@ variable "postgres_mode" {
 }
 
 variable "network_mode" {
-  description = "\"public\" (default): public subnet + Elastic IP; SSH from operator_cidr, REST/UI and FlightSQL from anywhere. \"private\": private subnet, no public IP, egress through a NAT gateway (~USD 35/month + per-GB); SSH, REST/UI and FlightSQL open to the VPC CIDR plus private_access_cidrs only."
+  description = "\"public\" (default): public subnet + Elastic IP; SSH from operator_cidr, FlightSQL from flightsql_allowed_cidrs, REST/UI from operator_cidr only when rest_ui_public. \"private\": private subnet, no public IP, egress through a NAT gateway (~USD 35/month + per-GB); SSH, REST/UI and FlightSQL open to the VPC CIDR plus private_access_cidrs only."
   type        = string
   default     = "public"
   validation {

@@ -1,9 +1,11 @@
 locals {
-  # Public: SSH from the operator, REST/UI + FlightSQL from anywhere (the
-  # original single-node posture). Private: everything from the private
-  # ranges only (the VPC plus any VPN/peering CIDRs).
-  ssh_cidrs = var.public_ingress ? [var.operator_cidr] : var.private_ingress_cidrs
-  app_cidrs = var.public_ingress ? ["0.0.0.0/0"] : var.private_ingress_cidrs
+  # Public: SSH from the operator, FlightSQL from flightsql_allowed_cidrs
+  # (empty by default) and REST/UI from the operator only when rest_ui_public.
+  # Private: everything from the private ranges only (the VPC plus any
+  # VPN/peering CIDRs).
+  ssh_cidrs       = var.public_ingress ? [var.operator_cidr] : var.private_ingress_cidrs
+  rest_cidrs      = var.public_ingress ? (var.rest_ui_public ? [var.operator_cidr] : []) : var.private_ingress_cidrs
+  flightsql_cidrs = var.public_ingress ? var.flightsql_allowed_cidrs : var.private_ingress_cidrs
 }
 
 resource "aws_security_group" "ec2" {
@@ -19,20 +21,27 @@ resource "aws_security_group" "ec2" {
     cidr_blocks = local.ssh_cidrs
   }
 
-  ingress {
-    description = "REST + UI"
-    from_port   = 20900
-    to_port     = 20900
-    protocol    = "tcp"
-    cidr_blocks = local.app_cidrs
+  # No rule when its list is empty: the port is then closed to everyone.
+  dynamic "ingress" {
+    for_each = length(local.rest_cidrs) > 0 ? [local.rest_cidrs] : []
+    content {
+      description = "REST + UI"
+      from_port   = 20900
+      to_port     = 20900
+      protocol    = "tcp"
+      cidr_blocks = ingress.value
+    }
   }
 
-  ingress {
-    description = "FlightSQL edge (gRPC/TLS)"
-    from_port   = 31338
-    to_port     = 31338
-    protocol    = "tcp"
-    cidr_blocks = local.app_cidrs
+  dynamic "ingress" {
+    for_each = length(local.flightsql_cidrs) > 0 ? [local.flightsql_cidrs] : []
+    content {
+      description = "FlightSQL edge (gRPC/TLS)"
+      from_port   = 31338
+      to_port     = 31338
+      protocol    = "tcp"
+      cidr_blocks = ingress.value
+    }
   }
 
   egress {

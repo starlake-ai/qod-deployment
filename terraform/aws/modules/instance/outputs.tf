@@ -10,3 +10,8 @@ output "private_ip" {
 output "instance_id" {
   value = aws_instance.manager.id
 }
+
+output "metadata_http_tokens" {
+  description = "IMDS token mode (\"required\" = IMDSv2 only)"
+  value       = aws_instance.manager.metadata_options[0].http_tokens
+}

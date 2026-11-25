@@ -85,11 +85,6 @@ module "storage" {
   resource_group_name = azurerm_resource_group.this.name
 }
 
-resource "random_password" "api_key" {
-  length  = 40
-  special = false
-}
-
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -128,7 +123,6 @@ module "vms" {
     pg_password                  = module.postgres.password
     azure_connection_string      = module.storage.connection_string
     azure_container              = module.storage.container
-    api_key                      = random_password.api_key.result
     session_jwt_secret           = random_password.jwt_secret.result
     admin_username               = var.admin_username
     admin_password               = var.admin_password

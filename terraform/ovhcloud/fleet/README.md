@@ -88,16 +88,40 @@ ssh ubuntu@"$LB" 'sudo cloud-init status --wait'                   # manager 0
 for ip in $(terraform output -json worker_ips | jq -r '.[]'); do   # every VM
   ssh -J ubuntu@"$LB" ubuntu@"$ip" 'sudo cloud-init status --wait && systemctl is-active qod-haproxy qod-worker'
 done
-
-ssh -f -N -L 20900:localhost:20900 ubuntu@"$LB"                   # REST/UI of manager 0
-API_KEY=$(ssh ubuntu@"$LB" sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env | cut -d= -f2)
-QOD_MANAGER_URL=http://localhost:20900 QOD_API_KEY=$API_KEY uvx qod@0.14.2 fleet list
 ```
 
-`fleet list` shows every VM as a server with its liveness. Clients use
+On manager 0, sign in once inside the manager container, then list the fleet
+servers:
+
+```bash
+ssh -t ubuntu@"$LB"      # manager 0
+sudo docker exec -it qod-manager qod login --url http://127.0.0.1:20900   # user admin, password = admin_password
+sudo docker exec qod-manager qod fleet servers
+```
+
+`fleet servers` shows every VM as a server with its liveness. Clients use
 `terraform output -raw flightsql_endpoint` (TLS, self-signed by default: skip
 verification) or `duckdb_endpoint`. In private mode run all of this from a
 host that reaches the private network.
+
+**First use.** QoD 0.14 has no static API key (a `QOD_API_KEY` is ignored):
+sign in as `admin` with your `admin_password`, and give scripts a personal
+access token (`qod auth pat create`). A fresh install has no tenant, and
+FlightSQL refuses queries until a tenant, a database and a pool exist. Create
+them with the `qod` CLI shipped in the manager container, on manager 0:
+
+```bash
+sudo docker exec -it qod-manager qod login --url http://127.0.0.1:20900          # user admin
+sudo docker exec -it qod-manager qod tenant create acme --display-name Acme
+sudo docker exec -it qod-manager qod database create --tenant acme --name lake   # database acme_lake
+sudo docker exec -it qod-manager qod pool create --tenant acme --db acme_lake --pool bi --size 1 --dual 1
+```
+
+Then connect a FlightSQL client with the `tenant` (`acme`) and `pool` (`bi`)
+headers, or `qod login --url <REST URL>` and
+`qod sql --tenant acme --pool bi --superuser "SELECT 42"` from your workstation
+(`qod sql` takes the FlightSQL host from the login URL: tunnel 31338 too when
+REST goes through a tunnel).
 
 **Secrets** are never Terraform outputs. They live in
 `/etc/quack-on-demand.env` on the managers and the join token in
@@ -111,8 +135,9 @@ replaces all VMs.
 
 **Upgrade (rolling).** On each VM, managers one at a time first, then the
 workers: set `QOD_VERSION=<new>` in `/etc/quack-on-demand.env` (managers) and
-`/etc/qod/worker.env`, then `sudo systemctl restart quack-on-demand` and
-`sudo systemctl restart qod-worker`; each unit pulls the new tag once. Set
+`/etc/qod/worker.env`, then `sudo systemctl restart qod-worker` (and
+`sudo systemctl restart quack-on-demand` on managers; worker-only VMs have no
+manager unit); each unit pulls the new tag once. Set
 the same `qod_version` in `terraform.tfvars` too, or a later replacement
 brings back the old tag.
 

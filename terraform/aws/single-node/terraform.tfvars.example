@@ -1,14 +1,17 @@
 region        = "eu-west-3"
 operator_cidr = "203.0.113.10/32" # your.ip/32 — find it with: curl ifconfig.me
 ssh_public_key = "ssh-ed25519 AAAA... you@example.com"
+admin_password = "choose-a-long-one"  # required: 12+ characters, not a default-like value
+
+# flightsql_allowed_cidrs = ["203.0.113.10/32"]  # FlightSQL (31338) is closed until listed
+# rest_ui_public          = true                 # REST/UI (20900) to operator_cidr; default: SSH tunnel only
 
 # Optional overrides:
 # aws_profile       = "my-profile"
 # instance_type     = "t3.large"
 # db_instance_class = "db.t3.medium"
-# qod_version       = "latest"  # image tag: exact release ("0.6.1") or "latest"
+# qod_version       = "0.14.2"  # image tag: exact release or "latest"
 # admin_username    = "admin@localhost.local,admin"  # comma-separated for multiple
-# admin_password    = "choose-a-strong-one"          # empty = auto-generate; defaults to "admin"
 
 # --- Setup options -------------------------------------------------------------
 # ducklake_storage = "s3"       # "s3" (bucket) or "local" (persistent EBS volume at /srv/qod-data)

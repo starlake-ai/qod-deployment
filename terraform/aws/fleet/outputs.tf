@@ -63,5 +63,5 @@ output "ducklake_bucket" {
   value = module.s3.bucket
 }
 
-# Deliberately NO admin password, API key, join token or S3/RDS credential
-# outputs. Read them on a manager VM: sudo grep QOD_API_KEY /etc/quack-on-demand.env
+# Deliberately NO admin password, join token or S3/RDS credential
+# outputs. Read them on a manager VM: sudo cat /etc/quack-on-demand.env

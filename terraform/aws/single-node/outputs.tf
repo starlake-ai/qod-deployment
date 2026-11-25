@@ -53,14 +53,8 @@ output "data_volume_id" {
 }
 
 output "admin_password" {
-  description = "Admin password (custom if set, else generated)"
-  value       = local.admin_password
-  sensitive   = true
-}
-
-output "api_key" {
-  description = "Generated QOD_API_KEY"
-  value       = random_password.api_key.result
+  description = "The admin password from terraform.tfvars, echoed for scripts (the benchmark harness reads it)"
+  value       = var.admin_password
   sensitive   = true
 }
 

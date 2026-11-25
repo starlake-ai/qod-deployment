@@ -30,6 +30,15 @@ resource "aws_instance" "manager" {
   # instance to actually re-bootstrap (otherwise it's a no-op in-place update).
   user_data_replace_on_change = true
 
+  # IMDSv2 only, one hop. Containers run on the host network, so the hop
+  # limit does not keep them away from IMDS: cloud-init's nftables rule (TCP
+  # 80 to 169.254.169.254 from non-root) does.
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
   root_block_device {
     volume_size = 30
     volume_type = "gp3"
