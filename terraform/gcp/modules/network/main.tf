@@ -111,4 +111,8 @@ resource "google_service_networking_connection" "psa" {
   network                 = google_compute_network.vpc.id
   service                 = "servicenetworking.googleapis.com"
   reserved_peering_ranges = [google_compute_global_address.psa[0].name]
+  # ABANDON on destroy: right after Cloud SQL is deleted, Google still counts
+  # it as a producer and refuses to remove the peering for several minutes.
+  # The peering goes away with the VPC.
+  deletion_policy = "ABANDON"
 }

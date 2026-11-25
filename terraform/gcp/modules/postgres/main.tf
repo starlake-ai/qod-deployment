@@ -56,9 +56,12 @@ resource "google_sql_database_instance" "pg" {
 # The control-plane database QoD expects (QOD_PG_DBNAME=qod). Tenant
 # databases are created by QoD at runtime from the `postgres` database, which
 # Cloud SQL ships by default.
+# ABANDON on destroy: deleting the instance drops the database anyway, and a
+# DELETE fails while QoD still holds connections to it.
 resource "google_sql_database" "qod" {
-  name     = "qod"
-  instance = google_sql_database_instance.pg.name
+  name            = "qod"
+  instance        = google_sql_database_instance.pg.name
+  deletion_policy = "ABANDON"
 }
 
 # Users created through the Cloud SQL API are members of cloudsqlsuperuser,
@@ -68,8 +71,11 @@ resource "random_password" "qod" {
   special = false
 }
 
+# ABANDON on destroy: QoD's tenant databases are owned by this role, so a
+# DROP ROLE fails once one exists; deleting the instance removes the role.
 resource "google_sql_user" "qod" {
-  name     = "qod"
-  instance = google_sql_database_instance.pg.name
-  password = random_password.qod.result
+  name            = "qod"
+  instance        = google_sql_database_instance.pg.name
+  password        = random_password.qod.result
+  deletion_policy = "ABANDON"
 }
