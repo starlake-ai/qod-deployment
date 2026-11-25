@@ -6,15 +6,6 @@ terraform {
   }
 }
 
-# A metadata change (user-data included) is applied to a running instance in
-# place, and cloud-init does not run again on an instance that already booted.
-# Hashing each VM's rendered script into this resource and replacing that VM
-# when it changes keeps "changed user_data" meaning "fresh instance".
-resource "terraform_data" "user_data" {
-  count = length(var.ips)
-  input = sha256(var.user_data[count.index])
-}
-
 # Fleet VMs: internal IP only (fixed, so cloud-init can name the managers
 # before any VM exists), egress through Cloud NAT, no Google identity.
 resource "google_compute_instance" "vm" {
@@ -22,7 +13,7 @@ resource "google_compute_instance" "vm" {
   name         = "${var.name}-w${count.index}"
   zone         = var.zone
   machine_type = var.machine_type
-  tags         = [var.target_tag]
+  tags         = count.index < var.manager_count ? [var.target_tag, var.manager_tag] : [var.target_tag]
 
   boot_disk {
     initialize_params {
@@ -61,7 +52,12 @@ resource "google_compute_instance" "vm" {
     enable_integrity_monitoring = true
   }
 
+  # A fleet is upgraded one VM at a time (see the README), so an apply never
+  # touches a VM's script: a changed one (qod_version, manager_count, TLS
+  # material) reaches a VM only when that VM is replaced on purpose, with
+  # terraform apply -replace. An in-place metadata update would change
+  # nothing anyway: cloud-init runs on the first boot only.
   lifecycle {
-    replace_triggered_by = [terraform_data.user_data[count.index]]
+    ignore_changes = [metadata["user-data"]]
   }
 }

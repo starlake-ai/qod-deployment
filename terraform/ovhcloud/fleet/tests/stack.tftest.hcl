@@ -40,6 +40,11 @@ run "default_fleet" {
   command = plan
 
   assert {
+    condition     = length(tls_self_signed_cert.fleet) == 1
+    error_message = "self-signed mode must generate one certificate for every manager, so DuckDB can pin it"
+  }
+
+  assert {
     condition     = length(module.vms.names) == 3
     error_message = "default fleet has 3 VMs"
   }
@@ -57,6 +62,11 @@ run "default_fleet" {
   assert {
     condition     = length(module.lb.listener_ports) == 1 && module.lb.listener_ports["ssh"] == 22
     error_message = "with no client range only the SSH listener exists (FlightSQL closed by default)"
+  }
+
+  assert {
+    condition     = module.lb.ssh_members == { "10.43.0.10" = false, "10.43.0.11" = true }
+    error_message = "SSH goes to manager 0, with the other managers as backup members"
   }
 }
 

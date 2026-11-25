@@ -136,8 +136,12 @@ image pull). Local PostgreSQL runs as the `qod-postgres` unit
 **Rebuild:** `terraform apply -replace=module.instance.azurerm_linux_virtual_machine.qod`.
 The static public IP is kept; the data disk (local modes) is reattached as
 is. Nothing backs the data disk up: snapshot it yourself
-(`az snapshot create --source $(terraform output -raw data_disk_id) ...`) if
-you run a local mode.
+if you run a local mode:
+
+```bash
+az snapshot create --resource-group "$(terraform output -raw resource_group)" \
+  --name "qod-data-$(date +%Y%m%d)" --source "$(terraform output -raw data_disk_id)"
+```
 
 **Teardown:** `terraform destroy` removes the resource group content,
 including Flexible Server, the storage

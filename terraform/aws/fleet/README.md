@@ -61,7 +61,7 @@ fleet-only `fleet-security`, `fleet-nlb`, `fleet-vm`).
 | `haproxy_image` | `haproxy:3.0.31` | Heartbeat proxy image; exact versions only |
 | `duckdb_memory_fraction` | `0.5` | Node `memory_limit` as a fraction of VM RAM |
 | `admin_password` | (required) | 12+ characters, never a default |
-| `tls_mode` | `self-signed` | Or `provided` with `tls_cert_pem` / `tls_key_pem` (same cert on every manager) |
+| `tls_mode` | `self-signed` | One Terraform-generated certificate on every manager; or `provided` with `tls_cert_pem` / `tls_key_pem` |
 
 ## Usage
 
@@ -101,6 +101,26 @@ Every worker should be listed as reachable. Clients connect to
 `terraform output -raw flightsql_endpoint` (TLS; self-signed unless
 `tls_mode = "provided"`) or `terraform output -raw duckdb_endpoint`.
 
+**DuckDB** (`quack:` on 9494) speaks TLS with the managers' certificate, and
+DuckDB verifies it, so a self-signed one (the default) must be pinned. With
+`tls_mode = "self-signed"` Terraform generates one certificate for every
+manager, so a single fingerprint fits whichever manager the load balancer
+picks:
+
+```bash
+terraform output -raw tls_cert_pem | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2
+```
+
+```sql
+ATTACH 'quack:<lb address>' AS qod (TYPE quack,
+  TOKEN 'tenant=acme&pool=bi&user=admin&password=<password>&superuser=true',
+  SSL_FINGERPRINT '<fingerprint>');
+```
+
+A certificate from `tls_mode = "provided"` that names the load balancer
+address verifies without a pin. The token takes a user and password;
+personal access tokens are not accepted on this wire.
+
 **First use.** QoD 0.14 has no static API key (a `QOD_API_KEY` is ignored):
 sign in as `admin` with your `admin_password`, and give scripts a personal
 access token (`qod auth pat create`). A fresh install has no tenant, and
@@ -125,23 +145,42 @@ REST goes through a tunnel).
 `QOD_PG_PASSWORD`, `QOD_FLEET_JOIN_TOKEN`).
 Worker-only VMs hold only the join token.
 
+**Inside the fleet** traffic is plain HTTP: heartbeats (which carry the join
+token), node assignments (which carry the PostgreSQL and storage credentials)
+and the managers' calls to the nodes. QoD's fleet mode works that way and
+needs a private network between managers and servers. Here the fleet ports
+are open only to the VPC: keep other machines off it.
+
 ## Scaling
 
-Raise `worker_count` and apply: the new VMs boot, join through their HAProxy
-and get nodes. Lowering it destroys the highest-numbered VMs without draining
-them first: the nodes they hosted are reassigned after the fleet's heartbeat
-timeout, and the sessions on them fail. Changing `manager_count` changes every
-VM's HAProxy backend list, so every VM is replaced: plan it as a full restart.
+Raise `worker_count` and apply: the new VMs boot and join. Lowering it destroys
+the highest-numbered VMs without draining them first: the nodes they hosted are
+reassigned after the fleet's heartbeat timeout, and the sessions on them fail.
+`manager_count`, like everything else rendered into the VMs' scripts, reaches a
+VM only when that VM is replaced (see Upgrade): after changing it, rebuild the
+VMs whose role changed, then the others one at a time so their heartbeat
+proxies list the new managers. Until it is rebuilt, a VM that stopped being a
+manager still runs one and holds its secrets.
 
 ## Upgrade
 
-Rolling, one VM at a time, managers one after the other so at least one stays
-up: on each VM set `QOD_VERSION=<new>` in `/etc/qod/worker.env` and, on
-managers, in `/etc/quack-on-demand.env`, then
-`sudo systemctl restart qod-worker` (and `quack-on-demand` on managers). The
-units pull the new tag once. Set the same `qod_version` in `terraform.tfvars`
-too: a later replacement runs whatever tag Terraform renders into user-data,
-and changing `qod_version` there replaces every VM at once.
+Set the new `qod_version` in `terraform.tfvars` and
+apply: nothing restarts, because an apply never replaces a fleet VM for a
+changed script (the VMs ignore it). Then roll the VMs one at a time, managers
+first, so at least one manager stays up. Drain each VM's server first
+(`qod fleet drain <name>`) so its node moves before the VM goes, and undrain it
+(`qod fleet undrain <name>`) once `qod fleet servers` shows it back. Per VM,
+either:
+
+- rebuild it: `terraform apply -replace='module.vms.aws_instance.vm[<i>]'`, a
+  fresh VM with the new script and the newest Ubuntu image; or
+- upgrade in place: set `QOD_VERSION=<new>` in `/etc/qod/worker.env` (every VM)
+  and `/etc/quack-on-demand.env` (managers), then `sudo systemctl restart
+  qod-worker` (and `quack-on-demand` on managers; worker-only VMs have no
+  manager unit). Each unit pulls the new tag once.
+
+Either way `terraform.tfvars` and the VMs agree, so a later rebuild keeps the
+version.
 
 ## Logs
 

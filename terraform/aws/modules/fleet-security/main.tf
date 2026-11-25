@@ -12,6 +12,12 @@
 
 locals {
   intra_ports = toset(["22", "9494", "20900", "20901", "21900", "31338"])
+
+  # The intra rules already open every port above to the VPC CIDR. A client or
+  # operator range equal to it would be the same rule twice, which AWS refuses
+  # (InvalidPermission.Duplicate): leave those out.
+  client_cidrs      = toset([for c in var.flightsql_allowed_cidrs : c if c != var.vpc_cidr])
+  operator_is_inner = var.operator_cidr == var.vpc_cidr
 }
 
 resource "aws_security_group" "vm" {
@@ -39,6 +45,7 @@ resource "aws_vpc_security_group_ingress_rule" "intra" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ssh_operator" {
+  count             = local.operator_is_inner ? 0 : 1
   security_group_id = aws_security_group.vm.id
   ip_protocol       = "tcp"
   from_port         = 22
@@ -48,7 +55,7 @@ resource "aws_vpc_security_group_ingress_rule" "ssh_operator" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "rest_ui" {
-  count             = var.rest_ui_public ? 1 : 0
+  count             = var.rest_ui_public && !local.operator_is_inner ? 1 : 0
   security_group_id = aws_security_group.vm.id
   ip_protocol       = "tcp"
   from_port         = 20900
@@ -58,7 +65,7 @@ resource "aws_vpc_security_group_ingress_rule" "rest_ui" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "flightsql" {
-  for_each          = toset(var.flightsql_allowed_cidrs)
+  for_each          = local.client_cidrs
   security_group_id = aws_security_group.vm.id
   ip_protocol       = "tcp"
   from_port         = 31338
@@ -68,13 +75,18 @@ resource "aws_vpc_security_group_ingress_rule" "flightsql" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "quack" {
-  for_each          = toset(var.flightsql_allowed_cidrs)
+  for_each          = local.client_cidrs
   security_group_id = aws_security_group.vm.id
   ip_protocol       = "tcp"
   from_port         = 9494
   to_port           = 9494
   cidr_ipv4         = each.value
   description       = "DuckDB quack: clients"
+}
+
+moved {
+  from = aws_vpc_security_group_ingress_rule.ssh_operator
+  to   = aws_vpc_security_group_ingress_rule.ssh_operator[0]
 }
 
 resource "aws_security_group" "rds" {

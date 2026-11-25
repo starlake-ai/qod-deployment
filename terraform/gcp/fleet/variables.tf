@@ -219,7 +219,7 @@ variable "admin_password" {
 }
 
 variable "tls_mode" {
-  description = "FlightSQL edge certificate source (SR-2): \"self-signed\" lets each manager generate its own cert at boot (clients must skip verification; evaluation posture), \"provided\" installs tls_cert_pem/tls_key_pem on every manager (production posture; the cert should name the load balancer address)."
+  description = "Manager certificate (FlightSQL and quack:): \"self-signed\" (default: one certificate Terraform generates for every manager; clients skip verification or pin its fingerprint) or \"provided\" (tls_cert_pem/tls_key_pem installed on every manager; it should name the load balancer address)."
   type        = string
   default     = "self-signed"
 
