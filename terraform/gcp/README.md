@@ -18,7 +18,9 @@ Three setup options shape the stack (defaults first):
 Layout: [`single-node/`](single-node/) is the stack (run Terraform there),
 [`modules/`](modules/) holds its modules (network, postgres, storage,
 instance, disk). For several VMs with at least two active-active managers
-behind a load balancer, see [`fleet/`](fleet/).
+behind a load balancer, see [`fleet/`](fleet/). To run QoD as a Cloud Run
+service instead of a VM (no SSH, one HTTPS URL for REST, FlightSQL and DuckDB
+Quack), see [`cloud-run/`](cloud-run/).
 
 ## Architecture
 

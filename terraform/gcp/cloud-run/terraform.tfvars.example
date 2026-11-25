@@ -1,0 +1,14 @@
+project        = "my-gcp-project"
+region         = "europe-west1"
+admin_password = "change-me-to-a-real-passphrase" # required: 12+ characters; the service URL is public with ingress = "all"
+
+# Optional overrides (defaults shown):
+# name_prefix     = "qod"            # also the Cloud Run service name
+# bucket_name     = ""               # exact GCS bucket name; empty generates <name_prefix>-ducklake-<8 hex>
+# qod_version     = "0.14.2"
+# ingress         = "all"            # "internal" or "internal-and-cloud-load-balancing"
+# cpu             = 4                # 1, 2, 4 or 6; the HAProxy sidecar adds 1
+# memory_gib      = 16               # 2 to 31
+# scratch_disk_gb = 10               # DuckDB spill; above 10 needs a Cloud Run quota increase
+# db_tier         = "db-custom-1-3840"
+# db_deletion_protection = true      # set false, apply, then destroy
