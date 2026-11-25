@@ -128,7 +128,11 @@ sessions on the old revision are cut. Deploy changes in a quiet window.
 **Teardown:** Cloud SQL has deletion protection on by default: set
 `db_deletion_protection = false` and apply first. The bucket is not
 force-destroyed: empty it (`gcloud storage rm -r gs://<bucket>/**`), then
-`terraform destroy`.
+`terraform destroy`. The destroy removes everything that bills, then usually stops at
+the subnet ("already being used by ... serverless-ipv4-cloudrun-..."):
+Cloud Run releases its Direct VPC egress addresses some time after the
+service is deleted. The VPC and subnet cost nothing; run `terraform destroy`
+again later to remove them.
 
 ## Status
 
