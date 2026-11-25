@@ -2,12 +2,16 @@
 **/.terraform/*
 *.tfstate
 *.tfstate.*
-tfplan
+# Saved plans embed sensitive values in plain text, whatever their name.
+tfplan*
 *.tfplan
 crash.log
 crash.*.log
+# tfvars and any copy of them (backups, variants); only *.example files are tracked.
 *.tfvars
+*.tfvars.*
 !*.tfvars.example
+!*.tfvars.*.example
 override.tf
 override.tf.json
 *_override.tf
