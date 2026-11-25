@@ -194,7 +194,6 @@ QOD_S3_URL_STYLE=path
 QOD_S3_USE_SSL=true
 QOD_S3_ACCESS_KEY_ID=${hmac_access_id}
 QOD_S3_SECRET_ACCESS_KEY=${hmac_secret}
-QOD_API_KEY=${api_key}
 QOD_SESSION_JWT_SECRET=${session_jwt_secret}
 QOD_ADMIN_USERNAME=${admin_username}
 QOD_ADMIN_PASSWORD=${admin_password}
@@ -236,8 +235,6 @@ esac
 PW="$${QOD_ADMIN_PASSWORD:-}"
 [ "$${#PW}" -ge 12 ] || fail "QOD_ADMIN_PASSWORD is shorter than 12 characters"
 [ -n "$${QOD_PG_PASSWORD:-}" ] || fail "QOD_PG_PASSWORD is empty"
-API_KEY="$${QOD_API_KEY:-}"
-[ "$${#API_KEY}" -ge 20 ] || fail "QOD_API_KEY is missing or too short"
 JWT="$${QOD_SESSION_JWT_SECRET:-}"
 [ "$${#JWT}" -ge 32 ] || fail "QOD_SESSION_JWT_SECRET is missing or shorter than 32 chars"
 TOKEN="$${QOD_FLEET_JOIN_TOKEN:-}"

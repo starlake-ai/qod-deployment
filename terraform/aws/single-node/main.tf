@@ -1,7 +1,5 @@
 locals {
   name = var.name_prefix
-  # Use the operator-supplied admin password if set, else the generated one.
-  admin_password = var.admin_password != "" ? var.admin_password : random_password.admin.result
 
   managed_pg = var.postgres_mode == "managed"
   use_s3     = var.ducklake_storage == "s3"
@@ -23,12 +21,14 @@ module "network" {
 }
 
 module "security" {
-  source                = "../modules/security"
-  name                  = local.name
-  vpc_id                = module.network.vpc_id
-  operator_cidr         = var.operator_cidr
-  public_ingress        = local.public
-  private_ingress_cidrs = concat([var.vpc_cidr], var.private_access_cidrs)
+  source                  = "../modules/security"
+  name                    = local.name
+  vpc_id                  = module.network.vpc_id
+  operator_cidr           = var.operator_cidr
+  flightsql_allowed_cidrs = var.flightsql_allowed_cidrs
+  rest_ui_public          = var.rest_ui_public
+  public_ingress          = local.public
+  private_ingress_cidrs   = concat([var.vpc_cidr], var.private_access_cidrs)
 }
 
 module "rds" {
@@ -61,18 +61,8 @@ module "data_volume" {
   type              = var.data_volume_type
 }
 
-resource "random_password" "api_key" {
-  length  = 40
-  special = false
-}
-
 resource "random_password" "jwt_secret" {
   length  = 48
-  special = false
-}
-
-resource "random_password" "admin" {
-  length  = 20
   special = false
 }
 
@@ -110,10 +100,9 @@ module "instance" {
     s3_bucket            = local.use_s3 ? module.s3[0].bucket : ""
     s3_access_key_id     = local.use_s3 ? module.s3[0].access_key_id : ""
     s3_secret_access_key = local.use_s3 ? module.s3[0].secret_access_key : ""
-    api_key              = random_password.api_key.result
     session_jwt_secret   = random_password.jwt_secret.result
     admin_username       = var.admin_username
-    admin_password       = local.admin_password
+    admin_password       = var.admin_password
     nuke_on_first_boot   = var.nuke_on_first_boot
     demo_profile         = var.demo_profile
     load_tpch_scale      = var.load_tpch_scale

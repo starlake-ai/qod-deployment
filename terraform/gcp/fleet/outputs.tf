@@ -71,6 +71,6 @@ output "ducklake_bucket" {
   value = module.storage.bucket
 }
 
-# Deliberately NO admin_password / api_key / join token / HMAC / PostgreSQL
+# Deliberately NO admin_password / join token / HMAC / PostgreSQL
 # outputs (SR-6, AC-8). Read them on a manager instead:
-#   sudo grep QOD_API_KEY /etc/quack-on-demand.env
+#   sudo cat /etc/quack-on-demand.env

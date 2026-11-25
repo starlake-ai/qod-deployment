@@ -34,8 +34,27 @@ JSON
 
 apt-get update
 apt-get install -y --no-install-recommends \
-  ca-certificates curl postgresql-client docker.io
+  ca-certificates curl postgresql-client nftables docker.io
 systemctl enable --now docker
+
+# --- Metadata lockdown --------------------------------------------------------
+# This script arrives as EC2 user data, which ANY local process can re-read
+# from IMDS (IMDSv2 only needs a PUT for a token). Keep the metadata HTTP
+# service to root, so the secrets below are only ever readable by root (the
+# env files) and the containers (via docker). Only TCP 80 is dropped: the
+# Amazon DNS and time services live on other addresses anyway. Container
+# processes run as non-root uids on the host network, so the rule covers them.
+cat > /etc/nftables.conf <<'NFT'
+#!/usr/sbin/nft -f
+flush ruleset
+table inet qod_meta {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    ip daddr 169.254.169.254 tcp dport 80 meta skuid != 0 drop
+  }
+}
+NFT
+systemctl enable --now nftables
 
 mkdir -p "$${STATE}/certs" "$${STATE}/state"
 
@@ -137,7 +156,6 @@ QOD_S3_SECRET_ACCESS_KEY=${s3_secret_access_key}
 %{ else ~}
 QOD_DUCKLAKE_DATA_PATH=/srv/qod-data/ducklake/qod
 %{ endif ~}
-QOD_API_KEY=${api_key}
 QOD_SESSION_JWT_SECRET=${session_jwt_secret}
 QOD_ADMIN_USERNAME=${admin_username}
 QOD_ADMIN_PASSWORD=${admin_password}
@@ -172,6 +190,23 @@ chmod 600 /etc/qod-postgres.env
 } > /etc/quack-on-demand.docker-args
 
 # --- Helpers ----------------------------------------------------------------
+# Refuses to start the manager with a missing or default-like credential.
+cat > /usr/local/bin/qod-preflight <<'PREFLIGHT'
+#!/usr/bin/env bash
+set -u
+fail() { echo "PREFLIGHT REFUSED: $*" >&2; exit 78; }
+case "$${QOD_ADMIN_PASSWORD:-}" in
+  ""|admin|password|changeme|qod) fail "QOD_ADMIN_PASSWORD is unset or a default value; set a real password in /etc/quack-on-demand.env" ;;
+esac
+PW="$${QOD_ADMIN_PASSWORD:-}"
+[ "$${#PW}" -ge 12 ] || fail "QOD_ADMIN_PASSWORD is shorter than 12 characters"
+[ -n "$${QOD_PG_PASSWORD:-}" ] || fail "QOD_PG_PASSWORD is empty"
+JWT="$${QOD_SESSION_JWT_SECRET:-}"
+[ "$${#JWT}" -ge 32 ] || fail "QOD_SESSION_JWT_SECRET is missing or shorter than 32 chars"
+exit 0
+PREFLIGHT
+chmod +x /usr/local/bin/qod-preflight
+
 cat > /usr/local/bin/qod-wait-for-db <<'WAITDB'
 #!/usr/bin/env bash
 set -u
@@ -308,6 +343,7 @@ $${MOUNT_DEPS}
 [Service]
 Type=simple
 EnvironmentFile=/etc/quack-on-demand.env
+ExecStartPre=/usr/local/bin/qod-preflight
 ExecStartPre=/usr/local/bin/qod-wait-for-db
 ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
 ExecStartPre=-/usr/bin/docker rm -f qod-manager

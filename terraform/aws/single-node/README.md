@@ -19,7 +19,7 @@ and inside the containers. Nothing is built on the box.
 | Module | Resources |
 |---|---|
 | `network` | VPC `10.42.0.0/16`, 2 public subnets (2 AZs: RDS needs ≥2), internet gateway, route table, S3 gateway endpoint. `private`: plus 2 private subnets and a NAT gateway |
-| `security` | EC2 SG + RDS SG (5432 from the EC2 SG only). `public`: 22 from `operator_cidr`, 20900 and 31338 from anywhere. `private`: all three from the VPC CIDR plus `private_access_cidrs` |
+| `security` | EC2 SG + RDS SG (5432 from the EC2 SG only). `public`: 22 from `operator_cidr`, 31338 from `flightsql_allowed_cidrs` (none by default), 20900 from `operator_cidr` only with `rest_ui_public = true`. `private`: all three from the VPC CIDR plus `private_access_cidrs` |
 | `rds` | `managed` only: RDS PostgreSQL 16 (`db.t3.medium`), database `qod`, private, generated master password |
 | `s3` | `s3` only: DuckLake bucket (public access blocked, encrypted) + scoped IAM user + access key |
 | `data-volume` | either local mode: encrypted gp3 EBS volume (`data_volume_size_gb`, default 100), separate from the instance so it survives replacement |
@@ -79,18 +79,22 @@ Edit it so it reads (substitute your IP and the public key from Step 1):
 region         = "eu-west-3"
 operator_cidr  = "203.0.113.10/32"
 ssh_public_key = "ssh-ed25519 AAAA... qod-aws"
+admin_password = "a-long-random-password"     # required: 12+ characters, not a default-like value
+
+flightsql_allowed_cidrs = ["203.0.113.10/32"] # FlightSQL is closed until you list ranges here
+# rest_ui_public        = true                 # open REST/UI (20900) to operator_cidr; default false = SSH tunnel only
 
 # Optional overrides (defaults shown):
 # aws_profile       = "my-profile"   # if you use a named AWS profile
 # instance_type     = "t3.large"
 # db_instance_class = "db.t3.medium"
-# qod_version       = "latest"        # image tag: exact release (e.g. "0.14.2") or "latest"
+# qod_version       = "0.14.2"        # image tag: exact release or "latest"
 # ducklake_storage  = "s3"            # or "local" (persistent EBS volume)
 # postgres_mode     = "managed"       # or "local" (PostgreSQL container on the box)
 # network_mode      = "public"        # or "private" (no public IP, NAT egress)
 ```
 
-> `terraform.tfvars` holds your IP + public key and is **gitignored** — it is never committed.
+> `terraform.tfvars` holds your IP, public key and admin password and is **gitignored**: it is never committed.
 
 ### Benchmark profile
 
@@ -138,23 +142,42 @@ ssh -i ~/.ssh/qod-aws ubuntu@"$IP" 'sudo journalctl CONTAINER_NAME=qod-manager -
 # the unit itself (database wait, image pull, first-boot steps)
 ssh -i ~/.ssh/qod-aws ubuntu@"$IP" 'sudo journalctl -u quack-on-demand --no-pager | tail -40'
 
-# health check — REST/UI is plain HTTP (NOT https)
-curl http://"$IP":20900/health        # -> OK
+# health check on the box (REST/UI is plain HTTP, and closed from outside by default)
+ssh -i ~/.ssh/qod-aws ubuntu@"$IP" 'curl -s http://127.0.0.1:20900/health'   # -> {"status":"ok",...}
 ```
 
 ## Step 7 — Log in
 
+Admin credentials are the `admin_username` (default `admin@localhost.local,admin`)
+and `admin_password` (required, no default) variables. QoD 0.14 has no static
+API key (a `QOD_API_KEY` is ignored): scripts use a personal access token
+(`qod auth pat create`). The box refuses to start QoD with a default-like
+admin password.
+
+REST/UI is closed from outside unless `rest_ui_public = true`. Otherwise
+tunnel it (add `-L 31338:localhost:31338` to use `qod sql` through the same
+tunnel):
+
 ```bash
-terraform output -raw admin_password   # admin password
-terraform output -raw api_key          # static X-API-Key for /api/* (generated)
+ssh -i ~/.ssh/qod-aws -f -N -L 20900:localhost:20900 ubuntu@"$IP"
 ```
 
-Admin credentials are set by the `admin_username` (default `admin@localhost.local,admin`)
-and `admin_password` (default `admin`; set to `""` to auto-generate) variables.
+A fresh install has no tenant, and FlightSQL refuses queries until a tenant,
+a database and a pool exist (the TPC loaders create their own). Create them
+with the `qod` CLI shipped in the manager container:
 
-- **UI:** open `http://<IP>:20900/ui/` in a browser. Log in as `admin` (or
-  `admin@localhost.local`) with the password above.
-- **FlightSQL:** connect a client to `<IP>:31338` over TLS with verification
+```bash
+ssh -i ~/.ssh/qod-aws -t ubuntu@"$IP"
+sudo docker exec -it qod-manager qod login --url http://127.0.0.1:20900          # user admin
+sudo docker exec -it qod-manager qod tenant create acme --display-name Acme
+sudo docker exec -it qod-manager qod database create --tenant acme --name lake   # database acme_lake
+sudo docker exec -it qod-manager qod pool create --tenant acme --db acme_lake --pool bi --size 1 --dual 1
+```
+
+- **UI:** open `http://localhost:20900/ui/` (tunnel) or `http://<IP>:20900/ui/`
+  (`rest_ui_public = true`). Log in as `admin` (or `admin@localhost.local`)
+  with your `admin_password`.
+- **FlightSQL:** from a range in `flightsql_allowed_cidrs`, connect a client to `<IP>:31338` over TLS with verification
   **disabled** (the edge cert is self-signed). Authenticate with the admin
   credentials plus the gRPC headers `tenant`, `pool`, and (for the system-realm
   `admin` user) `superuser=true`. A `SELECT 1` proves the manager spawned a quack
@@ -186,7 +209,7 @@ terraform output -json | jq -r '.rest_ui_url.value'
 | `ducklake_storage` | `s3` or `local` |
 | `ducklake_bucket` | S3 bucket (null when `local`) |
 | `data_volume_id` | EBS data volume (null when neither local mode is used) |
-| `admin_password`, `api_key` | sensitive |
+| `admin_password` | sensitive: the tfvars value, echoed for scripts |
 
 ## Endpoints — which address do clients point at?
 
@@ -398,7 +421,8 @@ with the manager and the nodes.
 ### `network_mode`
 
 `public` (default) is the original layout: public subnet, Elastic IP, SSH
-from `operator_cidr`, REST/UI and FlightSQL from anywhere.
+from `operator_cidr`, FlightSQL from `flightsql_allowed_cidrs` (none by
+default), REST/UI from `operator_cidr` only when `rest_ui_public = true`.
 
 `private` puts the instance (and RDS) in private subnets, with no public IP.
 Egress (image pulls, apt, S3) goes through a NAT gateway, which costs about
@@ -443,10 +467,12 @@ one, so size the instance's NVMe for spill headroom.
 
 ## Notes
 
-- **Security:** in `public` mode SSH is restricted to `operator_cidr`, and ports
-  20900 (HTTP) and 31338 (FlightSQL/TLS) are open to `0.0.0.0/0` by design: front
-  them with your own controls if exposing publicly, or use `network_mode =
-  "private"`. RDS is never publicly accessible (reachable only from the EC2
+- **Security:** in `public` mode SSH is restricted to `operator_cidr`, FlightSQL
+  (31338) to `flightsql_allowed_cidrs` (empty by default) and REST/UI (20900,
+  plain HTTP) to `operator_cidr` when `rest_ui_public = true`; otherwise reach
+  it through an SSH tunnel. The instance requires IMDSv2, and an nftables rule
+  keeps the metadata service (which serves the user data and its secrets) to
+  root. RDS is never publicly accessible (reachable only from the EC2
   security group); local PostgreSQL listens on 127.0.0.1 only. Docker runs with
   `iptables: false` and no bridge network, so it publishes nothing on its own.
 - **TLS:** REST/UI on :20900 is plain HTTP. Only the FlightSQL edge on :31338 carries

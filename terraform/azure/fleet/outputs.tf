@@ -70,6 +70,6 @@ output "ducklake_container" {
   value       = module.storage.container
 }
 
-# Deliberately NO admin_password / api_key / join token / storage connection
+# Deliberately NO admin_password / join token / storage connection
 # string / PostgreSQL password outputs (SR-6). Read them on a manager:
-#   ssh ubuntu@<lb_address> sudo grep QOD_API_KEY /etc/quack-on-demand.env
+#   ssh ubuntu@<lb_address> sudo cat /etc/quack-on-demand.env

@@ -3,6 +3,8 @@
 region         = "eu-west-3"           # same region as the DuckLake bucket
 operator_cidr  = "203.0.113.10/32"     # your.ip/32
 ssh_public_key = "ssh-ed25519 AAAA... you@example.com"
+admin_password = "choose-a-long-one"   # required: 12+ characters
+flightsql_allowed_cidrs = ["203.0.113.20/32"]  # the benchmark runner's IP
 
 qod_version   = "0.6.1"
 instance_type = "i4i.16xlarge"         # 64 vCPU, 512 GiB, 4x instance-store NVMe (auto-RAID0)

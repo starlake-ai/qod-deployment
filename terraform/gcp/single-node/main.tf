@@ -94,11 +94,6 @@ resource "random_password" "local_pg" {
   special = false
 }
 
-resource "random_password" "api_key" {
-  length  = 40
-  special = false
-}
-
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -133,7 +128,6 @@ module "instance" {
     gcs_bucket                   = local.use_s3 ? module.storage[0].bucket : ""
     hmac_access_id               = local.use_s3 ? module.storage[0].access_id : ""
     hmac_secret                  = local.use_s3 ? module.storage[0].secret : ""
-    api_key                      = random_password.api_key.result
     session_jwt_secret           = random_password.jwt_secret.result
     admin_username               = var.admin_username
     admin_password               = var.admin_password

@@ -65,6 +65,6 @@ output "vm_id" {
   value = module.instance.vm_id
 }
 
-# Deliberately NO admin_password / api_key / storage connection string /
+# Deliberately NO admin_password / storage connection string /
 # PostgreSQL password outputs (SR-6). Read them on the host instead:
-#   ssh ubuntu@<ip> sudo grep QOD_API_KEY /etc/quack-on-demand.env
+#   ssh ubuntu@<ip> sudo cat /etc/quack-on-demand.env

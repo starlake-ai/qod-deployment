@@ -101,11 +101,6 @@ module "storage" {
   depends_on = [google_project_service.apis]
 }
 
-resource "random_password" "api_key" {
-  length  = 40
-  special = false
-}
-
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -149,7 +144,6 @@ module "fleet_vm" {
     gcs_bucket                   = i < var.manager_count ? module.storage.bucket : ""
     hmac_access_id               = i < var.manager_count ? module.storage.access_id : ""
     hmac_secret                  = i < var.manager_count ? module.storage.secret : ""
-    api_key                      = i < var.manager_count ? random_password.api_key.result : ""
     session_jwt_secret           = i < var.manager_count ? random_password.jwt_secret.result : ""
     admin_username               = var.admin_username
     admin_password               = i < var.manager_count ? var.admin_password : ""

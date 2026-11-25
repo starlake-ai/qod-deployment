@@ -11,8 +11,20 @@ variable "operator_cidr" {
   type        = string
 }
 
+variable "flightsql_allowed_cidrs" {
+  description = "Source CIDRs for FlightSQL (31338) when public_ingress = true; empty opens nothing"
+  type        = list(string)
+  default     = []
+}
+
+variable "rest_ui_public" {
+  description = "Open REST/UI (20900) to operator_cidr when public_ingress = true"
+  type        = bool
+  default     = false
+}
+
 variable "public_ingress" {
-  description = "true: SSH from operator_cidr, REST/UI and FlightSQL from anywhere. false: all three from private_ingress_cidrs only."
+  description = "true: SSH from operator_cidr, FlightSQL from flightsql_allowed_cidrs, REST/UI from operator_cidr when rest_ui_public. false: all three from private_ingress_cidrs only."
   type        = bool
   default     = true
 }

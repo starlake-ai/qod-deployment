@@ -101,9 +101,28 @@ FlightSQL is closed until `flightsql_allowed_cidrs` lists your ranges. With
 `ducklake_storage = "local"` create DuckLake databases under
 `/srv/qod-data/ducklake/<name>` (no bucket exists).
 
+**First use.** QoD 0.14 has no static API key (a `QOD_API_KEY` is ignored):
+sign in as `admin` with your `admin_password`, and give scripts a personal
+access token (`qod auth pat create`). A fresh install has no tenant, and
+FlightSQL refuses queries until a tenant, a database and a pool exist. Create
+them with the `qod` CLI shipped in the manager container, on the VM:
+
+```bash
+sudo docker exec -it qod-manager qod login --url http://127.0.0.1:20900          # user admin
+sudo docker exec -it qod-manager qod tenant create acme --display-name Acme
+sudo docker exec -it qod-manager qod database create --tenant acme --name lake   # database acme_lake
+sudo docker exec -it qod-manager qod pool create --tenant acme --db acme_lake --pool bi --size 1 --dual 1
+```
+
+Then connect a FlightSQL client with the `tenant` (`acme`) and `pool` (`bi`)
+headers, or `qod login --url <REST URL>` and
+`qod sql --tenant acme --pool bi --superuser "SELECT 42"` from your workstation
+(`qod sql` takes the FlightSQL host from the login URL: tunnel 31338 too when
+REST goes through a tunnel).
+
 **Secrets** are never Terraform outputs. Read them on the host:
-`ssh ubuntu@"$IP" sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env`
-(likewise `QOD_ADMIN_PASSWORD`, `QOD_S3_*` for the HMAC key, `QOD_PG_PASSWORD`).
+`ssh ubuntu@"$IP" sudo cat /etc/quack-on-demand.env`
+(`QOD_ADMIN_PASSWORD`, `QOD_S3_*` for the HMAC key, `QOD_PG_PASSWORD`).
 The same secrets travel in the instance's `user-data` metadata, which anyone
 who can read the instance in this project (for example `roles/viewer`,
 through the console or `gcloud compute instances describe`) can see. On the

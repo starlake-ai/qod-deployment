@@ -70,11 +70,6 @@ resource "random_password" "local_pg" {
   special = false
 }
 
-resource "random_password" "api_key" {
-  length  = 40
-  special = false
-}
-
 resource "random_password" "jwt_secret" {
   length  = 48
   special = false
@@ -106,7 +101,6 @@ module "instance" {
     pg_password                  = local.managed_pg ? module.postgres[0].password : random_password.local_pg[0].result
     azure_connection_string      = local.use_s3 ? module.storage[0].connection_string : ""
     azure_container              = local.use_s3 ? module.storage[0].container : ""
-    api_key                      = random_password.api_key.result
     session_jwt_secret           = random_password.jwt_secret.result
     admin_username               = var.admin_username
     admin_password               = var.admin_password
