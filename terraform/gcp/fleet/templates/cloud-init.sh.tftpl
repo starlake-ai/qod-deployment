@@ -247,9 +247,15 @@ QOD_INTERNAL_URL=http://${vm_ip}:20901
 QOD_FLEET_AUTO_APPROVE=${subnet_cidr}
 ENVEOF
 # Host paths known only at boot: UNQUOTED on purpose, appended.
+# The quack: front door (9494) is plain HTTP unless told otherwise, and the
+# DuckDB client speaks TLS to every host but loopback: it reuses the FlightSQL
+# edge's certificate, which the client does not verify when self-signed.
 cat >> /etc/quack-on-demand.env <<EOF
 PROXY_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
 PROXY_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
+QOD_QUACK_TLS_ENABLED=true
+QOD_QUACK_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
+QOD_QUACK_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
 dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='/duckdb-tmp';
 EOF
 chmod 600 /etc/quack-on-demand.env
