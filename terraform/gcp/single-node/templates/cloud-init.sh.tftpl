@@ -1,0 +1,355 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+# ---------------------------------------------------------------------------
+# quack-on-demand single-node bootstrap (Ubuntu 24.04, Google Cloud)
+# Installs Docker, wires the PostgreSQL catalog (Cloud SQL, or a local
+# container) and the DuckLake data (GCS through its S3-compatible API, or a
+# local persistent disk), and runs the pinned starlakeai/quack-on-demand image
+# under systemd. Every container uses the host network: the host packet filter
+# (metadata lockdown below) applies to container processes too, and Docker
+# never rewrites the ruleset.
+#
+# Setup options (Terraform):
+#   postgres_mode    = ${postgres_mode}
+#   ducklake_storage = ${ducklake_storage}
+# With postgres_mode = managed and ducklake_storage = s3 the VM holds no
+# durable state (FR-2/AC-3): only regenerable scratch lives locally. Either
+# local mode puts its data on the persistent disk mounted at /srv/qod-data.
+# ---------------------------------------------------------------------------
+
+export DEBIAN_FRONTEND=noninteractive
+STATE_ROOT=/var/lib/qod
+STATE_DIR="$${STATE_ROOT}/quack-on-demand"
+# The image runs as its built-in non-root user `quack` (uid/gid 1000): every
+# host directory a container writes to is owned by that id.
+CONTAINER_UID=1000
+
+# Docker daemon: host networking only (no docker0 bridge, so a container that
+# is not --network host cannot start), no iptables/nftables rules of its own
+# (nothing is published through NAT that could bypass the host filter), logs
+# to the journal.
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "bridge": "none",
+  "iptables": false,
+  "ip6tables": false,
+  "log-driver": "journald"
+}
+JSON
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates curl postgresql-client nftables docker.io
+systemctl enable --now docker
+
+# --- Metadata lockdown (SR-6) ----------------------------------------------
+# This script arrives as the `user-data` metadata key, which ANY local process
+# can re-read from http://169.254.169.254/computeMetadata/v1/ with nothing but
+# a Metadata-Flavor header. Restrict the metadata HTTP service to root before
+# anything else runs, so the secrets below are only ever readable by root (the
+# env files) and the containers (via docker). On GCP the same address also
+# serves DNS (53) and NTP (123) to non-root daemons (systemd-resolved,
+# chrony), so only TCP port 80 is dropped. Container processes run as
+# non-root uids on the host network, so the rule covers them as well.
+cat > /etc/nftables.conf <<'NFT'
+#!/usr/sbin/nft -f
+flush ruleset
+table inet qod_meta {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    ip daddr 169.254.169.254 tcp dport 80 meta skuid != 0 drop
+  }
+}
+NFT
+systemctl enable --now nftables
+
+mkdir -p "$${STATE_DIR}/certs"
+
+# --- Persistent data disk (local modes) -------------------------------------
+# Attached at instance creation as device_name qod-data; wait for udev to
+# expose it anyway. It is formatted ONLY when it carries no filesystem, so a
+# replaced instance mounts the previous instance's data untouched.
+%{ if data_disk ~}
+DATA_MNT=/srv/qod-data
+DATA_DEV=""
+for _ in $(seq 1 120); do
+  if [ -e /dev/disk/by-id/google-qod-data ]; then
+    DATA_DEV="$(readlink -f /dev/disk/by-id/google-qod-data)"
+    break
+  fi
+  sleep 5
+done
+[ -n "$${DATA_DEV}" ] || { echo "data disk qod-data not attached after 600s" >&2; exit 1; }
+if [ -z "$(blkid -o value -s TYPE "$${DATA_DEV}" || true)" ]; then
+  mkfs.ext4 -L qod-data "$${DATA_DEV}"
+fi
+mkdir -p "$${DATA_MNT}"
+DATA_UUID="$(blkid -s UUID -o value "$${DATA_DEV}")"
+grep -q "UUID=$${DATA_UUID} " /etc/fstab || echo "UUID=$${DATA_UUID} $${DATA_MNT} ext4 defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q "$${DATA_MNT}" || mount "$${DATA_MNT}"
+%{ endif ~}
+%{ if ducklake_storage == "local" ~}
+mkdir -p "$${DATA_MNT}/ducklake"
+chown "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${DATA_MNT}/ducklake"
+%{ endif ~}
+%{ if postgres_mode == "local" ~}
+# The postgres image chowns its data dir to its own user at start.
+mkdir -p "$${DATA_MNT}/postgres"
+chmod 700 "$${DATA_MNT}/postgres"
+%{ endif ~}
+
+# --- Local NVMe scratch (FR-5, FR-13) ---------------------------------------
+# Local SSDs (local_ssd_count > 0) show up as google-local-nvme-ssd-N; mount
+# them (RAID0 when several) at /mnt/nvme for DuckDB spill. The data disk is
+# never scratch. Without local SSDs, fall back to the boot disk. Scratch is
+# regenerable by definition.
+SCRATCH="$${STATE_ROOT}/scratch"
+mapfile -t LSSD < <(find /dev/disk/by-id -name 'google-local-nvme-ssd-*' 2>/dev/null | sort | xargs -r -n1 readlink -f)
+if [ "$${#LSSD[@]}" -ge 1 ]; then
+  if [ "$${#LSSD[@]}" -eq 1 ]; then
+    DEV="$${LSSD[0]}"
+  else
+    apt-get install -y --no-install-recommends mdadm
+    mdadm --create --verbose /dev/md0 --level=0 --raid-devices="$${#LSSD[@]}" "$${LSSD[@]}"
+    mdadm --detail --scan >> /etc/mdadm/mdadm.conf
+    update-initramfs -u
+    DEV=/dev/md0
+  fi
+  mkfs.ext4 -F "$${DEV}"
+  mkdir -p /mnt/nvme
+  mount "$${DEV}" /mnt/nvme
+  echo "UUID=$(blkid -s UUID -o value "$${DEV}") /mnt/nvme ext4 defaults,nofail 0 2" >> /etc/fstab
+  SCRATCH=/mnt/nvme
+fi
+mkdir -p "$${SCRATCH}/duckdb-tmp"
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${SCRATCH}"
+
+# --- DuckDB memory budget (FR-16) -------------------------------------------
+MEM_TOTAL_MB="$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
+DUCK_MEM_MB="$(awk -v t="$${MEM_TOTAL_MB}" 'BEGIN{printf "%d", t*${duckdb_memory_fraction}}')"
+
+# --- TLS material (SR-2) ----------------------------------------------------
+# Scope umask 077 to this section and the env files below: they write secrets
+# (TLS private key, DB/HMAC/admin credentials) that must never exist even
+# briefly with group/other read access. Restored right after the env files
+# are chmod'd, since later heredocs (helpers, systemd units) rely on the
+# default umask to end up with the wider modes their chmod +x calls expect.
+UMASK_SAVED="$(umask)"
+umask 077
+CERT_DIR="$${STATE_DIR}/certs"
+%{ if tls_mode == "provided" ~}
+cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
+${tls_cert_pem}
+CERTEOF
+cat > "$${CERT_DIR}/server-key.pem" <<'KEYEOF'
+${tls_key_pem}
+KEYEOF
+chmod 600 "$${CERT_DIR}/server-key.pem"
+%{ endif ~}
+# self-signed mode: leave the dir empty; the edge generates a cert at boot.
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${STATE_ROOT}"
+
+# --- Env files (SR-6: root-owned 600; docker hands values to the containers) -
+# Secrets/values below come straight from Terraform interpolation and must
+# never pass through bash expansion (a `$`, backtick or backslash inside a
+# password would otherwise be executed/expanded at provisioning time), so
+# this first heredoc is QUOTED ('ENVEOF'): Terraform still substitutes its
+# interpolations into the body, but bash treats the result as a literal
+# string. `docker run --env-file` reads it literally too (no quote handling).
+cat > /etc/quack-on-demand.env <<'ENVEOF'
+QOD_IMAGE=${qod_image}
+QOD_VERSION=${qod_version}
+QOD_PG_HOST=${pg_host}
+QOD_PG_PORT=${pg_port}
+QOD_PG_USER=${pg_user}
+QOD_PG_PASSWORD=${pg_password}
+QOD_PG_DBNAME=qod
+QOD_PG_SCHEMA=main
+# Maintenance database for CREATE/DROP DATABASE: QoD reads QOD_PG_ADMIN_DB,
+# the manager's control-plane bootstrap and the node launcher PG_ADMIN_DB, and
+# tenant-db creation always uses `postgres`. Cloud SQL and the local container
+# both ship it.
+QOD_PG_ADMIN_DB=postgres
+PG_ADMIN_DB=postgres
+%{ if ducklake_storage == "s3" ~}
+# GCS through its S3-compatible XML API: QoD routes gs:// through DuckDB
+# httpfs with these QOD_S3_* settings and the bucket-scoped HMAC key.
+QOD_DUCKLAKE_DATA_PATH=gs://${gcs_bucket}/qod
+QOD_S3_ENDPOINT=https://storage.googleapis.com
+QOD_S3_REGION=auto
+QOD_S3_URL_STYLE=path
+QOD_S3_USE_SSL=true
+QOD_S3_ACCESS_KEY_ID=${hmac_access_id}
+QOD_S3_SECRET_ACCESS_KEY=${hmac_secret}
+%{ else ~}
+QOD_DUCKLAKE_DATA_PATH=/srv/qod-data/ducklake/qod
+%{ endif ~}
+QOD_API_KEY=${api_key}
+QOD_SESSION_JWT_SECRET=${session_jwt_secret}
+QOD_ADMIN_USERNAME=${admin_username}
+QOD_ADMIN_PASSWORD=${admin_password}
+QOD_MAINT_ENABLED=${maintenance_enabled}
+QOD_MAINT_MIN_INTERVAL_MIN=${maintenance_min_interval_min}
+PROXY_TLS_ENABLED=true
+ENVEOF
+# The remaining values are host paths that only exist at boot time (not
+# Terraform-supplied secrets), so this second heredoc is intentionally
+# UNQUOTED to let bash expand them; it appends to the same file. Containers
+# mount these paths at the same location, so every path means the same thing
+# on the host and inside the container.
+cat >> /etc/quack-on-demand.env <<EOF
+PROXY_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
+PROXY_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
+dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='$${SCRATCH}/duckdb-tmp';
+EOF
+chmod 600 /etc/quack-on-demand.env
+%{ if postgres_mode == "local" ~}
+# Local PostgreSQL superuser; QoD connects as it over 127.0.0.1 and creates
+# its tenant databases from the `postgres` maintenance database.
+cat > /etc/qod-postgres.env <<'PGENVEOF'
+POSTGRES_USER=${pg_user}
+POSTGRES_PASSWORD=${pg_password}
+POSTGRES_DB=qod
+PGDATA=/var/lib/postgresql/data/pgdata
+PGENVEOF
+chmod 600 /etc/qod-postgres.env
+%{ endif ~}
+umask "$${UMASK_SAVED}"
+
+# --- Preflight: refuse default credentials (SR-1, AC-5) ---------------------
+cat > /usr/local/bin/qod-preflight <<'PREFLIGHT'
+#!/usr/bin/env bash
+# Fails the unit (and therefore the service) when a credential is missing or
+# left at a default-like value. A warning is not sufficient (SR-1).
+set -u
+fail() { echo "PREFLIGHT REFUSED: $*" >&2; exit 78; }
+case "$${QOD_ADMIN_PASSWORD:-}" in
+  ""|admin|password|changeme|qod) fail "QOD_ADMIN_PASSWORD is unset or a default value; set a real password in /etc/quack-on-demand.env" ;;
+esac
+PW="$${QOD_ADMIN_PASSWORD:-}"
+[ "$${#PW}" -ge 12 ] || fail "QOD_ADMIN_PASSWORD is shorter than 12 characters"
+[ -n "$${QOD_PG_PASSWORD:-}" ] || fail "QOD_PG_PASSWORD is empty"
+API_KEY="$${QOD_API_KEY:-}"
+[ "$${#API_KEY}" -ge 20 ] || fail "QOD_API_KEY is missing or too short"
+JWT="$${QOD_SESSION_JWT_SECRET:-}"
+[ "$${#JWT}" -ge 32 ] || fail "QOD_SESSION_JWT_SECRET is missing or shorter than 32 chars"
+exit 0
+PREFLIGHT
+chmod +x /usr/local/bin/qod-preflight
+
+# --- Wait for the database (FR-19) ------------------------------------------
+cat > /usr/local/bin/qod-wait-for-db <<'WAITDB'
+#!/usr/bin/env bash
+set -u
+for _ in $(seq 1 60); do
+  pg_isready -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -t 5 >/dev/null 2>&1 && exit 0
+  sleep 5
+done
+echo "database $QOD_PG_HOST:$QOD_PG_PORT not reachable after 300s" >&2
+exit 1
+WAITDB
+chmod +x /usr/local/bin/qod-wait-for-db
+
+# --- Image pull (FR-11) -----------------------------------------------------
+# Pulls a pinned image only when it is missing, so restarts never depend on
+# the registry. An upgrade changes the tag, which is then pulled once.
+cat > /usr/local/bin/qod-image-pull <<'PULL'
+#!/usr/bin/env bash
+set -u
+IMG="$1"
+docker image inspect "$IMG" >/dev/null 2>&1 && exit 0
+for attempt in 1 2 3 4 5; do
+  docker pull "$IMG" && exit 0
+  sleep $((attempt * 10))
+done
+echo "could not pull $IMG" >&2
+exit 1
+PULL
+chmod +x /usr/local/bin/qod-image-pull
+
+# --- systemd units (FR-18, FR-19) -------------------------------------------
+# The manager container mounts the state dir, the node spill dir (at the
+# paths the image's node launcher uses: cwd-relative /app/.tmp and
+# /duckdb-tmp) and, for local DuckLake data, the data disk.
+MOUNTS="-v $${STATE_ROOT}:$${STATE_ROOT} -v $${SCRATCH}/duckdb-tmp:/app/.tmp -v $${SCRATCH}/duckdb-tmp:/duckdb-tmp"
+case "$${SCRATCH}" in
+  "$${STATE_ROOT}"/*) ;;
+  *) MOUNTS="$${MOUNTS} -v $${SCRATCH}:$${SCRATCH}" ;;
+esac
+DB_UNIT=""
+MOUNT_DEPS=""
+%{ if ducklake_storage == "local" ~}
+MOUNTS="$${MOUNTS} -v $${DATA_MNT}/ducklake:$${DATA_MNT}/ducklake"
+MOUNT_DEPS="RequiresMountsFor=$${DATA_MNT}"
+%{ endif ~}
+%{ if postgres_mode == "local" ~}
+DB_UNIT=" qod-postgres.service"
+
+cat > /etc/systemd/system/qod-postgres.service <<EOF
+[Unit]
+Description=quack-on-demand local PostgreSQL (Docker)
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=$${DATA_MNT}
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/qod-image-pull ${local_postgres_image}
+ExecStartPre=-/usr/bin/docker rm -f qod-postgres
+ExecStart=/usr/bin/docker run --rm --name qod-postgres --network host --shm-size=1g \\
+  --env-file /etc/qod-postgres.env -v $${DATA_MNT}/postgres:/var/lib/postgresql/data \\
+  ${local_postgres_image} -c listen_addresses=127.0.0.1 -c port=5432 -c max_connections=200
+ExecStop=/usr/bin/docker stop -t 120 qod-postgres
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=900
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target
+EOF
+%{ endif ~}
+
+# ExecStart* lines read QOD_IMAGE / QOD_VERSION from the env file, so an
+# upgrade is an edit of QOD_VERSION plus a restart (see the README).
+cat > /etc/systemd/system/quack-on-demand.service <<EOF
+[Unit]
+Description=quack-on-demand manager (Docker)
+After=network-online.target docker.service$${DB_UNIT}
+Wants=network-online.target
+Requires=docker.service$${DB_UNIT}
+$${MOUNT_DEPS}
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/quack-on-demand.env
+ExecStartPre=/usr/local/bin/qod-preflight
+ExecStartPre=/usr/local/bin/qod-wait-for-db
+# Ephemeral scratch (temp disk, local SSD) comes back empty after a stop:
+# recreate the spill dir owned by the container user before docker would
+# create it as root.
+ExecStartPre=/usr/bin/install -d -o $${CONTAINER_UID} -g $${CONTAINER_UID} $${SCRATCH}/duckdb-tmp
+ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStartPre=-/usr/bin/docker rm -f qod-manager
+ExecStart=/usr/bin/docker run --rm --name qod-manager --network host \\
+  --ulimit nofile=65536:65536 --env-file /etc/quack-on-demand.env \\
+  $${MOUNTS} \\
+  \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStop=/usr/bin/docker stop -t 80 qod-manager
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10
+TimeoutStartSec=1800
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+%{ if postgres_mode == "local" ~}
+systemctl enable --now qod-postgres.service
+%{ endif ~}
+systemctl enable --now quack-on-demand.service

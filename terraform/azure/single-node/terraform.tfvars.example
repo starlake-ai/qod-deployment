@@ -1,0 +1,33 @@
+# --- Required: no defaults ---------------------------------------------------
+
+# Your workstation, for SSH
+operator_cidr = "203.0.113.4/32"
+
+# Who may reach the FlightSQL edge. Empty list = nobody (the safe default).
+flightsql_allowed_cidrs = ["203.0.113.4/32"]
+
+ssh_public_key = "ssh-ed25519 AAAA... you@host"
+
+# Manager admin password. >= 12 chars, never "admin".
+admin_password = "change-me-to-a-real-passphrase"
+
+# --- Common overrides --------------------------------------------------------
+
+# location    = "westeurope"
+# name_prefix = "qod"              # resource group is <prefix>-rg
+
+# Analytics: a size with local NVMe (Lsv3) or a temp disk (Ddsv5) for spill
+# vm_size = "Standard_L8s_v3"
+
+# Flexible Server SKU; B1ms allows only about 50 connections
+# db_sku = "B_Standard_B2s"
+
+# QoD release (the starlakeai/quack-on-demand image tag); exact versions only
+# qod_version = "0.14.2"
+
+# --- Setup options -----------------------------------------------------------
+
+# ducklake_storage    = "s3"       # "s3" = Azure Blob Storage here, or "local": persistent managed disk at /srv/qod-data
+# postgres_mode       = "managed"  # or "local": PostgreSQL container on the VM, 127.0.0.1 only
+# network_mode        = "public"   # or "private": no public IP, egress through a NAT gateway
+# data_volume_size_gb = 100        # created when either local mode is used
