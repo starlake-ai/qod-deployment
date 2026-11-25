@@ -24,8 +24,8 @@ resource "azurerm_network_interface" "vm" {
   }
 }
 
-# custom_data reaches cloud-init as user data. A change to it replaces that VM
-# (and only that VM): the per-VM scripts differ by index and role.
+# custom_data reaches cloud-init as user data; the per-VM scripts differ by
+# index and role.
 resource "azurerm_linux_virtual_machine" "vm" {
   count                           = length(var.private_ips)
   name                            = "${var.name}-vm${count.index}"
@@ -53,5 +53,13 @@ resource "azurerm_linux_virtual_machine" "vm" {
     offer     = "ubuntu-24_04-lts"
     sku       = "server"
     version   = "latest"
+  }
+
+  # A fleet is upgraded one VM at a time (see the README), so an apply never
+  # replaces VMs on its own: a changed script (qod_version, manager_count,
+  # TLS material) or a newer Ubuntu image reaches a VM only when that VM is
+  # replaced on purpose, with terraform apply -replace.
+  lifecycle {
+    ignore_changes = [custom_data]
   }
 }

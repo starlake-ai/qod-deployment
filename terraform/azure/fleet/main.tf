@@ -64,6 +64,9 @@ module "network" {
   flightsql_allowed_cidrs = var.flightsql_allowed_cidrs
   rest_ui_public          = var.rest_ui_public
   open_duckdb_port        = true
+  # 22 SSH jump from manager 0, 9494 / 31338 clients, 20900 REST and
+  # heartbeats, 20901 node verdict callbacks, 21900 the node port.
+  vm_subnet_ports = ["22", "9494", "20900", "20901", "21900", "31338"]
 }
 
 module "postgres" {

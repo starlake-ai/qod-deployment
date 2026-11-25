@@ -26,6 +26,7 @@ locals {
       cidrs   = var.flightsql_allowed_cidrs
       members = var.manager_ips
       http_hc = true
+      backup  = false
     }
     duckdb = {
       enabled = length(var.flightsql_allowed_cidrs) > 0
@@ -33,6 +34,7 @@ locals {
       cidrs   = var.flightsql_allowed_cidrs
       members = var.manager_ips
       http_hc = true
+      backup  = false
     }
     rest = {
       enabled = var.rest_ui_public
@@ -40,21 +42,29 @@ locals {
       cidrs   = [var.operator_cidr]
       members = var.manager_ips
       http_hc = true
+      backup  = false
     }
-    # SSH bastion path: manager 0 only; the other VMs through ssh -J.
+    # SSH bastion path: manager 0, the other managers as backup members that
+    # take over only while manager 0 fails its check; the other VMs through
+    # ssh -J. One active member keeps "ssh to the load balancer" meaning one
+    # known host.
     ssh = {
       enabled = true
       port    = 22
       cidrs   = [var.operator_cidr]
-      members = [var.manager_ips[0]]
+      members = var.manager_ips
       http_hc = false
+      backup  = true
     }
   }
   listeners = { for k, v in local.all_listeners : k => v if v.enabled }
 
   members = merge([
     for k, v in local.listeners : {
-      for i, ip in v.members : "${k}-${i}" => { listener = k, address = ip, port = v.port, http_hc = v.http_hc }
+      for i, ip in v.members : "${k}-${i}" => {
+        listener = k, address = ip, port = v.port, http_hc = v.http_hc
+        backup   = v.backup && i > 0
+      }
     }
   ]...)
 }
@@ -108,6 +118,7 @@ resource "openstack_lb_member_v2" "m" {
   protocol_port = each.value.port
   subnet_id     = var.subnet_id
   monitor_port  = each.value.http_hc ? 20900 : null
+  backup        = each.value.backup
 }
 
 # Public mode: a floating IP from Ext-Net on the load balancer's VIP port.

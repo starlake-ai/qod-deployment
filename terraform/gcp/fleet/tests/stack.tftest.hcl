@@ -14,6 +14,16 @@ run "default_fleet_is_two_managers_of_three_public" {
   command = plan
 
   assert {
+    condition     = [for t in module.fleet_vm.tags : contains(t, "qod-fleet-manager")] == [true, true, false]
+    error_message = "only the manager VMs carry the manager tag"
+  }
+
+  assert {
+    condition     = join(",", module.fleet_firewall.health_check_target_tags) == "qod-fleet-manager"
+    error_message = "health checks and client traffic must reach the load balancer's backends (the managers) only"
+  }
+
+  assert {
     condition     = length(output.worker_ips) == 3 && length(output.manager_ips) == 2
     error_message = "defaults: 3 fleet VMs, the first 2 of them managers"
   }

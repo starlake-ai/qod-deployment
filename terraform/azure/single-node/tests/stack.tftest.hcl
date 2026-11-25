@@ -11,6 +11,11 @@ variables {
 run "defaults_close_flightsql" {
   command = plan
 
+  assert {
+    condition     = contains(module.network.nsg_rule_names, "deny-vnet-inbound") && !contains(module.network.nsg_rule_names, "vm-subnet-internal")
+    error_message = "the single node takes nothing from the rest of the VNet"
+  }
+
   # SR-4: with the default empty CIDR list, no FlightSQL ingress rule exists.
   assert {
     condition     = length(var.flightsql_allowed_cidrs) == 0

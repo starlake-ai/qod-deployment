@@ -20,3 +20,11 @@ output "vm_subnet_cidr" {
   description = "CIDR of the VM subnet (fleet stacks derive static VM addresses from it)"
   value       = local.vm_subnet_cidr
 }
+
+output "nsg_rule_names" {
+  description = "Names of the custom inbound rules on the VM subnet's NSG"
+  value = concat(
+    [azurerm_network_security_rule.ssh.name, azurerm_network_security_rule.deny_vnet.name],
+    azurerm_network_security_rule.vm_subnet[*].name,
+  )
+}
