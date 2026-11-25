@@ -22,13 +22,7 @@ resource "aws_subnet" "public" {
   cidr_block              = cidrsubnet(var.vpc_cidr, 8, count.index)
   availability_zone       = data.aws_availability_zones.available.names[count.index]
   map_public_ip_on_launch = true
-  tags = merge(
-    { Name = "${var.name}-public-${count.index}" },
-    var.cluster_name != "" ? {
-      "kubernetes.io/role/elb"                    = "1"
-      "kubernetes.io/cluster/${var.cluster_name}" = "shared"
-    } : {}
-  )
+  tags                    = { Name = "${var.name}-public-${count.index}" }
 }
 
 resource "aws_route_table" "public" {
@@ -46,22 +40,15 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# Two private subnets in two AZs for EKS worker nodes and RDS. Created for the
-# EKS stack (enable_private_subnets = true) and for aws/single-node in
-# network_mode = "private"; single-node's default public mode leaves this off
-# and keeps its public-only layout.
+# Two private subnets in two AZs for the instance and RDS in network_mode =
+# "private"; the default public mode leaves this off and keeps its
+# public-only layout.
 resource "aws_subnet" "private" {
   count             = var.enable_private_subnets ? 2 : 0
   vpc_id            = aws_vpc.this.id
   cidr_block        = cidrsubnet(var.vpc_cidr, 8, count.index + 2)
   availability_zone = data.aws_availability_zones.available.names[count.index]
-  tags = merge(
-    { Name = "${var.name}-private-${count.index}" },
-    var.cluster_name != "" ? {
-      "kubernetes.io/role/internal-elb"           = "1"
-      "kubernetes.io/cluster/${var.cluster_name}" = "shared"
-    } : {}
-  )
+  tags              = { Name = "${var.name}-private-${count.index}" }
 }
 
 resource "aws_eip" "nat" {

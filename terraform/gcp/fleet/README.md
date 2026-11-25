@@ -1,0 +1,153 @@
+# quack-on-demand on Google Cloud: fleet deployment
+
+A Terraform stack that runs quack-on-demand (QoD) as a fleet on Google
+Cloud: `worker_count` VMs, each running a QoD fleet worker, with QoD managers
+(at least two, active-active) on the first `manager_count` of them. Everything
+runs as Docker containers under systemd, on the host network, with the pinned
+`starlakeai/quack-on-demand` image. The catalog lives in Cloud SQL for
+PostgreSQL 16 and the DuckLake data in a GCS bucket; the VMs hold no durable
+state. It is the multi-VM sibling of [`../single-node`](../single-node/).
+
+## Topology
+
+```
+          clients (flightsql_allowed_cidrs)          operator
+                       |                                 |
+                       v                                 v (IAP, 35.235.240.0/20)
+         +-----------------------------+                 |
+         | passthrough NLB             |                 |
+         | 31338 FlightSQL, 9494 DuckDB|                 |
+         | (+ 20900 if rest_ui_public) |                 |
+         +-----------------------------+                 |
+             |  managers only, /health on 20900         |
+   +---------+-----------+-----------------+            |
+   v                     v                 |            |
++------------------+  +------------------+ +------------------+
+| VM 0 (10.42.0.10)|  | VM 1 (10.42.0.11)| | VM 2 (10.42.0.12)|  ... worker_count VMs
+| qod-manager      |  | qod-manager      | |                  |
+| qod-worker :21900|  | qod-worker :21900| | qod-worker :21900|
+| qod-haproxy      |  | qod-haproxy      | | qod-haproxy      |
++------------------+  +------------------+ +------------------+
+   |   no external IPs; egress through Cloud NAT; Private Google Access
+   v
+ Cloud SQL (private IP, TLS required)      GCS bucket (HMAC key, bucket-scoped)
+```
+
+- **qod-manager** (VMs `0 .. manager_count-1`): a manager replica in the
+  fleet runtime with HA on (`QOD_RUNTIME_TYPE=fleet`, `QOD_HA_ENABLED=true`).
+  Every replica serves clients; the leader, elected through PostgreSQL, runs
+  reconciliation and maintenance. Each replica advertises its own
+  `QOD_INTERNAL_URL` (`http://<its IP>:20901`) for node verdict calls.
+- **qod-worker** (every VM): `qod fleet join`, one fleet server and one quack
+  node on `<VM IP>:21900`. It holds only the join token: the manager sends
+  the PostgreSQL and storage settings and keys in each assignment. Joins are
+  auto-approved from the fleet subnet only.
+- **qod-haproxy** (every VM): a local TCP proxy on `127.0.0.1:20990` over
+  every manager's REST port, health-checked on `/health`. The worker
+  heartbeats to it, so it keeps reaching a live manager when one is down.
+- VM `i` gets the fixed internal IP `10.42.0.<10+i>` (host `10+i` of
+  `subnet_cidr`); the internal load balancer in private mode gets host 5.
+
+## Variables
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `worker_count` | `3` | Fleet VMs; every VM runs a worker (2 to 200) |
+| `manager_count` | `2` | Managers, at least 2, at most `worker_count`; they run on the first VMs |
+| `network_mode` | `public` | `public`: the load balancer has an external IP. `private`: internal load balancer. VMs never have external IPs |
+| `machine_type` | `e2-standard-4` | Every VM (4 vCPU / 16 GB). Pick an n2/n2d/c3 type for `local_ssd_count > 0` |
+| `local_ssd_count` | `0` | Local NVMe SSDs per VM for DuckDB spill |
+| `flightsql_allowed_cidrs` | `[]` | Who reaches 31338 and 9494 through the load balancer (empty = nobody) |
+| `operator_cidr` | required | Who reaches REST/UI (20900) through the load balancer when `rest_ui_public` |
+| `rest_ui_public` | `false` | Forward 20900 on the load balancer |
+| `db_tier`, `db_max_connections` | `db-custom-2-7680`, `400` | Cloud SQL size; every node holds its own catalog connections (at least 200) |
+| `db_deletion_protection` | `true` | Cloud SQL deletion protection |
+| `qod_version`, `haproxy_image` | `0.14.2`, `haproxy:3.0.31` | Exact pins only |
+| `duckdb_memory_fraction` | `0.5` | Node `memory_limit` as a share of VM RAM (manager VMs share RAM with the JVM) |
+| `tls_mode` | `self-signed` | `provided` installs `tls_cert_pem`/`tls_key_pem` on every manager |
+
+## Usage
+
+Credentials come from the environment, never from tfvars: Application
+Default Credentials (`gcloud auth application-default login`) or a key file
+named by `GOOGLE_APPLICATION_CREDENTIALS`. The stack enables Compute, Cloud
+SQL Admin, Service Networking, Storage and IAM, and leaves them enabled on
+destroy.
+
+```bash
+cd fleet
+cp terraform.tfvars.example terraform.tfvars   # project, operator_cidr, flightsql_allowed_cidrs, ssh_public_key, admin_password
+terraform init
+terraform apply
+```
+
+Cloud SQL is the long pole of the apply. Then wait for cloud-init on every
+VM (names in `terraform output vm_names`), through IAP:
+
+```bash
+for vm in $(terraform output -json vm_names | jq -r '.[]'); do
+  gcloud compute ssh "ubuntu@$vm" --zone <zone> --tunnel-through-iap -- 'sudo cloud-init status --wait'
+done
+terraform output -raw flightsql_endpoint   # <lb>:31338, TLS (self-signed unless tls_mode = "provided")
+terraform output -raw duckdb_endpoint      # ATTACH 'quack:<lb>:9494'
+```
+
+Check the fleet through a REST tunnel to manager 0:
+
+```bash
+$(terraform output -raw ssh_manager0) -- -N -L 20900:localhost:20900 &
+QOD_MANAGER_URL=http://localhost:20900 QOD_API_KEY=<key> uvx qod@0.14.2 fleet list
+```
+
+Every VM should be listed and reachable. In `network_mode = "private"` the
+load balancer address is internal: reach it from the VPC, a VPN or peering.
+
+**Secrets** are never Terraform outputs. Read them on a manager:
+`sudo grep '^QOD_API_KEY=' /etc/quack-on-demand.env` (likewise
+`QOD_ADMIN_PASSWORD`, `QOD_S3_*` for the HMAC key, `QOD_PG_PASSWORD`; the
+join token is in `/etc/qod/worker.env` on every VM). The same secrets travel
+in each manager VM's `user-data` metadata, which anyone who can read the
+instance in this project (for example `roles/viewer`) can see; on the VM
+only root can read it. Worker-only VMs carry the join token only.
+
+**Scaling:** raise `worker_count` and apply; the new VMs join on boot.
+Lowering it destroys the highest-numbered VMs: their nodes go away with
+them, and QoD reassigns their slots after `reassignAfterSec` (600 s by
+default). Changing `manager_count` re-renders every VM's HAProxy backend
+list, so every VM is replaced: plan it as a maintenance window.
+
+**Upgrade in place** (no rebuild), one VM at a time, managers one at a time:
+set `QOD_VERSION=<new>` in `/etc/qod/worker.env` (every VM) and
+`/etc/quack-on-demand.env` (managers), then
+`sudo systemctl restart quack-on-demand qod-worker`; the units pull the new
+image tag once. Set the same `qod_version` in `terraform.tfvars` too: a later
+rebuild runs whatever tag Terraform renders into cloud-init, and changing
+`qod_version` there replaces every VM.
+
+**Logs:** `sudo journalctl CONTAINER_NAME=qod-manager -f`, `CONTAINER_NAME=qod-worker`,
+`CONTAINER_NAME=qod-haproxy`; `sudo journalctl -u quack-on-demand` (or
+`-u qod-worker`) for the units themselves (preflight, database wait, image
+pull).
+
+**Rebuild one VM:** `terraform apply -replace='module.fleet_vm.google_compute_instance.vm[<i>]'`.
+Any change to a VM's rendered cloud-init also replaces that VM: GCP applies a
+metadata change in place, and cloud-init would not run again.
+
+**Teardown:** the Cloud SQL instance has deletion protection on by default
+(`db_deletion_protection = true`), so `terraform destroy` refuses it. Set it
+to `false`, `terraform apply`, then `terraform destroy`. The bucket is not
+`force_destroy`: empty it first (`gcloud storage rm -r gs://$(terraform output -raw ducklake_bucket)/**`)
+or the destroy stops on it.
+
+## Status
+
+`terraform validate` and `terraform test` (11 runs against mock providers,
+covering the topology rules, both network modes, the REST listener and the
+input guards) pass. A real-project `terraform apply` has not been run yet.
+Unverified until one: QoD fleet HA end to end on GCP (heartbeats through the
+local proxy, node verdict calls between VMs, leader failover behind the
+passthrough load balancer), the load balancer health check against
+`/health` on every replica, DuckDB's object deletes against GCS's
+S3-compatible XML API (maintenance cleanup), and local SSD discovery. Treat
+this stack as ready for a first real apply, not as a validated production
+deployment.

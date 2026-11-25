@@ -1,0 +1,33 @@
+# --- Required: no defaults ---------------------------------------------------
+
+# Public Cloud project id (Control Panel > Public Cloud > project id, 32 hex chars)
+service_name = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# Your workstation: SSH (load balancer port 22, to manager 0) and, with
+# rest_ui_public, the REST/UI listener
+operator_cidr = "203.0.113.4/32"
+
+# Who may reach FlightSQL (31338) and DuckDB (9494) on the load balancer.
+# Empty list = no client listener at all (the safe default).
+flightsql_allowed_cidrs = ["203.0.113.4/32"]
+
+ssh_public_key = "ssh-ed25519 AAAA... you@host"
+
+# Manager admin password. >= 12 chars, never "admin".
+admin_password = "change-me-to-a-real-passphrase"
+
+# --- Fleet shape -------------------------------------------------------------
+
+# worker_count  = 3   # VMs; every VM runs a fleet worker
+# manager_count = 2   # >= 2, <= worker_count; managers run on the first VMs
+
+# network_mode  = "public"   # "public": floating IP on the load balancer; "private": VIP only
+# instance_flavor = "b3-16"  # i1-* for local NVMe spill
+# db_flavor     = "db1-15"   # about 375 connections; db1-4 is too small for a fleet
+
+# --- Common overrides --------------------------------------------------------
+
+# region    = "GRA11"
+# s3_region = "gra"
+# qod_version   = "0.14.2"          # starlakeai/quack-on-demand tag, exact versions only
+# haproxy_image = "haproxy:3.0.31"  # heartbeat proxy, exact versions only

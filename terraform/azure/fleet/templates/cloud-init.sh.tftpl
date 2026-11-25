@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+# ---------------------------------------------------------------------------
+# quack-on-demand fleet VM bootstrap (Ubuntu 24.04, Microsoft Azure)
+# VM ${index} (${fleet_name}, ${vm_ip}), role: worker%{ if is_manager } + manager%{ endif }.
+#
+# Every fleet VM runs, as Docker containers on the host network under systemd:
+#   qod-haproxy  the heartbeat proxy: 127.0.0.1:20990 -> every manager's REST
+#                port, health-checked, so the worker always reaches a live one
+#   qod-worker   the pinned starlakeai/quack-on-demand image in its worker role
+#                (`qod fleet join`): one quack node, assigned by the managers
+%{ if is_manager ~}
+#   qod-manager  the same image in its manager role, fleet runtime, HA on
+#                (active-active with the other managers, leader elected
+#                through PostgreSQL), behind the client load balancer
+%{ endif ~}
+# The worker holds no PostgreSQL or storage credential: the managers send the
+# catalog and Blob Storage settings in each node assignment.
+# ---------------------------------------------------------------------------
+
+export DEBIAN_FRONTEND=noninteractive
+STATE_ROOT=/var/lib/qod
+STATE_DIR="$${STATE_ROOT}/quack-on-demand"
+# The QoD image runs as its built-in non-root user `quack` (uid/gid 1000):
+# every host directory a QoD container writes to is owned by that id.
+CONTAINER_UID=1000
+
+# Docker daemon: host networking only (no docker0 bridge, so a container that
+# is not --network host cannot start), no iptables/nftables rules of its own
+# (nothing is published through NAT that could bypass the host filter), logs
+# to the journal.
+mkdir -p /etc/docker
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "bridge": "none",
+  "iptables": false,
+  "ip6tables": false,
+  "log-driver": "journald"
+}
+JSON
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates curl postgresql-client nftables docker.io
+systemctl enable --now docker
+
+# --- Metadata lockdown (SR-6) ----------------------------------------------
+# Azure's instance metadata service (http://169.254.169.254) answers any local
+# process. It does not serve custom data, but it does serve instance details
+# and, should a managed identity ever be attached, access tokens. Restrict it
+# to root (the Azure agent and cloud-init run as root). Container processes
+# run as non-root uids on the host network, so the rule covers them as well.
+cat > /etc/nftables.conf <<'NFT'
+#!/usr/sbin/nft -f
+flush ruleset
+table inet qod_meta {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    ip daddr 169.254.169.254 meta skuid != 0 drop
+  }
+}
+NFT
+systemctl enable --now nftables
+
+mkdir -p /etc/qod "$${STATE_DIR}/certs"
+
+# --- Local scratch (FR-5, FR-13) --------------------------------------------
+# DuckDB spill only, regenerable by definition. In order of preference: local
+# NVMe direct disks (Lsv3 and similar sizes; RAID0 when several) at /mnt/nvme;
+# the Azure resource (temp) disk that cloud-init mounts at /mnt on sizes that
+# have one (Ddsv5 and similar); the OS disk.
+SCRATCH="$${STATE_ROOT}/scratch"
+mapfile -t NVME < <(lsblk -dpno NAME,MODEL 2>/dev/null | grep 'Microsoft NVMe Direct Disk' | awk '{print $1}' || true)
+if [ "$${#NVME[@]}" -ge 1 ]; then
+  if [ "$${#NVME[@]}" -eq 1 ]; then
+    DEV="$${NVME[0]}"
+  else
+    apt-get install -y --no-install-recommends mdadm
+    mdadm --create --verbose /dev/md0 --level=0 --raid-devices="$${#NVME[@]}" "$${NVME[@]}"
+    mdadm --detail --scan >> /etc/mdadm/mdadm.conf
+    update-initramfs -u
+    DEV=/dev/md0
+  fi
+  mkfs.ext4 -F "$${DEV}"
+  mkdir -p /mnt/nvme
+  mount "$${DEV}" /mnt/nvme
+  echo "UUID=$(blkid -s UUID -o value "$${DEV}") /mnt/nvme ext4 defaults,nofail 0 2" >> /etc/fstab
+  SCRATCH=/mnt/nvme
+else
+  ROOT_SRC="$(findmnt -no SOURCE /)"
+  MNT_SRC="$(findmnt -no SOURCE /mnt || true)"
+  if [ -n "$${MNT_SRC}" ] && [ "$${MNT_SRC}" != "$${ROOT_SRC}" ]; then
+    SCRATCH=/mnt/qod-scratch
+  fi
+fi
+# duckdb-tmp: the worker's node spill (QOD_FLEET_SPILL_DIR: the worker removes
+# leftovers in it at start, so nothing else may share it). manager-tmp: the
+# manager container's own temp (/app/.tmp), kept apart for that reason.
+mkdir -p "$${SCRATCH}/duckdb-tmp" "$${SCRATCH}/manager-tmp"
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${SCRATCH}"
+
+# --- DuckDB memory budget (FR-16) -------------------------------------------
+MEM_TOTAL_MB="$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
+DUCK_MEM_MB="$(awk -v t="$${MEM_TOTAL_MB}" 'BEGIN{printf "%d", t*${duckdb_memory_fraction}}')"
+
+# --- Heartbeat proxy configuration ------------------------------------------
+# qod fleet join talks to exactly one manager URL. HAProxy gives it one that
+# survives a manager loss: every manager's REST port, health-checked on
+# /health, round robin. TCP mode: heartbeats pass through untouched, and the
+# managers see this VM's own address as the source.
+cat > /etc/qod/haproxy.cfg <<'HAPROXY'
+global
+    log stdout format raw local0
+
+defaults
+    mode tcp
+    log global
+    timeout connect 3s
+    timeout client 60s
+    timeout server 60s
+
+frontend fleet_heartbeats
+    bind 127.0.0.1:20990
+    default_backend managers
+
+backend managers
+    balance roundrobin
+    option httpchk GET /health
+    http-check expect status 200
+%{ for i, ip in manager_ips ~}
+    server manager${i} ${ip}:20900 check inter 2s fall 2 rise 2
+%{ endfor ~}
+HAPROXY
+chmod 644 /etc/qod/haproxy.cfg
+
+# --- Secrets (SR-6: root-owned 600; docker hands values to the containers) ---
+# Scope umask 077 to the files that hold secrets: they must never exist even
+# briefly with group/other read access. Restored right after, since later
+# heredocs (helpers, systemd units) rely on the default umask.
+UMASK_SAVED="$(umask)"
+umask 077
+
+# Worker env. Terraform-supplied values go through a QUOTED heredoc: bash never
+# expands them, and `docker run --env-file` reads the file literally too.
+cat > /etc/qod/worker.env <<'WORKEREOF'
+QOD_IMAGE=${qod_image}
+QOD_VERSION=${qod_version}
+QOD_FLEET_NAME=${fleet_name}
+QOD_FLEET_ADVERTISE_HOST=${vm_ip}
+QOD_FLEET_NODE_PORT=21900
+QOD_MANAGER_URL=http://127.0.0.1:20990
+QOD_FLEET_INSECURE=true
+QOD_FLEET_JOIN_TOKEN=${join_token}
+QOD_FLEET_SPILL_DIR=/duckdb-tmp
+WORKEREOF
+# Host-derived node settings: UNQUOTED on purpose, appended.
+cat >> /etc/qod/worker.env <<EOF
+dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='/duckdb-tmp';
+EOF
+chmod 600 /etc/qod/worker.env
+
+%{ if is_manager ~}
+# --- TLS material (SR-2) ----------------------------------------------------
+CERT_DIR="$${STATE_DIR}/certs"
+%{ if tls_mode == "provided" ~}
+cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
+${tls_cert_pem}
+CERTEOF
+cat > "$${CERT_DIR}/server-key.pem" <<'KEYEOF'
+${tls_key_pem}
+KEYEOF
+chmod 600 "$${CERT_DIR}/server-key.pem"
+%{ endif ~}
+# self-signed mode: leave the dir empty; this manager generates its own cert.
+
+# Manager env. Secrets/values below come straight from Terraform interpolation
+# and must never pass through bash expansion (a `$`, backtick or backslash
+# inside a password would otherwise be executed/expanded at provisioning
+# time), so this first heredoc is QUOTED ('ENVEOF'). `docker run --env-file`
+# reads it literally too (no quote handling).
+cat > /etc/quack-on-demand.env <<'ENVEOF'
+QOD_IMAGE=${qod_image}
+QOD_VERSION=${qod_version}
+QOD_PG_HOST=${pg_host}
+QOD_PG_PORT=${pg_port}
+QOD_PG_USER=${pg_user}
+QOD_PG_PASSWORD=${pg_password}
+QOD_PG_DBNAME=qod
+QOD_PG_SCHEMA=main
+# Maintenance database for CREATE/DROP DATABASE: QoD reads QOD_PG_ADMIN_DB,
+# the manager's control-plane bootstrap and the node launcher PG_ADMIN_DB, and
+# tenant-db creation always uses `postgres`, which exists on every Flexible
+# Server.
+QOD_PG_ADMIN_DB=postgres
+PG_ADMIN_DB=postgres
+QOD_DUCKLAKE_DATA_PATH=az://${azure_container}/qod
+QOD_AZURE_CONNECTION_STRING=${azure_connection_string}
+QOD_API_KEY=${api_key}
+QOD_SESSION_JWT_SECRET=${session_jwt_secret}
+QOD_ADMIN_USERNAME=${admin_username}
+QOD_ADMIN_PASSWORD=${admin_password}
+QOD_MAINT_ENABLED=${maintenance_enabled}
+QOD_MAINT_MIN_INTERVAL_MIN=${maintenance_min_interval_min}
+PROXY_TLS_ENABLED=true
+# Fleet runtime with HA: quack nodes run on the fleet workers, several
+# managers run active-active (leader elected through PostgreSQL).
+QOD_RUNTIME_TYPE=fleet
+QOD_HA_ENABLED=true
+QOD_FLEET_JOIN_TOKEN=${join_token}
+# This replica's own plain http:// address on the VM subnet, on the internal
+# listener (REST port + 1): fleet nodes call it back for their statements'
+# verdicts. One per replica, never the load balancer.
+QOD_INTERNAL_URL=http://${vm_ip}:20901
+# Heartbeats from the fleet's own subnet are approved on join; nothing else.
+QOD_FLEET_AUTO_APPROVE=${subnet_cidr}
+ENVEOF
+# Host paths known only at boot: UNQUOTED on purpose, appended.
+cat >> /etc/quack-on-demand.env <<EOF
+PROXY_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
+PROXY_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
+dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='/duckdb-tmp';
+EOF
+chmod 600 /etc/quack-on-demand.env
+%{ endif ~}
+umask "$${UMASK_SAVED}"
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${STATE_ROOT}"
+
+%{ if is_manager ~}
+# --- Preflight: refuse default credentials (SR-1, AC-5) ---------------------
+cat > /usr/local/bin/qod-preflight <<'PREFLIGHT'
+#!/usr/bin/env bash
+# Fails the unit (and therefore the service) when a credential is missing or
+# left at a default-like value. A warning is not sufficient (SR-1).
+set -u
+fail() { echo "PREFLIGHT REFUSED: $*" >&2; exit 78; }
+case "$${QOD_ADMIN_PASSWORD:-}" in
+  ""|admin|password|changeme|qod) fail "QOD_ADMIN_PASSWORD is unset or a default value; set a real password in /etc/quack-on-demand.env" ;;
+esac
+PW="$${QOD_ADMIN_PASSWORD:-}"
+[ "$${#PW}" -ge 12 ] || fail "QOD_ADMIN_PASSWORD is shorter than 12 characters"
+[ -n "$${QOD_PG_PASSWORD:-}" ] || fail "QOD_PG_PASSWORD is empty"
+API_KEY="$${QOD_API_KEY:-}"
+[ "$${#API_KEY}" -ge 20 ] || fail "QOD_API_KEY is missing or too short"
+JWT="$${QOD_SESSION_JWT_SECRET:-}"
+[ "$${#JWT}" -ge 32 ] || fail "QOD_SESSION_JWT_SECRET is missing or shorter than 32 chars"
+TOKEN="$${QOD_FLEET_JOIN_TOKEN:-}"
+[ "$${#TOKEN}" -ge 32 ] || fail "QOD_FLEET_JOIN_TOKEN is missing or shorter than 32 chars"
+[ -n "$${QOD_INTERNAL_URL:-}" ] || fail "QOD_INTERNAL_URL is empty (fleet mode requires it)"
+exit 0
+PREFLIGHT
+chmod +x /usr/local/bin/qod-preflight
+
+# --- Wait for the database (FR-19) ------------------------------------------
+cat > /usr/local/bin/qod-wait-for-db <<'WAITDB'
+#!/usr/bin/env bash
+set -u
+for _ in $(seq 1 60); do
+  pg_isready -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -t 5 >/dev/null 2>&1 && exit 0
+  sleep 5
+done
+echo "database $QOD_PG_HOST:$QOD_PG_PORT not reachable after 300s" >&2
+exit 1
+WAITDB
+chmod +x /usr/local/bin/qod-wait-for-db
+
+%{ endif ~}
+# --- Image pull (FR-11) -----------------------------------------------------
+# Pulls a pinned image only when it is missing, so restarts never depend on
+# the registry. An upgrade changes the tag, which is then pulled once.
+cat > /usr/local/bin/qod-image-pull <<'PULL'
+#!/usr/bin/env bash
+set -u
+IMG="$1"
+docker image inspect "$IMG" >/dev/null 2>&1 && exit 0
+for attempt in 1 2 3 4 5; do
+  docker pull "$IMG" && exit 0
+  sleep $((attempt * 10))
+done
+echo "could not pull $IMG" >&2
+exit 1
+PULL
+chmod +x /usr/local/bin/qod-image-pull
+
+# --- systemd units (FR-18, FR-19) -------------------------------------------
+cat > /etc/systemd/system/qod-haproxy.service <<EOF
+[Unit]
+Description=quack-on-demand fleet heartbeat proxy (Docker)
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/qod-image-pull ${haproxy_image}
+ExecStartPre=-/usr/bin/docker rm -f qod-haproxy
+ExecStart=/usr/bin/docker run --rm --name qod-haproxy --network host \\
+  -v /etc/qod/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro \\
+  ${haproxy_image}
+ExecStop=/usr/bin/docker stop -t 10 qod-haproxy
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# The worker mounts this VM's spill dir at /duckdb-tmp, the image's spill path.
+# ExecStart* lines read QOD_IMAGE / QOD_VERSION from the env file, so an
+# upgrade is an edit of QOD_VERSION plus a restart (see the README).
+cat > /etc/systemd/system/qod-worker.service <<EOF
+[Unit]
+Description=quack-on-demand fleet worker (Docker)
+Requires=docker.service
+After=network-online.target docker.service qod-haproxy.service
+Wants=network-online.target qod-haproxy.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/qod/worker.env
+# Ephemeral scratch (temp disk, local NVMe) comes back empty after a stop:
+# recreate the spill dir owned by the container user before docker would
+# create it as root.
+ExecStartPre=/usr/bin/install -d -o $${CONTAINER_UID} -g $${CONTAINER_UID} $${SCRATCH}/duckdb-tmp
+ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStartPre=-/usr/bin/docker rm -f qod-worker
+ExecStart=/usr/bin/docker run --rm --name qod-worker --network host \\
+  --ulimit nofile=65536:65536 --env-file /etc/qod/worker.env \\
+  -v $${SCRATCH}/duckdb-tmp:/duckdb-tmp \\
+  \$${QOD_IMAGE}:\$${QOD_VERSION} worker
+# qod fleet join stops its node (up to 60 s) before exiting on SIGTERM.
+ExecStop=/usr/bin/docker stop -t 70 qod-worker
+Restart=always
+RestartSec=10
+TimeoutStartSec=1800
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+%{ if is_manager ~}
+MOUNTS="-v $${STATE_ROOT}:$${STATE_ROOT} -v $${SCRATCH}/manager-tmp:/app/.tmp"
+cat > /etc/systemd/system/quack-on-demand.service <<EOF
+[Unit]
+Description=quack-on-demand fleet manager (Docker)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/quack-on-demand.env
+ExecStartPre=/usr/local/bin/qod-preflight
+ExecStartPre=/usr/local/bin/qod-wait-for-db
+ExecStartPre=/usr/bin/install -d -o $${CONTAINER_UID} -g $${CONTAINER_UID} $${SCRATCH}/manager-tmp
+ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStartPre=-/usr/bin/docker rm -f qod-manager
+ExecStart=/usr/bin/docker run --rm --name qod-manager --network host \\
+  --ulimit nofile=65536:65536 --env-file /etc/quack-on-demand.env \\
+  $${MOUNTS} \\
+  \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStop=/usr/bin/docker stop -t 80 qod-manager
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10
+TimeoutStartSec=1800
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+%{ endif ~}
+systemctl daemon-reload
+systemctl enable --now qod-haproxy.service
+%{ if is_manager ~}
+systemctl enable --now quack-on-demand.service
+%{ endif ~}
+systemctl enable --now qod-worker.service

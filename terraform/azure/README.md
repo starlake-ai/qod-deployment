@@ -16,7 +16,8 @@ Three setup options shape the stack (defaults first):
 
 Layout: [`single-node/`](single-node/) is the stack (run Terraform there),
 [`modules/`](modules/) holds its modules (network, postgres, storage,
-instance).
+instance). For several VMs with 2 or more active-active managers behind a
+load balancer, see the fleet stack in [`fleet/`](fleet/).
 
 ## Architecture
 

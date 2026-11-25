@@ -42,3 +42,9 @@ variable "rest_ui_public" {
   description = "Whether REST/UI (20900) is opened to operator_cidr"
   type        = bool
 }
+
+variable "open_duckdb_port" {
+  description = "Also open the DuckDB quack: port (9494) to flightsql_allowed_cidrs (fleet stacks)"
+  type        = bool
+  default     = false
+}

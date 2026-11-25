@@ -90,6 +90,23 @@ resource "azurerm_network_security_rule" "flightsql" {
   network_security_group_name = azurerm_network_security_group.vm.name
 }
 
+# DuckDB `quack:` front door (9494), fleet stacks only: same sources as
+# FlightSQL. Off by default, so the single-node NSG is unchanged.
+resource "azurerm_network_security_rule" "duckdb" {
+  count                       = var.open_duckdb_port ? length(var.flightsql_allowed_cidrs) : 0
+  name                        = "duckdb-${count.index}"
+  priority                    = 300 + count.index
+  direction                   = "Inbound"
+  access                      = "Allow"
+  protocol                    = "Tcp"
+  source_port_range           = "*"
+  destination_port_range      = "9494"
+  source_address_prefix       = var.flightsql_allowed_cidrs[count.index]
+  destination_address_prefix  = "*"
+  resource_group_name         = var.resource_group_name
+  network_security_group_name = azurerm_network_security_group.vm.name
+}
+
 # REST/UI is closed by default (SR-3): the service binds 0.0.0.0, so this
 # filter is what keeps the management plane private. Reach it through
 # `ssh -L 20900:localhost:20900` unless rest_ui_public is set.

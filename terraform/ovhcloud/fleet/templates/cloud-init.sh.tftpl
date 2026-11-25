@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+set -euxo pipefail
+
+# ---------------------------------------------------------------------------
+# quack-on-demand fleet VM bootstrap (Ubuntu 24.04, OVHcloud Public Cloud)
+# VM ${index} (${fleet_name}, ${vm_ip})%{ if is_manager }: manager + worker%{ else }: worker%{ endif }
+#
+# Every fleet VM runs, as Docker containers on the host network:
+#   qod-haproxy      heartbeat proxy: 127.0.0.1:20990 -> every manager's REST
+#                    port, health-checked, so a worker keeps a live manager
+#   qod-worker       a QoD fleet server (`qod fleet join`), one query node
+%{ if is_manager ~}
+#   qod-manager      a QoD manager replica (fleet runtime, HA), behind the
+#                    load balancer; leadership is elected through PostgreSQL
+%{ endif ~}
+# The VM has no public IP: egress through the Public Cloud Gateway.
+# ---------------------------------------------------------------------------
+
+export DEBIAN_FRONTEND=noninteractive
+STATE_ROOT=/var/lib/qod
+# The QoD image runs as its built-in non-root user `quack` (uid/gid 1000):
+# every host directory a QoD container writes to is owned by that id.
+CONTAINER_UID=1000
+
+# Docker daemon: host networking only (no docker0 bridge, so a container that
+# is not --network host cannot start), no iptables/nftables rules of its own,
+# logs to the journal.
+mkdir -p /etc/docker /etc/qod
+cat > /etc/docker/daemon.json <<'JSON'
+{
+  "bridge": "none",
+  "iptables": false,
+  "ip6tables": false,
+  "log-driver": "journald"
+}
+JSON
+
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates curl postgresql-client nftables docker.io
+systemctl enable --now docker
+
+# --- Metadata lockdown (SR-6) ----------------------------------------------
+# user_data is re-readable from http://169.254.169.254 by any local process.
+# Restrict the metadata service to root before anything else runs, so the
+# secrets below are only ever readable by root (the env files) and the
+# containers (via docker). Container processes run as non-root uids on the
+# host network, so the rule covers them as well.
+cat > /etc/nftables.conf <<'NFT'
+#!/usr/sbin/nft -f
+flush ruleset
+table inet qod_meta {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    ip daddr 169.254.169.254 meta skuid != 0 drop
+  }
+}
+NFT
+systemctl enable --now nftables
+
+# --- Local NVMe scratch (FR-5, FR-13) ---------------------------------------
+# i1-* flavors expose local NVMe as extra unformatted disks; mount them (RAID0
+# when several) at /mnt/nvme for DuckDB spill. On flavors without extra disks
+# (b3-*), fall back to the root disk. Scratch is regenerable by definition.
+SCRATCH="$${STATE_ROOT}/scratch"
+ROOT_DISK="$(lsblk -no PKNAME "$(findmnt -no SOURCE /)" | head -1)"
+mapfile -t EXTRA < <(lsblk -dno NAME,TYPE | awk '$2=="disk"{print $1}' | grep -vx -e "$${ROOT_DISK}" || true)
+UNUSED=()
+for D in "$${EXTRA[@]:-}"; do
+  [ -z "$${D}" ] && continue
+  # skip disks that already carry partitions or a filesystem (config drive)
+  if [ -z "$(lsblk -no FSTYPE,PARTTYPE "/dev/$${D}" | tr -d '[:space:]')" ]; then
+    UNUSED+=("/dev/$${D}")
+  fi
+done
+if [ "$${#UNUSED[@]}" -ge 1 ]; then
+  if [ "$${#UNUSED[@]}" -eq 1 ]; then
+    DEV="$${UNUSED[0]}"
+  else
+    apt-get install -y --no-install-recommends mdadm
+    mdadm --create --verbose /dev/md0 --level=0 --raid-devices="$${#UNUSED[@]}" "$${UNUSED[@]}"
+    mdadm --detail --scan >> /etc/mdadm/mdadm.conf
+    update-initramfs -u
+    DEV=/dev/md0
+  fi
+  mkfs.ext4 -F "$${DEV}"
+  mkdir -p /mnt/nvme
+  mount "$${DEV}" /mnt/nvme
+  echo "UUID=$(blkid -s UUID -o value "$${DEV}") /mnt/nvme ext4 defaults,nofail 0 2" >> /etc/fstab
+  SCRATCH=/mnt/nvme
+fi
+mkdir -p "$${SCRATCH}/duckdb-tmp"
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${SCRATCH}"
+
+# --- Image pull (FR-11) -----------------------------------------------------
+# Pulls a pinned image only when it is missing, so restarts never depend on
+# the registry. An upgrade changes the tag, which is then pulled once.
+cat > /usr/local/bin/qod-image-pull <<'PULL'
+#!/usr/bin/env bash
+set -u
+IMG="$1"
+docker image inspect "$IMG" >/dev/null 2>&1 && exit 0
+for attempt in 1 2 3 4 5; do
+  docker pull "$IMG" && exit 0
+  sleep $((attempt * 10))
+done
+echo "could not pull $IMG" >&2
+exit 1
+PULL
+chmod +x /usr/local/bin/qod-image-pull
+
+# --- Heartbeat proxy (every VM) ----------------------------------------------
+# `qod fleet join` heartbeats to exactly one manager URL. HAProxy gives it one
+# that survives the loss of a manager: 127.0.0.1:20990, balanced over every
+# manager's REST port, each health-checked on GET /health. The managers see
+# the heartbeat coming from this VM's own address.
+cat > /etc/qod/haproxy.cfg <<'HAPROXY'
+global
+  log stdout format raw local0 info
+
+defaults
+  mode tcp
+  log global
+  timeout connect 3s
+  timeout client 60s
+  timeout server 60s
+
+frontend fleet_heartbeat
+  bind 127.0.0.1:20990
+  default_backend managers
+
+backend managers
+  balance roundrobin
+  option httpchk
+  http-check send meth GET uri /health ver HTTP/1.1 hdr Host localhost
+  http-check expect status 200
+  default-server check inter 2s fall 2 rise 2
+%{ for i, ip in manager_ips ~}
+  server m${i} ${ip}:20900
+%{ endfor ~}
+HAPROXY
+chmod 644 /etc/qod/haproxy.cfg
+
+cat > /etc/systemd/system/qod-haproxy.service <<'EOF'
+[Unit]
+Description=quack-on-demand fleet heartbeat proxy (HAProxy, Docker)
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/qod-image-pull ${haproxy_image}
+ExecStartPre=-/usr/bin/docker rm -f qod-haproxy
+ExecStart=/usr/bin/docker run --rm --name qod-haproxy --network host \
+  -v /etc/qod/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro ${haproxy_image}
+ExecStop=/usr/bin/docker stop -t 10 qod-haproxy
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# --- Fleet worker (every VM) ---------------------------------------------------
+# A worker holds no PostgreSQL or object-storage credential: the manager sends
+# them in each node assignment. The join token is its only secret.
+UMASK_SAVED="$(umask)"
+umask 077
+cat > /etc/qod/worker.env <<'WORKERENV'
+QOD_IMAGE=${qod_image}
+QOD_VERSION=${qod_version}
+QOD_FLEET_NAME=${fleet_name}
+QOD_FLEET_ADVERTISE_HOST=${vm_ip}
+QOD_FLEET_NODE_PORT=21900
+QOD_MANAGER_URL=http://127.0.0.1:20990
+QOD_FLEET_INSECURE=true
+QOD_FLEET_JOIN_TOKEN=${fleet_join_token}
+QOD_FLEET_SPILL_DIR=/duckdb-tmp
+WORKERENV
+chmod 600 /etc/qod/worker.env
+umask "$${UMASK_SAVED}"
+
+cat > /etc/systemd/system/qod-worker.service <<EOF
+[Unit]
+Description=quack-on-demand fleet worker (Docker)
+Requires=docker.service
+Wants=qod-haproxy.service network-online.target
+After=docker.service qod-haproxy.service network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/qod/worker.env
+# Ephemeral scratch comes back empty after a stop: recreate the spill dir
+# owned by the container user before docker would create it as root.
+ExecStartPre=/usr/bin/install -d -o $${CONTAINER_UID} -g $${CONTAINER_UID} $${SCRATCH}/duckdb-tmp
+ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStartPre=-/usr/bin/docker rm -f qod-worker
+ExecStart=/usr/bin/docker run --rm --name qod-worker --network host \\
+  --ulimit nofile=65536:65536 --env-file /etc/qod/worker.env \\
+  -v $${SCRATCH}/duckdb-tmp:/duckdb-tmp \\
+  \$${QOD_IMAGE}:\$${QOD_VERSION} worker
+# qod fleet join stops its node (up to 60 s) before exiting.
+ExecStop=/usr/bin/docker stop -t 70 qod-worker
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=1800
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+EOF
+%{ if is_manager ~}
+
+# --- Manager (manager VMs only) ------------------------------------------------
+STATE_DIR="$${STATE_ROOT}/quack-on-demand"
+mkdir -p "$${STATE_DIR}/certs"
+
+# DuckDB memory budget for every fleet node (FR-16): all fleet VMs are the
+# same size, and the manager sends this to the nodes it assigns.
+MEM_TOTAL_MB="$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo)"
+DUCK_MEM_MB="$(awk -v t="$${MEM_TOTAL_MB}" 'BEGIN{printf "%d", t*${duckdb_memory_fraction}}')"
+
+# TLS material (SR-2). umask 077 scoped to this section and the env file:
+# they write secrets that must never exist with group/other read access.
+UMASK_SAVED="$(umask)"
+umask 077
+CERT_DIR="$${STATE_DIR}/certs"
+%{ if tls_mode == "provided" ~}
+cat > "$${CERT_DIR}/server-cert.pem" <<'CERTEOF'
+${tls_cert_pem}
+CERTEOF
+cat > "$${CERT_DIR}/server-key.pem" <<'KEYEOF'
+${tls_key_pem}
+KEYEOF
+chmod 600 "$${CERT_DIR}/server-key.pem"
+%{ endif ~}
+# self-signed mode: leave the dir empty; this manager generates its own cert.
+chown -R "$${CONTAINER_UID}:$${CONTAINER_UID}" "$${STATE_ROOT}"
+
+# Env file (SR-6: root-owned 600; docker hands the values to the container).
+# Terraform values go through a QUOTED heredoc ('ENVEOF'): bash never expands
+# a `$`, backtick or backslash in a password, and `docker run --env-file`
+# reads the file literally too.
+cat > /etc/quack-on-demand.env <<'ENVEOF'
+QOD_IMAGE=${qod_image}
+QOD_VERSION=${qod_version}
+QOD_RUNTIME_TYPE=fleet
+QOD_HA_ENABLED=true
+QOD_FLEET_JOIN_TOKEN=${fleet_join_token}
+# This replica's own address for node verdict callbacks: one per replica,
+# never the load balancer.
+QOD_INTERNAL_URL=http://${vm_ip}:20901
+# Only fleet servers on the private subnet are approved on join.
+QOD_FLEET_AUTO_APPROVE=${subnet_cidr}
+QOD_PG_HOST=${pg_host}
+QOD_PG_PORT=${pg_port}
+QOD_PG_USER=${pg_user}
+QOD_PG_PASSWORD=${pg_password}
+QOD_PG_DBNAME=qod
+QOD_PG_SCHEMA=main
+# Maintenance database for CREATE/DROP DATABASE; created by
+# qod-ensure-admin-db (OVH clusters ship `defaultdb` only).
+QOD_PG_ADMIN_DB=postgres
+PG_ADMIN_DB=postgres
+QOD_DUCKLAKE_DATA_PATH=s3://${s3_bucket}/qod
+QOD_S3_ENDPOINT=${s3_endpoint}
+QOD_S3_REGION=${s3_region}
+QOD_S3_URL_STYLE=vhost
+QOD_S3_USE_SSL=true
+QOD_S3_ACCESS_KEY_ID=${s3_access_key_id}
+QOD_S3_SECRET_ACCESS_KEY=${s3_secret_access_key}
+QOD_API_KEY=${api_key}
+QOD_SESSION_JWT_SECRET=${session_jwt_secret}
+QOD_ADMIN_USERNAME=${admin_username}
+QOD_ADMIN_PASSWORD=${admin_password}
+QOD_MAINT_ENABLED=${maintenance_enabled}
+QOD_MAINT_MIN_INTERVAL_MIN=${maintenance_min_interval_min}
+PROXY_TLS_ENABLED=true
+ENVEOF
+# Host values known only at boot: UNQUOTED on purpose, appended.
+cat >> /etc/quack-on-demand.env <<EOF
+PROXY_TLS_CERT_CHAIN=$${CERT_DIR}/server-cert.pem
+PROXY_TLS_PRIVATE_KEY=$${CERT_DIR}/server-key.pem
+dbInitSql=SET memory_limit='$${DUCK_MEM_MB}MiB'; SET temp_directory='/duckdb-tmp';
+EOF
+chmod 600 /etc/quack-on-demand.env
+umask "$${UMASK_SAVED}"
+
+# Preflight: refuse default credentials (SR-1, AC-5).
+cat > /usr/local/bin/qod-preflight <<'PREFLIGHT'
+#!/usr/bin/env bash
+# Fails the unit (and therefore the service) when a credential is missing or
+# left at a default-like value. A warning is not sufficient (SR-1).
+set -u
+fail() { echo "PREFLIGHT REFUSED: $*" >&2; exit 78; }
+case "$${QOD_ADMIN_PASSWORD:-}" in
+  ""|admin|password|changeme|qod) fail "QOD_ADMIN_PASSWORD is unset or a default value; set a real password in /etc/quack-on-demand.env" ;;
+esac
+PW="$${QOD_ADMIN_PASSWORD:-}"
+[ "$${#PW}" -ge 12 ] || fail "QOD_ADMIN_PASSWORD is shorter than 12 characters"
+[ -n "$${QOD_PG_PASSWORD:-}" ] || fail "QOD_PG_PASSWORD is empty"
+API_KEY="$${QOD_API_KEY:-}"
+[ "$${#API_KEY}" -ge 20 ] || fail "QOD_API_KEY is missing or too short"
+JWT="$${QOD_SESSION_JWT_SECRET:-}"
+[ "$${#JWT}" -ge 32 ] || fail "QOD_SESSION_JWT_SECRET is missing or shorter than 32 chars"
+TOKEN="$${QOD_FLEET_JOIN_TOKEN:-}"
+[ "$${#TOKEN}" -ge 32 ] || fail "QOD_FLEET_JOIN_TOKEN is missing or shorter than 32 chars"
+exit 0
+PREFLIGHT
+chmod +x /usr/local/bin/qod-preflight
+
+# Wait for the private DB link (FR-19).
+cat > /usr/local/bin/qod-wait-for-db <<'WAITDB'
+#!/usr/bin/env bash
+set -u
+for _ in $(seq 1 60); do
+  pg_isready -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -t 5 >/dev/null 2>&1 && exit 0
+  sleep 5
+done
+echo "database $QOD_PG_HOST:$QOD_PG_PORT not reachable after 300s" >&2
+exit 1
+WAITDB
+chmod +x /usr/local/bin/qod-wait-for-db
+
+# Maintenance database: OVH clusters ship `defaultdb` only; QoD creates tenant
+# databases from `postgres`. Idempotent: every manager may run it.
+cat > /usr/local/bin/qod-ensure-admin-db <<'ADMINDB'
+#!/usr/bin/env bash
+set -euo pipefail
+export PGPASSWORD="$QOD_PG_PASSWORD" PGSSLMODE=require PGCONNECT_TIMEOUT=10
+q() { psql -XAtq -h "$QOD_PG_HOST" -p "$QOD_PG_PORT" -U "$QOD_PG_USER" -d defaultdb -v ON_ERROR_STOP=1 -c "$1"; }
+if [ "$(q "SELECT 1 FROM pg_database WHERE datname = 'postgres'")" != 1 ]; then
+  # Two managers may race here: a concurrent creation is not an error.
+  q "CREATE DATABASE postgres" || [ "$(q "SELECT 1 FROM pg_database WHERE datname = 'postgres'")" = 1 ]
+  echo "postgres maintenance database present"
+fi
+ADMINDB
+chmod +x /usr/local/bin/qod-ensure-admin-db
+
+cat > /etc/systemd/system/quack-on-demand.service <<EOF
+[Unit]
+Description=quack-on-demand manager replica (fleet, HA, Docker)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/quack-on-demand.env
+ExecStartPre=/usr/local/bin/qod-preflight
+ExecStartPre=/usr/local/bin/qod-wait-for-db
+ExecStartPre=/usr/local/bin/qod-ensure-admin-db
+ExecStartPre=/usr/bin/install -d -o $${CONTAINER_UID} -g $${CONTAINER_UID} $${SCRATCH}/duckdb-tmp
+ExecStartPre=/usr/local/bin/qod-image-pull \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStartPre=-/usr/bin/docker rm -f qod-manager
+ExecStart=/usr/bin/docker run --rm --name qod-manager --network host \\
+  --ulimit nofile=65536:65536 --env-file /etc/quack-on-demand.env \\
+  -v $${STATE_ROOT}:$${STATE_ROOT} \\
+  \$${QOD_IMAGE}:\$${QOD_VERSION}
+ExecStop=/usr/bin/docker stop -t 80 qod-manager
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10
+TimeoutStartSec=1800
+TimeoutStopSec=90
+
+[Install]
+WantedBy=multi-user.target
+EOF
+%{ endif ~}
+
+systemctl daemon-reload
+systemctl enable --now qod-haproxy.service
+%{ if is_manager ~}
+systemctl enable --now quack-on-demand.service
+%{ endif ~}
+systemctl enable --now qod-worker.service

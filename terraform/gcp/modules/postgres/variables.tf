@@ -27,3 +27,9 @@ variable "private_network" {
   description = "VPC id Cloud SQL gets its private IP in (after Private Service Access exists)"
   type        = string
 }
+
+variable "max_connections" {
+  description = "Cloud SQL max_connections flag; null keeps the tier's default"
+  type        = number
+  default     = null
+}

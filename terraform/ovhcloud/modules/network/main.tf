@@ -13,7 +13,7 @@ resource "ovh_cloud_project_network_private" "net" {
   service_name = var.service_name
   name         = "${var.name}-private"
   regions      = [var.region]
-  vlan_id      = 142
+  vlan_id      = var.vlan_id
 }
 
 # DHCP on: the instance's private NIC and the DB nodes get addresses without
@@ -29,6 +29,16 @@ resource "ovh_cloud_project_network_private_subnet_v2" "subnet" {
   cidr              = var.cidr
   dhcp              = true
   enable_gateway_ip = var.enable_gateway
+
+  # Optional: keep DHCP-assigned addresses (gateway, database nodes, load
+  # balancer ports) out of a low range reserved for fixed VM addresses.
+  dynamic "allocation_pools" {
+    for_each = var.dhcp_pool_start != "" ? [1] : []
+    content {
+      start = var.dhcp_pool_start
+      end   = var.dhcp_pool_end
+    }
+  }
 }
 
 # Egress for a VM with no public IP: image pulls, package installs, S3.

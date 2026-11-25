@@ -15,3 +15,8 @@ output "nat_gateway_ids" {
   description = "NAT gateway id (one element in private network mode, empty otherwise)"
   value       = azurerm_nat_gateway.this[*].id
 }
+
+output "vm_subnet_cidr" {
+  description = "CIDR of the VM subnet (fleet stacks derive static VM addresses from it)"
+  value       = local.vm_subnet_cidr
+}

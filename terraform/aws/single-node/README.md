@@ -95,8 +95,8 @@ ssh_public_key = "ssh-ed25519 AAAA... qod-aws"
 ### Benchmark profile
 
 `terraform.tfvars.bench.example` is the iso-resource benchmark profile
-(i4i.16xlarge, DuckLake on S3, access logging on, eu-west-3). It pairs with
-the EKS root's 4x i4i.4xlarge fleet; the harness lives in the qod-bench repo.
+(i4i.16xlarge, DuckLake on S3, access logging on, eu-west-3); the harness
+lives in the qod-bench repo.
 
 ## Step 4 — Init, plan, apply
 
