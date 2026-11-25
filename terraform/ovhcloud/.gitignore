@@ -1,0 +1,17 @@
+# Terraform local state and workdirs
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan*
+crash.log
+
+# Rendered secrets, local certs
+*.pem
+*.key
+
+# The plan requires the ROOT provider lock file committed; the repo root
+# .gitignore ignores lock files globally, so re-include only the root one.
+# Module dirs are validated standalone but their stray lock files stay ignored.
+!/single-node/.terraform.lock.hcl

@@ -1,0 +1,33 @@
+# --- Required: no defaults ---------------------------------------------------
+
+# Public Cloud project id (Control Panel > Public Cloud > project id, 32 hex chars)
+service_name = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+
+# Your workstation, for SSH
+operator_cidr = "203.0.113.4/32"
+
+# Who may reach the FlightSQL edge. Empty list = nobody (the safe default).
+flightsql_allowed_cidrs = ["203.0.113.4/32"]
+
+ssh_public_key = "ssh-ed25519 AAAA... you@host"
+
+# Manager admin password. >= 12 chars, never "admin".
+admin_password = "change-me-to-a-real-passphrase"
+
+# --- Common overrides --------------------------------------------------------
+
+# region    = "GRA11"
+# s3_region = "gra"
+
+# Production analytics: local-NVMe IOPS flavor instead of the b3-16 default
+# instance_flavor = "i1-45"
+
+# QoD release (the starlakeai/quack-on-demand image tag); exact versions only
+# qod_version = "0.14.2"
+
+# --- Setup options -----------------------------------------------------------
+
+# ducklake_storage    = "s3"       # or "local": persistent Block Storage volume at /srv/qod-data
+# postgres_mode       = "managed"  # or "local": PostgreSQL container on the VM, 127.0.0.1 only
+# network_mode        = "public"   # or "private": no public IP, egress through a Public Cloud Gateway
+# data_volume_size_gb = 100        # created when either local mode is used
