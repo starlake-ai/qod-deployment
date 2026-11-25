@@ -9,15 +9,20 @@ terraform {
   }
 }
 
-# Random suffix: bucket names are global across all of GCS.
+# Random suffix: bucket names are global across all of GCS. Kept even when
+# bucket_name is set, so switching between the two never churns the state.
 resource "random_id" "bucket" {
   byte_length = 4
+}
+
+locals {
+  bucket_name = var.bucket_name != "" ? var.bucket_name : "${var.name}-ducklake-${random_id.bucket.hex}"
 }
 
 # Not force_destroy: a bucket holding DuckLake data must be emptied on purpose
 # before terraform destroy can remove it.
 resource "google_storage_bucket" "ducklake" {
-  name                        = "${var.name}-ducklake-${random_id.bucket.hex}"
+  name                        = local.bucket_name
   location                    = var.region
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"

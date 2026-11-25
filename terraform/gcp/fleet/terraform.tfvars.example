@@ -24,6 +24,8 @@ admin_password = "change-me-to-a-real-passphrase"
 
 # --- Common overrides --------------------------------------------------------
 
+# bucket_name = ""   # exact GCS bucket name; empty generates <name_prefix>-ducklake-<8 hex>
+
 # region = "europe-west1"
 # zone   = "europe-west1-b"
 
