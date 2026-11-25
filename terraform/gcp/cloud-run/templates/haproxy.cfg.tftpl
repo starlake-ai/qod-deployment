@@ -1,0 +1,43 @@
+# Edge sidecar of the QoD Cloud Run service (rendered by Terraform).
+#
+# Cloud Run gives an instance ONE ingress port and terminates TLS in front of
+# it, then speaks cleartext HTTP/2 (h2c) to the container. QoD listens on three
+# ports, so this proxy splits the stream by request:
+#   gRPC (FlightSQL)               -> 127.0.0.1:31338, h2c (PROXY_TLS_ENABLED=false)
+#   /quack or application/vnd.duckdb (DuckDB Quack wire) -> 127.0.0.1:9494
+#   everything else (REST API, UI) -> 127.0.0.1:20900
+# All containers of an instance share one network namespace, so 127.0.0.1 is
+# the manager container.
+
+global
+  log stdout format raw local0 info
+  maxconn 4096
+
+defaults
+  mode http
+  log global
+  option httplog
+  option dontlognull
+  timeout connect 5s
+  # Cloud Run cuts a request at the service timeout; never cut it earlier.
+  timeout client ${timeout_sec}s
+  timeout server ${timeout_sec}s
+  timeout tunnel ${timeout_sec}s
+
+frontend edge
+  bind :${port} proto h2
+  acl is_grpc  req.hdr(content-type) -m beg application/grpc
+  acl is_quack path_beg /quack
+  acl is_quack req.hdr(content-type) -m beg application/vnd.duckdb
+  use_backend flightsql if is_grpc
+  use_backend quack if is_quack
+  default_backend rest
+
+backend flightsql
+  server qod 127.0.0.1:31338 proto h2
+
+backend quack
+  server qod 127.0.0.1:9494
+
+backend rest
+  server qod 127.0.0.1:20900
