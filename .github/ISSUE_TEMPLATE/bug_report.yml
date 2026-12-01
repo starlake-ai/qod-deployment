@@ -1,0 +1,75 @@
+name: "Bug report"
+description: "A stack fails to apply, deploys something wrong, or the docs lead you astray."
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for filing a bug. If the problem is in the QoD gateway itself
+        (a query fails, the admin UI misbehaves) rather than in how it is
+        deployed, please open it in [starlake-ai/qod](https://github.com/starlake-ai/qod/issues).
+
+        **Remove secrets and real IP addresses** from everything you paste below.
+
+  - type: dropdown
+    id: stack
+    attributes:
+      label: "Stack"
+      options:
+        - terraform/aws/single-node
+        - terraform/aws/fleet
+        - terraform/gcp/single-node
+        - terraform/gcp/fleet
+        - terraform/gcp/cloud-run
+        - terraform/azure/single-node
+        - terraform/azure/fleet
+        - terraform/ovhcloud/single-node
+        - terraform/ovhcloud/fleet
+        - coolify
+        - Other / several
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: "What happened"
+      description: "One or two sentences."
+      placeholder: "terraform apply fails creating the Cloud SQL instance when network_mode = \"private\"."
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: "Your terraform.tfvars (redacted)"
+      description: "The variables you set, with passwords, keys and real addresses replaced."
+      render: hcl
+    validations:
+      required: false
+
+  - type: textarea
+    id: output
+    attributes:
+      label: "Error output or logs"
+      description: "The failing Terraform output, or `journalctl -u quack-on-demand` from the VM (`-u qod-worker` on a fleet worker)."
+      render: shell
+    validations:
+      required: false
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: "What you expected"
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: "Versions"
+      description: "Commit or tag of this repo, `terraform version`, and `qod_version` if you changed it."
+      placeholder: "main @ 143c1bf, Terraform 1.14.8, qod_version default"
+    validations:
+      required: true
