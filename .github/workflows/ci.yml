@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fmt:
+    name: terraform fmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "~1.14"
+      - run: terraform fmt -check -recursive -diff terraform
+
+  test:
+    name: ${{ matrix.stack }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        stack:
+          - terraform/aws/single-node
+          - terraform/aws/fleet
+          - terraform/gcp/single-node
+          - terraform/gcp/fleet
+          - terraform/gcp/cloud-run
+          - terraform/azure/single-node
+          - terraform/azure/fleet
+          - terraform/ovhcloud/single-node
+          - terraform/ovhcloud/fleet
+    defaults:
+      run:
+        working-directory: ${{ matrix.stack }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "~1.14"
+          terraform_wrapper: false
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      # Mocked providers: no cloud credentials, nothing is created.
+      - run: terraform test

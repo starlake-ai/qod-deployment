@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "Question or discussion"
+    url: https://discord.gg/xHj9D6Rebp
+    about: "Ask on Discord. Issues are for bugs and feature requests."
+  - name: "Problem with the QoD gateway itself"
+    url: https://github.com/starlake-ai/qod/issues
+    about: "Queries, the admin UI, clients and drivers belong in the qod repository."
+  - name: "Security report (private)"
+    url: https://github.com/starlake-ai/qod-deployment/security/advisories/new
+    about: "Report security problems privately, never in a public issue."
