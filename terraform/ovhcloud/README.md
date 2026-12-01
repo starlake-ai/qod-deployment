@@ -16,12 +16,6 @@ Three setup options shape the stack (defaults first):
 
 The diagram below is the default (`s3`, `managed`, `public`).
 
-The primary audience for this artifact is a cloud-provider partnership
-conversation (OVHcloud today, a second sovereign cloud later): a working
-reference architecture is the deliverable that makes such a partnership
-concrete. End users who want to run QoD durably in their own OVHcloud
-account are the secondary audience, and this same stack is what they use.
-
 Layout: [`single-node/`](single-node/) is the single-VM stack described
 here, [`fleet/`](fleet/) a multi-VM fleet (2+ managers, N workers, behind a
 load balancer), and [`modules/`](modules/) the provider modules both use.

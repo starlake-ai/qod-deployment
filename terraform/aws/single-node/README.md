@@ -77,11 +77,11 @@ Edit it so it reads (substitute your IP and the public key from Step 1):
 
 ```hcl
 region         = "eu-west-3"
-operator_cidr  = "78.193.32.254/32"
+operator_cidr  = "203.0.113.10/32"
 ssh_public_key = "ssh-ed25519 AAAA... qod-aws"
 admin_password = "a-long-random-password"     # required: 12+ characters, not a default-like value
 
-flightsql_allowed_cidrs = ["78.193.32.254/32"] # FlightSQL is closed until you list ranges here
+flightsql_allowed_cidrs = ["203.0.113.10/32"] # FlightSQL is closed until you list ranges here
 # rest_ui_public        = true                 # open REST/UI (20900) to operator_cidr; default false = SSH tunnel only
 
 # Optional overrides (defaults shown):
@@ -192,7 +192,7 @@ All connection details are Terraform outputs. Run these from this directory
 
 ```bash
 terraform output                       # all outputs (sensitive ones show as <sensitive>)
-terraform output -raw flightsql_endpoint   # e.g. 52.16.46.107:31338  (unquoted, script-friendly)
+terraform output -raw flightsql_endpoint   # e.g. 198.51.100.7:31338  (unquoted, script-friendly)
 terraform output -raw admin_password       # reveal a sensitive value
 terraform output -json                 # everything incl. secrets, e.g.:
 terraform output -json | jq -r '.rest_ui_url.value'
