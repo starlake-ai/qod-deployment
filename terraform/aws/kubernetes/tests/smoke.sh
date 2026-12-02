@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/aws/kubernetes in a real AWS account: applies
 # the whole stack (VPC, EKS, RDS, bucket, QoD), runs the shared cluster checks
 # of terraform/modules/qod-kubernetes/tests/smoke-lib.sh through the NLB, then
