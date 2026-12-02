@@ -809,3 +809,250 @@ run "outputs_carry_no_secret" {
     error_message = "Grafana is reached through a port-forward"
   }
 }
+
+# --- Storage: Azure, keyless S3, S3 Express -----------------------------------
+
+run "refuses_gs" {
+  command = plan
+  variables { data_path = "gs://qod-test/qod" }
+  expect_failures = [var.data_path]
+}
+
+run "refuses_an_unknown_scheme" {
+  command = plan
+  variables { data_path = "file:///data/qod" }
+  expect_failures = [var.data_path]
+}
+
+run "s3_path_needs_s3" {
+  command = plan
+
+  variables {
+    s3            = null
+    s3_access_key = ""
+    s3_secret_key = ""
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "azure_path_needs_azure" {
+  command = plan
+  variables { data_path = "az://ducklake/qod/" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "s3_and_azure_are_exclusive" {
+  command = plan
+  variables { azure = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" } }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "rejects_a_bad_azure_account" {
+  command = plan
+
+  variables {
+    data_path = "az://ducklake/qod/"
+    s3        = null
+    azure     = { account_name = "Qod-Lake", client_id = "00000000-0000-0000-0000-000000000001" }
+  }
+
+  expect_failures = [var.azure]
+}
+
+run "azure_has_no_s3_keys" {
+  command = plan
+
+  variables {
+    data_path = "az://ducklake/qod/"
+    s3        = null
+    azure     = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "azure_workload_identity" {
+  command = plan
+
+  variables {
+    data_path     = "az://ducklake/qod/"
+    s3            = null
+    s3_access_key = ""
+    s3_secret_key = ""
+    azure         = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" }
+  }
+
+  assert {
+    condition = yamldecode(helm_release.qod.values[0]).azure == {
+      accountName      = "qodducklake"
+      credentialChain  = "workload_identity"
+      workloadIdentity = { enabled = true }
+    }
+    error_message = "an Azure data path signs through the Workload Identity credential chain"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).serviceAccount.annotations["azure.workload.identity/client-id"] == "00000000-0000-0000-0000-000000000001"
+    error_message = "the QoD service account, which query pods share, carries the identity's client id"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).s3 == { accessKey = "", secretKey = "" } && length(kubernetes_secret_v1.s3) == 0
+    error_message = "no S3 settings or Secret with Azure, and the chart's demo keys are overridden"
+  }
+
+  assert {
+    condition     = !can(yamldecode(helm_release.qod.values[0]).env)
+    error_message = "no S3 env with Azure"
+  }
+}
+
+run "azure_keeps_other_annotations" {
+  command = plan
+
+  variables {
+    data_path                   = "abfss://ducklake@qodducklake.dfs.core.windows.net/qod/"
+    s3                          = null
+    s3_access_key               = ""
+    s3_secret_key               = ""
+    azure                       = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" }
+    service_account_annotations = { "example.com/owner" = "data" }
+  }
+
+  assert {
+    condition     = length(yamldecode(helm_release.qod.values[0]).serviceAccount.annotations) == 2
+    error_message = "the client-id annotation is added to service_account_annotations, not instead of them"
+  }
+}
+
+run "keyless_s3_reaches_the_query_pods" {
+  command = plan
+
+  variables {
+    s3_access_key = ""
+    s3_secret_key = ""
+    s3            = { endpoint = "https://s3.eu-west-3.amazonaws.com", region = "eu-west-3" }
+  }
+
+  assert {
+    condition = yamldecode(helm_release.qod.values[0]).env == {
+      QOD_S3_ENDPOINT  = "https://s3.eu-west-3.amazonaws.com"
+      QOD_S3_REGION    = "eu-west-3"
+      QOD_S3_URL_STYLE = "vhost"
+      QOD_S3_USE_SSL   = "true"
+    }
+    error_message = "without keys the chart renders no QOD_S3_*: the module sets them as manager env, which the manager forwards to query pods"
+  }
+}
+
+run "static_keys_set_no_s3_env" {
+  command = plan
+
+  assert {
+    condition     = !can(yamldecode(helm_release.qod.values[0]).env)
+    error_message = "with keys the chart's own QOD_S3_* apply: no env override"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).s3.useSsl == false
+    error_message = "s3.useSsl stays a boolean, so existing releases see no change"
+  }
+}
+
+run "s3_express_keyless" {
+  command = plan
+
+  variables {
+    data_path     = "s3://qod-express--euw3-az1--x-s3/qod/"
+    s3            = { endpoint = "s3express-euw3-az1.eu-west-3.amazonaws.com", region = "eu-west-3", url_style = "vhost" }
+    s3_access_key = ""
+    s3_secret_key = ""
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).env.QOD_S3_ENDPOINT == "s3express-euw3-az1.eu-west-3.amazonaws.com" && yamldecode(helm_release.qod.values[0]).env.QOD_S3_URL_STYLE == "vhost"
+    error_message = "the zonal endpoint and vhost style reach the query pods"
+  }
+}
+
+run "s3_express_needs_vhost" {
+  command = plan
+
+  variables {
+    data_path = "s3://qod-express--euw3-az1--x-s3/qod/"
+    s3        = { endpoint = "s3express-euw3-az1.eu-west-3.amazonaws.com", region = "eu-west-3", url_style = "path" }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "s3_express_needs_a_trailing_slash" {
+  command = plan
+
+  variables {
+    data_path = "s3://qod-express--euw3-az1--x-s3/qod"
+    s3        = { endpoint = "s3express-euw3-az1.eu-west-3.amazonaws.com", region = "eu-west-3" }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "manager_env_reaches_the_managers" {
+  command = plan
+
+  variables {
+    s3_access_key = ""
+    s3_secret_key = ""
+    manager_env   = { PG_ADMIN_DB = "defaultdb" }
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).env.PG_ADMIN_DB == "defaultdb" && yamldecode(helm_release.qod.values[0]).env.QOD_S3_ENDPOINT == "http://s3.example.internal:8333"
+    error_message = "manager_env lands in the chart's env, next to the keyless S3 settings"
+  }
+}
+
+run "manager_env_alone" {
+  command = plan
+  variables { manager_env = { PG_ADMIN_DB = "defaultdb" } }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).env == { PG_ADMIN_DB = "defaultdb" }
+    error_message = "with static keys, env holds manager_env only"
+  }
+}
+
+run "manager_env_refuses_chart_keys" {
+  command = plan
+  variables { manager_env = { QOD_POD_IP = "192.0.2.1" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_a_module_setting" {
+  command = plan
+  variables { manager_env = { QOD_PG_HOST = "pg.other.internal" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_a_bad_name" {
+  command = plan
+  variables { manager_env = { "PG-ADMIN-DB" = "defaultdb" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_keeps_java_opts_free" {
+  command = plan
+  variables { manager_env = { JAVA_OPTS = "-XX:MaxRAMPercentage=60" } }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).env.JAVA_OPTS == "-XX:MaxRAMPercentage=60"
+    error_message = "JAVA_OPTS, which the chart lets env replace, is allowed"
+  }
+}
+
+run "manager_env_refuses_s3_keys" {
+  command = plan
+  variables { manager_env = { QOD_S3_ENDPOINT = "https://s3.example.com" } }
+  expect_failures = [var.manager_env]
+}

@@ -78,32 +78,57 @@ variable "postgres_password" {
 # --- Storage ------------------------------------------------------------------
 
 variable "data_path" {
-  description = "Where DuckLake writes data files, for example s3://qod-ducklake/qod."
+  description = "Where DuckLake writes data files: s3://<bucket>/<prefix> with s3, or az://<container>/<prefix> (also azure://, abfss://) with azure. GCS: s3://<bucket>/<prefix> with s3.endpoint = \"storage.googleapis.com\" and HMAC keys."
   type        = string
 
   validation {
-    condition     = startswith(var.data_path, "s3://")
-    error_message = "data_path must be an s3:// URL."
+    condition     = !startswith(lower(var.data_path), "gs://")
+    error_message = "gs:// is not supported: the chart drops the keys for it. Use s3://<bucket>/<prefix> with s3 = { endpoint = \"storage.googleapis.com\", region = \"auto\", url_style = \"path\" } and HMAC keys in s3_access_key and s3_secret_key."
+  }
+
+  validation {
+    condition     = can(regex("^(s3|az|azure|abfss)://", var.data_path))
+    error_message = "data_path must be an s3://, az://, azure:// or abfss:// URL."
   }
 }
 
 variable "s3" {
-  description = "S3-compatible endpoint serving data_path."
+  description = "S3-compatible endpoint serving an s3:// data_path. Null with an Azure data_path."
   type = object({
     endpoint  = string
     region    = optional(string, "us-east-1")
     url_style = optional(string, "vhost")
     use_ssl   = optional(bool, true)
   })
+  default = null
 
   validation {
-    condition     = contains(["path", "vhost"], var.s3.url_style)
+    condition     = var.s3 == null ? true : contains(["path", "vhost"], var.s3.url_style)
     error_message = "s3.url_style must be \"path\" or \"vhost\"."
   }
 }
 
+variable "azure" {
+  description = "Azure Blob storage serving an az://, azure:// or abfss:// data_path, signed by AKS Workload Identity: account_name is the storage account, client_id the user-assigned identity's client id. The identity needs a federated credential for the service_account output and \"Storage Blob Data Contributor\" on the container. Null with an s3:// data_path."
+  type = object({
+    account_name = string
+    client_id    = string
+  })
+  default = null
+
+  validation {
+    condition     = var.azure == null ? true : can(regex("^[a-z0-9]{3,24}$", var.azure.account_name))
+    error_message = "azure.account_name must be 3 to 24 lowercase letters or digits."
+  }
+
+  validation {
+    condition     = var.azure == null ? true : var.azure.client_id != ""
+    error_message = "azure.client_id must be the user-assigned identity's client id."
+  }
+}
+
 variable "s3_access_key" {
-  description = "S3 access key id. Empty together with s3_secret_key: the query pods use their credential chain (pod identity)."
+  description = "S3 access key id. Empty together with s3_secret_key: the query pods sign with their credential chain (EKS Pod Identity, IRSA), and the module passes s3's endpoint, region, URL style and TLS flag as manager env, which the manager forwards to them."
   type        = string
   default     = ""
   sensitive   = true
@@ -123,9 +148,25 @@ variable "s3_secret_key" {
 }
 
 variable "service_account_annotations" {
-  description = "Annotations of the QoD service account, which query pods also run under (IRSA, Workload Identity)."
+  description = "Annotations of the QoD service account (the service_account output), which query pods also run under (IRSA, for example). With azure the module adds azure.workload.identity/client-id itself."
   type        = map(string)
   default     = {}
+}
+
+variable "manager_env" {
+  description = "Extra environment variables of the QoD managers (the chart's env, which wins over its ConfigMap), for QoD settings the module does not model: PG_ADMIN_DB, for example, when the server's maintenance database is not named postgres. They reach the managers only: QoD forwards to its query pods nothing but its S3 and Azure settings, which s3 and azure set. Every variable the chart sets is refused, JAVA_OPTS excepted. Not for secrets: values land in Helm values."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for k in keys(var.manager_env) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", k))])
+    error_message = "manager_env keys must be environment variable names: letters, digits and _, not starting with a digit."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.manager_env), local.chart_env_names)) == 0
+    error_message = "manager_env may not set a variable the chart or the module sets: ${join(", ", sort(setintersection(keys(var.manager_env), local.chart_env_names)))}."
+  }
 }
 
 # --- Exposure -----------------------------------------------------------------

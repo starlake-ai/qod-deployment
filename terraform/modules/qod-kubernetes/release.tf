@@ -29,7 +29,67 @@ locals {
     ports = [{ protocol = "TCP", port = r.port }]
   }]
 
-  qod_values = {
+  # Without keys the chart renders no QOD_S3_* at all (qod.s3Enabled needs
+  # them), so the endpoint, region, URL style and TLS flag go in as manager
+  # env. The manager forwards QOD_S3_* to every query pod it spawns
+  # (NodeSecretFiles.CloudSettingKeys), and the pod's credential chain signs.
+  s3_keyless_env = var.s3 != null && !local.s3_keys ? {
+    QOD_S3_ENDPOINT  = var.s3.endpoint
+    QOD_S3_REGION    = var.s3.region
+    QOD_S3_URL_STYLE = var.s3.url_style
+    QOD_S3_USE_SSL   = var.s3.use_ssl ? "true" : "false"
+  } : {}
+  # Manager env (the chart's env, which wins over its ConfigMap).
+  qod_env = merge(var.manager_env, local.s3_keyless_env)
+
+  # Every variable chart 0.16.1 sets on the manager container (configmap.yaml
+  # and deployment.yaml's env, and the names validateValues refuses), all
+  # driven through the chart's values: manager_env may not replace one, since
+  # the chart's env wins over its ConfigMap. JAVA_OPTS stays free: the chart
+  # lets env replace javaOpts.
+  chart_env_names = [
+    "PROXY_TLS_CERT_CHAIN", "PROXY_TLS_ENABLED", "PROXY_TLS_PRIVATE_KEY",
+    "QOD_ADMIN_PASSWORD", "QOD_ADMIN_USERNAME",
+    "QOD_AUTH_KEYCLOAK_BASE_URL", "QOD_AUTH_KEYCLOAK_CLIENT_ID", "QOD_AUTH_KEYCLOAK_CLIENT_SECRET",
+    "QOD_AUTH_KEYCLOAK_ENABLED", "QOD_AUTH_KEYCLOAK_ISSUER", "QOD_AUTH_KEYCLOAK_REALM",
+    "QOD_AZURE_ACCOUNT_NAME", "QOD_AZURE_CREDENTIAL_CHAIN",
+    "QOD_BOOTSTRAP_YAML", "QOD_DATA_EDGE_ENABLED", "QOD_DRAIN_TIMEOUT_SEC", "QOD_DUCKLAKE_DATA_PATH",
+    "QOD_HA_ENABLED", "QOD_INTERNAL_PORT", "QOD_INTERNAL_URL",
+    "QOD_K8S_AZURE_WORKLOAD_IDENTITY", "QOD_K8S_IMAGE", "QOD_K8S_NAMESPACE", "QOD_K8S_SERVICE_ACCOUNT",
+    "QOD_METRICS_SINK", "QOD_MGMT_IDENTITY_SOURCE", "QOD_MGMT_OIDC_CLIENT_ID", "QOD_MGMT_OIDC_CLIENT_SECRET",
+    "QOD_MGMT_OIDC_ISSUER_URL", "QOD_MGMT_OIDC_SCOPES", "QOD_MGMT_PUBLIC_BASE_URL",
+    "QOD_PG_DBNAME", "QOD_PG_HOST", "QOD_PG_PASSWORD", "QOD_PG_PORT", "QOD_PG_SCHEMA", "QOD_PG_USER",
+    "QOD_POD_IP", "QOD_POOL_DRAIN_TIMEOUT_SEC",
+    "QOD_QUACK_ENABLED", "QOD_QUACK_TLS_CERT_CHAIN", "QOD_QUACK_TLS_ENABLED", "QOD_QUACK_TLS_PRIVATE_KEY",
+    "QOD_RUNTIME_TYPE",
+    "QOD_S3_ACCESS_KEY_ID", "QOD_S3_ENDPOINT", "QOD_S3_REGION", "QOD_S3_SECRET_ACCESS_KEY",
+    "QOD_S3_URL_STYLE", "QOD_S3_USE_SSL",
+    "QOD_SESSION_JWT_SECRET",
+  ]
+
+  # Indexed, not a conditional: a conditional would unify both shapes into a
+  # map of strings and turn useSsl into "true". Without s3, only the chart's
+  # inline demo keys are overridden.
+  s3_values = {
+    none = { accessKey = "", secretKey = "" }
+    s3 = merge(
+      {
+        endpoint  = try(var.s3.endpoint, "")
+        region    = try(var.s3.region, "")
+        urlStyle  = try(var.s3.url_style, "")
+        useSsl    = try(var.s3.use_ssl, true)
+        accessKey = ""
+        secretKey = ""
+      },
+      local.s3_keys ? {
+        existingSecret             = local.secret_names.s3
+        existingSecretAccessKeyKey = "accessKey"
+        existingSecretSecretKeyKey = "secretKey"
+      } : {},
+    )
+  }[var.s3 == null ? "none" : "s3"]
+
+  qod_base_values = {
     replicaCount = var.manager_replicas
 
     # The managers read the qod-tls Secret at start only: a new certificate
@@ -37,9 +97,14 @@ locals {
     # never put a password, or a hash of one, in Helm values.
     podAnnotations = { "checksum/tls" = nonsensitive(sha256(local.tls_cert_pem)) }
 
+    # The query pods run under this service account too (QOD_K8S_SERVICE_ACCOUNT),
+    # so a pod identity bound to it reaches them.
     serviceAccount = {
-      create      = true
-      annotations = var.service_account_annotations
+      create = true
+      annotations = merge(
+        var.service_account_annotations,
+        var.azure != null ? { "azure.workload.identity/client-id" = var.azure.client_id } : {},
+      )
     }
 
     postgres = {
@@ -54,21 +119,7 @@ locals {
 
     storage = { dataPath = var.data_path }
 
-    s3 = merge(
-      {
-        endpoint  = var.s3.endpoint
-        region    = var.s3.region
-        urlStyle  = var.s3.url_style
-        useSsl    = var.s3.use_ssl
-        accessKey = ""
-        secretKey = ""
-      },
-      local.s3_keys ? {
-        existingSecret             = local.secret_names.s3
-        existingSecretAccessKeyKey = "accessKey"
-        existingSecretSecretKeyKey = "secretKey"
-      } : {},
-    )
+    s3 = local.s3_values
 
     admin = {
       username          = var.admin_username
@@ -102,6 +153,21 @@ locals {
 
     metrics = { sink = "prometheus" }
   }
+
+  qod_values = merge(
+    local.qod_base_values,
+    # The managers sign nothing; each query pod whose database uses the data
+    # path gets the azure.workload.identity/use label from the manager
+    # (QOD_K8S_AZURE_WORKLOAD_IDENTITY), and the webhook mounts its token.
+    var.azure != null ? {
+      azure = {
+        accountName      = var.azure.account_name
+        credentialChain  = "workload_identity"
+        workloadIdentity = { enabled = true }
+      }
+    } : {},
+    length(local.qod_env) > 0 ? { env = local.qod_env } : {},
+  )
 }
 
 resource "helm_release" "qod" {
