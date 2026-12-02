@@ -31,6 +31,11 @@ locals {
   qod_values = {
     replicaCount = var.manager_replicas
 
+    # The managers read the qod-tls Secret at start only: a new certificate
+    # changes this annotation, which rolls them. The certificate is public;
+    # never put a password, or a hash of one, in Helm values.
+    podAnnotations = { "checksum/tls" = nonsensitive(sha256(local.tls_cert_pem)) }
+
     serviceAccount = {
       create      = true
       annotations = var.service_account_annotations

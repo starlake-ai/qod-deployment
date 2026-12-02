@@ -1,7 +1,15 @@
 mock_provider "kubernetes" {}
 mock_provider "helm" {}
 mock_provider "random" {}
-mock_provider "tls" {}
+# The managers' pod annotation hashes the certificate, so the Helm values need
+# it at plan time.
+mock_provider "tls" {
+  override_during = plan
+
+  mock_resource "tls_self_signed_cert" {
+    defaults = { cert_pem = "-----BEGIN CERTIFICATE-----\nmock\n-----END CERTIFICATE-----\n" }
+  }
+}
 
 variables {
   postgres          = { host = "pg.example.internal", user = "qod" }
@@ -116,6 +124,11 @@ run "release_defaults" {
   }
 
   assert {
+    condition     = yamldecode(helm_release.qod.values[0]).podAnnotations["checksum/tls"] == sha256(tls_self_signed_cert.qod[0].cert_pem)
+    error_message = "the managers' pod annotation tracks the self-signed certificate"
+  }
+
+  assert {
     condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.enabled
     error_message = "the chart's NetworkPolicies are on"
   }
@@ -181,6 +194,16 @@ run "provided_tls_skips_generation" {
   assert {
     condition     = length(tls_self_signed_cert.qod) == 0 && length(tls_private_key.qod) == 0
     error_message = "provided mode generates nothing"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).podAnnotations["checksum/tls"] == sha256("-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n")
+    error_message = "a new certificate changes the managers' pod annotation, which rolls them"
+  }
+
+  assert {
+    condition     = keys(yamldecode(helm_release.qod.values[0]).podAnnotations) == ["checksum/tls"]
+    error_message = "the certificate is the only checksum in Helm values: never a password or its hash"
   }
 }
 
