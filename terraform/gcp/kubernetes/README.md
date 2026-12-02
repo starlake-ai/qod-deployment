@@ -181,9 +181,10 @@ bucket. Before choosing it:
   lingers, disabled, for Google's 1-hour grace period, which ran longer
   when measured live in europe-west1-b: one cache still blocked the bucket's
   delete 61m52s after it was disabled and freed it by 65m02s; another still
-  blocked it at 65m00s and was gone between 65m34s and 65m50s.
-  `terraform destroy` therefore waits 75 minutes (4500 s) between the cache
-  and the bucket. If the bucket delete still fails with "Error trying to
+  blocked it at 65m00s and was gone between 65m34s and 65m50s; a third was
+  gone between 65m30s and 65m46s. `terraform destroy` therefore waits 75
+  minutes (4500 s) between the cache and the bucket, which was enough in the
+  live run. If the bucket delete still fails with "Error trying to
   delete bucket ... without `force_destroy` set to true" on an empty bucket,
   the cache is still there: check with
   `gcloud storage buckets anywhere-caches list gs://<bucket>` and run
