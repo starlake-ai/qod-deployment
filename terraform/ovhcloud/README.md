@@ -216,6 +216,27 @@ Do not use `terraform state rm` plus `terraform import` for the subnet: the
 provider's read does not restore its `name`, which then forces a
 replacement.
 
+**The `avnadmin` password.** Before December 2026 the postgres module never
+asked the provider to reset `avnadmin`'s password, so a state written then
+may hold an **empty** password. Check it, then recover:
+
+```bash
+terraform state show 'module.postgres.ovh_cloud_project_database_postgresql_user.admin' | grep password
+# single-node: 'module.postgres[0].ovh_cloud_project_database_postgresql_user.admin'
+terraform apply -replace='module.postgres.ovh_cloud_project_database_postgresql_user.admin'
+```
+
+The provider's delete of `avnadmin` only removes it from the state (no API
+call), and the create adopts the existing admin and resets its password,
+because `password_reset` is set. Changing the `password_reset` value instead
+does nothing: the module ignores later changes to it. The new password then
+reaches QoD as follows:
+- single-node: the VM is replaced, because the password is in its `user_data`;
+- fleet: the VMs ignore `user_data` changes, so replace them too
+  (`-replace='module.vms.openstack_compute_instance_v2.vm[0]'`, one per VM);
+- MKS: the `qod-postgres` Secret is updated; restart the managers so they
+  read it (`kubectl -n qod rollout restart deployment/qod-quack-on-demand`).
+
 ## Status
 
 `terraform validate` and `terraform test` (11 runs against mock providers,
