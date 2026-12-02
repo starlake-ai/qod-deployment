@@ -243,6 +243,10 @@ image pull), `-u qod-worker`, `-u qod-haproxy`.
 default (`db_deletion_protection = true`): set it to `false`, `terraform
 apply`, then `terraform destroy`.
 
+**State written before December 2026:** rewrite it once before the next plan,
+as [Upgrading an existing state](../README.md#upgrading-an-existing-state)
+describes (the OVH API changed the subnet and bucket identifiers).
+
 ## Status
 
 `terraform validate` and `terraform test` (11 runs against mock providers:

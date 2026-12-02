@@ -12,7 +12,11 @@ resource "random_id" "bucket" {
 }
 
 # The storage API takes the region in upper case (GRA): it refuses "gra" with
-# "Invalid region parameter". The S3 endpoints keep it in lower case.
+# "Invalid region parameter". The S3 endpoints keep it in lower case. Buckets
+# created before this hold "gra" in their state, and region_name forces
+# replacement: ignore_changes keeps them and their files (a create always
+# uses the upper case). Their refresh fails on "gra": see the README's
+# migration steps.
 resource "ovh_cloud_project_storage" "ducklake" {
   service_name = var.service_name
   region_name  = upper(var.s3_region)
@@ -20,6 +24,10 @@ resource "ovh_cloud_project_storage" "ducklake" {
 
   versioning = {
     status = "disabled"
+  }
+
+  lifecycle {
+    ignore_changes = [region_name]
   }
 }
 

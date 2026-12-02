@@ -251,6 +251,8 @@ runs a pool's query pods on the query node pool.
 
 ## Troubleshooting
 
+- A state written before December 2026 fails to refresh the subnet or the
+  bucket: see [Upgrading an existing state](../README.md#upgrading-an-existing-state).
 - `412 InsufficientRAMQuota` on a node pool: see Quotas.
 - The database creation refuses the region: the stack passes the datacenter
   of `region` (GRA for GRA9). Set `db_region` to one that
