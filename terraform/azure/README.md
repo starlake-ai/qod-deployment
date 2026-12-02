@@ -19,6 +19,9 @@ Layout: [`single-node/`](single-node/) is the stack (run Terraform there),
 instance). For several VMs with 2 or more active-active managers behind a
 load balancer, see the fleet stack in [`fleet/`](fleet/).
 
+To run QoD on AKS (managed Kubernetes, Workload Identity, Azure Monitor),
+see [`kubernetes/`](kubernetes/).
+
 ## Architecture
 
 The default setup (`s3`, `managed`, `public`):

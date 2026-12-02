@@ -20,6 +20,7 @@
 | | [`terraform/gcp/cloud-run`](terraform/gcp/cloud-run/) | A Cloud Run service: no VM, no SSH, one HTTPS URL for REST, Flight SQL and DuckDB Quack |
 | **Azure** | [`terraform/azure/single-node`](terraform/azure/) | One VM, Azure Database for PostgreSQL, Blob Storage |
 | | [`terraform/azure/fleet`](terraform/azure/fleet/) | 2+ active-active managers and N workers behind a load balancer |
+| | [`terraform/azure/kubernetes`](terraform/azure/kubernetes/) | AKS, Flexible Server, Blob Storage through Workload Identity, Azure Monitor |
 | **OVHcloud** | [`terraform/ovhcloud/single-node`](terraform/ovhcloud/) | One Public Cloud instance, managed PostgreSQL, Object Storage |
 | | [`terraform/ovhcloud/fleet`](terraform/ovhcloud/fleet/) | 2+ active-active managers and N workers behind a load balancer |
 | **Kubernetes** | [`terraform/onprem/kubernetes`](terraform/onprem/kubernetes/) | Your own Kubernetes or k3s cluster: bundled PostgreSQL and S3 store, Prometheus, Loki and Grafana |
@@ -74,7 +75,7 @@ Terraform state holds those generated secrets. The `.gitignore` keeps `*.tfstate
 terraform/
   aws/        single-node/  fleet/  kubernetes/ modules/
   gcp/        single-node/  fleet/  cloud-run/  modules/
-  azure/      single-node/  fleet/              modules/
+  azure/      single-node/  fleet/  kubernetes/  modules/
   ovhcloud/   single-node/  fleet/              modules/
   onprem/     kubernetes/
   modules/    qod-kubernetes/   shared by every Kubernetes stack
