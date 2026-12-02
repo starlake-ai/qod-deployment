@@ -220,3 +220,70 @@ run "cache_ttl_below_a_day_is_refused" {
 
   expect_failures = [var.anywhere_cache_ttl]
 }
+
+run "standard_storage_is_gcs_through_its_s3_api" {
+  command = plan
+
+  variables {
+    bucket_name = "qod-test-bucket"
+  }
+
+  assert {
+    condition     = local.data_path == "s3://qod-test-bucket/qod/"
+    error_message = "s3://, not gs:// (the chart wires the HMAC key for s3:// paths only), ending in /"
+  }
+
+  assert {
+    condition     = local.s3.endpoint == "storage.googleapis.com" && local.s3.region == "auto" && local.s3.url_style == "path" && local.s3.use_ssl == true
+    error_message = "GCS's XML API: any region signs, path style"
+  }
+
+  assert {
+    condition     = length(google_storage_anywhere_cache.query) == 0 && length(time_sleep.anywhere_cache_grace) == 0
+    error_message = "standard tier: no cache"
+  }
+}
+
+run "high_performance_adds_a_cache_in_the_query_zone" {
+  command = plan
+
+  variables {
+    bucket_name         = "qod-test-bucket"
+    object_storage_tier = "high_performance"
+  }
+
+  assert {
+    condition     = google_storage_anywhere_cache.query[0].bucket == "qod-test-bucket" && google_storage_anywhere_cache.query[0].zone == "europe-west1-b" && google_storage_anywhere_cache.query[0].ttl == "86400s"
+    error_message = "one Anywhere Cache on the bucket, in the cluster zone, 1-day TTL"
+  }
+
+  assert {
+    condition     = toset(google_container_node_pool.query.node_locations) == toset([google_storage_anywhere_cache.query[0].zone])
+    error_message = "the query pool is pinned to the cache zone"
+  }
+
+  assert {
+    condition     = time_sleep.anywhere_cache_grace[0].destroy_duration == "3900s"
+    error_message = "destroy waits out the disabled cache's 1-hour grace period before deleting the bucket"
+  }
+}
+
+run "postgres_egress_is_the_instance_ip" {
+  command = plan
+
+  override_module {
+    target = module.postgres
+    outputs = {
+      host          = "10.99.0.3"
+      port          = 5432
+      username      = "qod"
+      password      = "a-test-postgres-password"
+      instance_name = "qod-gke-pg-abc123"
+    }
+  }
+
+  assert {
+    condition     = local.postgres.cidr == "10.99.0.3/32" && local.postgres.host == "10.99.0.3" && local.postgres.user == "qod" && local.postgres.database == "qod"
+    error_message = "the managers and query pods reach Cloud SQL's private IP on 5432, and nothing else on that port"
+  }
+}
