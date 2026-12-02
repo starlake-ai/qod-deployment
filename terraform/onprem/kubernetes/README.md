@@ -247,3 +247,10 @@ terraform, duckdb and the `qod` CLI on your machine (also openssl, curl and
 perl). It works on a copy of the Terraform tree in a temporary directory and
 never touches the checkout's state or your own kubeconfig; it installs the
 providers pinned by the stack's `.terraform.lock.hcl`.
+
+`tests/smoke-cluster.sh` runs the same checks on an existing cluster (AKS, EKS,
+GKE, OVH MKS, your own k3s), destroys the stack afterwards and leaves the
+cluster in place; `smoke-k3d.sh` is a wrapper around it. Give it a dedicated
+`KUBECONFIG`, your address as the load balancer sees it in `CLIENT_CIDR` (for
+example `203.0.113.7/32`) and the cloud's settings in a `TFVARS_EXTRA` file;
+its header lists every input.
