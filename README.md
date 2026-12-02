@@ -18,6 +18,7 @@
 | **Google Cloud** | [`terraform/gcp/single-node`](terraform/gcp/) | One Compute Engine VM, Cloud SQL, GCS |
 | | [`terraform/gcp/fleet`](terraform/gcp/fleet/) | 2+ active-active managers and N workers behind a load balancer |
 | | [`terraform/gcp/cloud-run`](terraform/gcp/cloud-run/) | A Cloud Run service: no VM, no SSH, one HTTPS URL for REST, Flight SQL and DuckDB Quack |
+| | [`terraform/gcp/kubernetes`](terraform/gcp/kubernetes/) | GKE: private nodes, a local-SSD query pool, Cloud SQL, GCS (optional Anywhere Cache), Cloud Monitoring and Cloud Logging |
 | **Azure** | [`terraform/azure/single-node`](terraform/azure/) | One VM, Azure Database for PostgreSQL, Blob Storage |
 | | [`terraform/azure/fleet`](terraform/azure/fleet/) | 2+ active-active managers and N workers behind a load balancer |
 | | [`terraform/azure/kubernetes`](terraform/azure/kubernetes/) | AKS, Flexible Server, Blob Storage through Workload Identity, Azure Monitor |
@@ -26,7 +27,7 @@
 | **Kubernetes** | [`terraform/onprem/kubernetes`](terraform/onprem/kubernetes/) | Your own Kubernetes or k3s cluster: bundled PostgreSQL and S3 store, Prometheus, Loki and Grafana |
 | **Coolify** | [`coolify`](coolify/) | Docker Compose on an existing Coolify host, with bundled PostgreSQL and a seeded demo |
 
-**Which one?** Start with **single-node**: it is the simplest to run and plenty for most teams. Move to **fleet** when you need managers that survive the loss of a VM, or more query capacity than one machine gives. Choose **Cloud Run** if you would rather not manage a VM at all. Choose **Coolify** if you already run a Coolify host. Choose **Kubernetes** if you already run a cluster on your own hardware.
+**Which one?** Start with **single-node**: it is the simplest to run and plenty for most teams. Move to **fleet** when you need managers that survive the loss of a VM, or more query capacity than one machine gives. Choose **Cloud Run** if you would rather not manage a VM at all. Choose **Coolify** if you already run a Coolify host. Choose **Kubernetes** if you already run a cluster on your own hardware, or want QoD on GKE.
 
 ## Quick start
 
@@ -74,7 +75,7 @@ Terraform state holds those generated secrets. The `.gitignore` keeps `*.tfstate
 ```
 terraform/
   aws/        single-node/  fleet/  kubernetes/ modules/
-  gcp/        single-node/  fleet/  cloud-run/  modules/
+  gcp/        single-node/  fleet/  cloud-run/  kubernetes/  modules/
   azure/      single-node/  fleet/  kubernetes/  modules/
   ovhcloud/   single-node/  fleet/              modules/
   onprem/     kubernetes/
