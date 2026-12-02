@@ -326,6 +326,10 @@ echo "database node region: $DB_NODE_REGION; $PG_HOST -> $PG_IP (from a manager)
 in_cidr "$PG_IP" "$SUBNET" || fail "$PG_HOST resolves to $PG_IP in a manager pod, outside the private subnet $SUBNET"
 [ "$DB_RESTRICTIONS" = "$SUBNET" ] \
   || fail "the database's ip_restrictions are \"${DB_RESTRICTIONS:-none}\", not exactly $SUBNET"
+# Private for the API too: networkType "private" (on the vRack), not "public".
+DB_NETWORK_TYPE="$(printf '%s' "$DB_JSON" | jq -r '.networkType // "none"')"
+echo "database networkType: $DB_NETWORK_TYPE"
+[ "$DB_NETWORK_TYPE" = private ] || fail "the database's networkType is $DB_NETWORK_TYPE, not private"
 
 step "OVH: the address pods see behind an Octavia load balancer (vRack)"
 # A throwaway echo Service, like QoD's client Service: LoadBalancer,
