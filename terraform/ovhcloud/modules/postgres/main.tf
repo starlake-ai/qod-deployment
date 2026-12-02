@@ -26,6 +26,17 @@ resource "ovh_cloud_project_database" "pg" {
     subnet_id  = var.subnet_id
   }
 
+  # Who may connect. OVH's vRack guide authorises the whole private network:
+  # the MKS stack passes its nodes' subnet. Empty: the cluster's list is left
+  # as it is (the fleet and single-node stacks).
+  dynamic "ip_restrictions" {
+    for_each = var.ip_restrictions
+    content {
+      ip          = ip_restrictions.value
+      description = "${var.name} private subnet"
+    }
+  }
+
   # DuckLake catalog access relies on session-scoped Postgres state
   # (prepared statements, advisory locks). We deliberately create NO
   # ovh_cloud_project_database_postgresql_connection_pool: clients connect
