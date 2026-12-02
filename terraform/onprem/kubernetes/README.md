@@ -23,19 +23,110 @@ cluster, or to your backend.
 - A CNI that enforces NetworkPolicy (k3s does out of the box; on `generic`
   check yours: Calico, Cilium and kube-router do, plain Flannel does not).
 - `distribution = "generic"`: a storage class (`storage_class`).
-- On Cilium (not tested live), the managers' egress to the Kubernetes API is an
-  ipBlock rule, and Cilium CIDR rules do not match node or host-network IPs, so
-  the managers cannot create query pods. Set `policy-cidr-match-mode: nodes`
-  (Cilium 1.15+), or add a CiliumNetworkPolicy allowing the managers
-  `toEntities: [kube-apiserver]`.
-- A load balancer implementation (k3s ServiceLB, MetalLB, kube-vip), or
-  `lb_service_type = "NodePort"`.
+- On Cilium where the API server runs on the cluster's own nodes or on host
+  network (kubeadm, k3s with Cilium), the managers' egress to the Kubernetes
+  API is an ipBlock rule that Cilium does not match against node or
+  host-network IPs, so the managers cannot create query pods. Set
+  `policy-cidr-match-mode: nodes` (Cilium 1.15+), or add a CiliumNetworkPolicy
+  allowing the managers `toEntities: [kube-apiserver]`. Managed control planes
+  are not affected: on AKS and GKE (Cilium 1.19) the rule matched the API
+  server.
+- A load balancer implementation (k3s ServiceLB, MetalLB, kube-vip, a
+  cloud's), or `lb_service_type = "NodePort"`. The client NetworkPolicy
+  filters by source IP, so the load balancer must keep the client IP (the
+  Services set `externalTrafficPolicy: Local`). One that source-NATs every
+  client needs `lb_snat_cidrs` (see Security).
 - No CloudNativePG operator already running: the stack installs its own in
   `cnpg-system`, and two operators would fight over the same CRDs. If your
   cluster has one, use `postgres_mode = "external"` (point it at a cluster
   that operator manages, or any PostgreSQL), or remove the existing operator
   first.
 - Terraform 1.12+.
+
+## Managed Kubernetes (validated)
+
+`tests/smoke-cluster.sh` passed on each of these on 2026-12-02, on a fresh
+cluster with `distribution = "generic"` and the settings below in
+`TFVARS_EXTRA`. AKS and GKE passed as is; EKS and OVH MKS passed with the
+fixes now on this branch (`lb_annotations`, the API Service address in the
+managers' egress, `lb_snat_cidrs`), proven on patched copies. The whole stack fits on 3 nodes of 2 vCPU and 16 GB (AKS:
+about 3.1 vCPU requested).
+
+| Cloud | Kubernetes | Policy engine | `storage_class` | Load balancer |
+| --- | --- | --- | --- | --- |
+| AKS | 1.36 | Azure CNI powered by Cilium 1.19 | `managed-csi` | IP, keeps the client IP |
+| EKS | 1.35 | Amazon VPC CNI 1.23, network policy agent 1.5 | `gp3` (create it) | NLB hostname, keeps the client IP |
+| GKE | 1.36 | Dataplane V2 (Cilium 1.19) | `standard-rwo` | IP, keeps the client IP |
+| OVH MKS | 1.36 | Canal (Calico 3.33, Flannel 0.24) | `csi-cinder-high-speed` | IP, source-NATs (`lb_snat_cidrs`) |
+
+**AKS**
+
+- A policy engine: Azure CNI powered by Cilium (`--network-plugin azure
+  --network-plugin-mode overlay --network-dataplane cilium`, validated), or
+  `--network-policy azure` or `calico`.
+- `storage_class = "managed-csi"`. For `fast_storage_class`,
+  `managed-csi-premium` (Premium SSD, not NVMe).
+- The load balancer needs no annotation; `loadBalancerSourceRanges` becomes
+  an NSG rule.
+- If the API server uses authorized IP ranges, include the machine that runs
+  Terraform. The pods reach the API through the cluster's outbound IP, which
+  AKS allows by itself.
+
+**EKS**
+
+- The vpc-cni addon with `{"enableNetworkPolicy": "true"}` in its
+  configuration; without it nothing enforces NetworkPolicy.
+- The aws-ebs-csi-driver addon with its IAM role (Pod Identity or IRSA), and a
+  gp3 StorageClass (`ebs.csi.aws.com`): EKS has no default class. Then
+  `storage_class = "gp3"`.
+- `lb_annotations = { "service.beta.kubernetes.io/aws-load-balancer-type" =
+  "nlb" }`. The default Classic LB hides the client IP even with
+  `externalTrafficPolicy: Local`, and the client NetworkPolicy would drop
+  every client. The in-tree NLB keeps it and honours
+  `loadBalancerSourceRanges`; the AWS Load Balancer Controller is not needed.
+- `lb_address` is a hostname; first connections can take 1 to 2 minutes.
+- The VPC CNI agent filters before kube-proxy's DNAT, so the managers' API
+  egress also admits the `kubernetes` Service ClusterIP (the stack does it).
+
+**GKE**
+
+- Dataplane V2 (`--enable-dataplane-v2`, validated), or
+  `--enable-network-policy`. Without either, GKE does not enforce
+  NetworkPolicy.
+- `storage_class = "standard-rwo"`. For `fast_storage_class`, `premium-rwo`.
+- The load balancer needs no annotation; `loadBalancerSourceRanges` becomes
+  GCE firewall rules.
+
+**OVH MKS**
+
+- Canal enforces NetworkPolicy out of the box.
+- `storage_class = "csi-cinder-high-speed"` was validated. The cluster's
+  default, `csi-cinder-high-speed-gen2`, should work too.
+- Size the project's quota first: the default RAM quota of a region (44 GB
+  in GRA9) does not fit 3 x b3-16. The run used 2 x b3-16 and 1 x c3-8.
+- Octavia source-NATs every client through the cluster's gateway,
+  `k8s-cluster-<cluster id>`, so set `lb_snat_cidrs` to that gateway's
+  external IP, for example `["203.0.113.9/32"]`. Read it from
+  `GET /cloud/project/{serviceName}/region/{region}/gateway`: the entry named
+  `k8s-cluster-<cluster id>`, field `externalInformation.ips`. The Control
+  Panel (Public Cloud, Gateway) shows it too, and so does an echo pod behind a
+  LoadBalancer Service. `loadBalancerSourceRanges` becomes the Octavia
+  listener's allow-list and filters the clients.
+- The `loadbalancer.openstack.org/proxy-protocol` annotation carries the
+  client IP, but QoD does not parse PROXY headers: do not set it.
+- A load balancer can get stuck in PROVISIONING or ERROR (an OVH-side
+  conflict with the gateway creation was seen), and its Service then never
+  goes: the cloud controller's finalizer cannot delete such a load balancer.
+  Delete the load balancer and its floating IP through the OVH API or the
+  Control Panel; the finalizer then clears by itself, and `terraform destroy`
+  can finish. Do not remove the finalizer by hand.
+- Deleting the MKS cluster leaves the gateway `k8s-cluster-<cluster id>`,
+  which keeps a public IP, and the private network of the same name (both
+  still active 11 minutes after the cluster was gone). Delete them after the
+  cluster: the gateway
+  (`DELETE /cloud/project/{serviceName}/region/{region}/gateway/{id}`), then
+  the network (`DELETE /cloud/project/{serviceName}/region/{region}/network/{id}`),
+  or in the Control Panel.
 
 ## Deploy
 
@@ -61,6 +152,8 @@ terraform output
 | `tls_mode` | `self-signed` | `provided` with `tls_cert_pem` / `tls_key_pem` |
 | `lb_service_type` | `LoadBalancer` | `NodePort` without a load balancer; see `node_ports`. A node port answers only on the nodes running a manager |
 | `rest_ui_public` | `false` | Opens 20900 to `operator_cidr` only |
+| `lb_annotations` | `{}` | Annotations of the client and admin Services, for the cloud load balancer (EKS: the NLB) |
+| `lb_snat_cidrs` | `[]` | Addresses a source-NATing load balancer delivers clients from (OVH MKS: the gateway IP); see Security |
 
 Outputs: `lb_address` (null until `flightsql_allowed_cidrs` is set),
 `node_ports`, `admin_ui_command`, `admin_password_command`, `tls_cert_pem`,
@@ -167,6 +260,15 @@ namespace.
   bundled SeaweedFS accepts QoD's pods only. In `qod-telemetry`, Prometheus
   and Loki accept the collector and Grafana only; nothing else there accepts
   any connection (port-forwards still work).
+- `lb_snat_cidrs`: behind a load balancer that source-NATs (OVH MKS), every
+  client arrives from the same address, so the client policy, and the admin
+  one with `rest_ui_public`, admit those addresses on their ports. The pods
+  can then no longer tell clients apart: the load balancer's allow-list
+  (`loadBalancerSourceRanges`, still `flightsql_allowed_cidrs` and
+  `operator_cidr`) is the only client filter. Nor can they tell load
+  balancers apart: every load balancer of the cluster delivers from that
+  address, so any LoadBalancer Service that forwards to the managers is
+  admitted on those ports, whatever its own allow-list.
 - Query pods run user SQL and never reach the instance metadata service
   (169.254.169.254): an external S3 store on a port other than 443 is opened
   to every IPv4 address except that one.
@@ -198,8 +300,12 @@ namespace.
 
 ## Notes
 
-- The managers reach the Kubernetes API at the addresses read at apply time.
-  If your API server addresses change, run `terraform apply` again.
+- The managers reach the Kubernetes API at the `kubernetes` endpoint
+  addresses read at apply time, and at its Service ClusterIP. The ClusterIP is
+  stable; the endpoints can move (EKS moved them within about 2 hours). Most
+  policy engines need the endpoints, so if they change, run `terraform apply`
+  again. With no endpoints to read, the managers may reach every address on
+  443 and 6443.
 - The QoD chart has no PostgreSQL `sslmode` setting: the managers connect
   with the JDBC default. CloudNativePG serves TLS when asked.
 - Bundled PostgreSQL has no backups yet. Next step: CloudNativePG backups to
@@ -247,3 +353,10 @@ terraform, duckdb and the `qod` CLI on your machine (also openssl, curl and
 perl). It works on a copy of the Terraform tree in a temporary directory and
 never touches the checkout's state or your own kubeconfig; it installs the
 providers pinned by the stack's `.terraform.lock.hcl`.
+
+`tests/smoke-cluster.sh` runs the same checks on an existing cluster (AKS, EKS,
+GKE, OVH MKS, your own k3s), destroys the stack afterwards and leaves the
+cluster in place; `smoke-k3d.sh` is a wrapper around it. Give it a dedicated
+`KUBECONFIG`, your address as the load balancer sees it in `CLIENT_CIDR` (for
+example `203.0.113.7/32`) and the cloud's settings in a `TFVARS_EXTRA` file;
+its header lists every input.

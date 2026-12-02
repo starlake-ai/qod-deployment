@@ -103,6 +103,62 @@ run "api_without_endpoints_falls_back" {
   }
 }
 
+# The kubernetes Service's spec is an attribute, so override_data can set its
+# ClusterIP. The endpoints still cannot be mocked (above), so kube_api keeps
+# its fallback here; with endpoints it carries local.api_cidrs.
+run "api_cidrs_hold_the_kubernetes_cluster_ip" {
+  command = plan
+
+  override_data {
+    target = data.kubernetes_service_v1.api
+    values = { spec = [{ cluster_ip = "10.43.0.1" }] }
+  }
+
+  assert {
+    condition     = join(",", local.api_cidrs) == "10.43.0.1/32"
+    error_message = "the kubernetes Service ClusterIP is an API destination: the Amazon VPC CNI agent filters before kube-proxy's DNAT"
+  }
+
+  assert {
+    condition     = join(",", local.kube_api.cidrs) == "0.0.0.0/0" && contains(local.kube_api.ports, 6443) && contains(local.kube_api.ports, 443)
+    error_message = "without endpoints, the ClusterIP alone does not replace the fallback"
+  }
+}
+
+run "api_cidrs_hold_an_ipv6_cluster_ip" {
+  command = plan
+
+  override_data {
+    target = data.kubernetes_service_v1.api
+    values = { spec = [{ cluster_ip = "fd00:10:96::1" }] }
+  }
+
+  assert {
+    condition     = join(",", local.api_cidrs) == "fd00:10:96::1/128"
+    error_message = "an IPv6 ClusterIP becomes a /128"
+  }
+}
+
+run "api_cidrs_skip_a_missing_cluster_ip" {
+  command = plan
+
+  override_data {
+    target = data.kubernetes_service_v1.api
+    values = { spec = [{ cluster_ip = "" }] }
+  }
+
+  assert {
+    condition     = length(local.api_cidrs) == 0
+    error_message = "no ClusterIP adds no CIDR"
+  }
+}
+
+run "lb_snat_cidrs_must_be_cidrs" {
+  command = plan
+  variables { lb_snat_cidrs = ["192.0.2.9"] }
+  expect_failures = [var.lb_snat_cidrs]
+}
+
 run "generic_needs_a_storage_class" {
   command = plan
   variables { distribution = "generic" }

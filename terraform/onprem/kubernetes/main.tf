@@ -21,12 +21,20 @@ locals {
     pod_labels       = { "svccontroller.k3s.cattle.io/svcnamespace" = var.namespace }
   }] : []
 
-  # The managers create query pods through the API server. NetworkPolicies
-  # see the endpoint addresses, not the kubernetes Service IP.
-  api_ips   = flatten([for s in try(data.kubernetes_endpoints_v1.api.subset, []) : [for a in s.address : "${a.ip}/32"]])
-  api_ports = distinct(flatten([for s in try(data.kubernetes_endpoints_v1.api.subset, []) : [for p in s.port : p.port]]))
+  # The managers create query pods through the API server. Most policy
+  # engines (Calico, Cilium, kube-router) filter after kube-proxy's DNAT and
+  # see the endpoint addresses; the Amazon VPC CNI agent filters before it and
+  # sees the kubernetes Service IP (on 443). Allow both. The ClusterIP is
+  # stable; the endpoints may move (EKS moves them), so re-apply after that.
+  api_ips      = flatten([for s in try(data.kubernetes_endpoints_v1.api.subset, []) : [for a in s.address : "${a.ip}/32"]])
+  api_ports    = distinct(flatten([for s in try(data.kubernetes_endpoints_v1.api.subset, []) : [for p in s.port : p.port]]))
+  api_svc_ip   = try(data.kubernetes_service_v1.api.spec[0].cluster_ip, "")
+  api_svc_cidr = "${local.api_svc_ip}/${strcontains(local.api_svc_ip, ":") ? 128 : 32}"
+  api_cidrs    = distinct(concat(local.api_ips, can(cidrhost(local.api_svc_cidr, 0)) ? [local.api_svc_cidr] : []))
+  # No endpoints: the ClusterIP alone would not do for most engines, so fall
+  # back to every address on both API ports.
   kube_api = length(local.api_ips) > 0 ? {
-    cidrs = local.api_ips
+    cidrs = local.api_cidrs
     ports = distinct(concat([443], local.api_ports))
     } : {
     cidrs = ["0.0.0.0/0"]
@@ -35,6 +43,13 @@ locals {
 }
 
 data "kubernetes_endpoints_v1" "api" {
+  metadata {
+    name      = "kubernetes"
+    namespace = "default"
+  }
+}
+
+data "kubernetes_service_v1" "api" {
   metadata {
     name      = "kubernetes"
     namespace = "default"

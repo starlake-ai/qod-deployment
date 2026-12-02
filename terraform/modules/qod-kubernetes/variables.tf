@@ -175,6 +175,17 @@ variable "lb_annotations" {
   default     = {}
 }
 
+variable "lb_snat_cidrs" {
+  description = "Addresses a source-NATing load balancer delivers client traffic from (OVH MKS Octavia: the external IP of the cluster's k8s-cluster-<id> gateway). With lb_service_type = LoadBalancer, the client policy admits them on Flight SQL and Quack, and the admin policy on 20900 when rest_ui_public is on; loadBalancerSourceRanges stays flightsql_allowed_cidrs and operator_cidr. The trade-off: the pods then no longer tell clients apart, the load balancer's allow-list is the only client filter, and the address is shared by every load balancer of the cluster. Leave empty where the load balancer keeps the client IP."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.lb_snat_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every lb_snat_cidrs entry must be a CIDR such as 203.0.113.9/32."
+  }
+}
+
 variable "client_extra_peers" {
   description = "In-cluster pods trusted to forward client traffic (k3s ServiceLB pods, an in-cluster proxy). They are admitted to Flight SQL and Quack, and to 20900 when rest_ui_public is on: list forwarders only, never ordinary client pods (those use the qod.starlake.ai/client=true label). Each entry needs at least one label map."
   type = list(object({

@@ -19,6 +19,8 @@ module "qod" {
   rest_ui_public          = var.rest_ui_public
   operator_cidr           = var.operator_cidr
   lb_service_type         = local.lb_service_type
+  lb_annotations          = var.lb_annotations
+  lb_snat_cidrs           = var.lb_snat_cidrs
   client_extra_peers      = local.svclb_peers
 
   tls_mode     = var.tls_mode

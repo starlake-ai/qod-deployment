@@ -105,6 +105,17 @@ resource "kubernetes_network_policy_v1" "client_ingress" {
         }
       }
 
+      # A source-NATing load balancer delivers every client from these;
+      # loadBalancerSourceRanges filters the clients there.
+      dynamic "from" {
+        for_each = local.is_lb ? var.lb_snat_cidrs : []
+        content {
+          ip_block {
+            cidr = from.value
+          }
+        }
+      }
+
       dynamic "from" {
         for_each = var.client_extra_peers
         content {
@@ -149,6 +160,17 @@ resource "kubernetes_network_policy_v1" "admin_ingress" {
       from {
         ip_block {
           cidr = var.operator_cidr
+        }
+      }
+
+      # A source-NATing load balancer delivers every client from these;
+      # loadBalancerSourceRanges filters the clients there.
+      dynamic "from" {
+        for_each = local.is_lb ? var.lb_snat_cidrs : []
+        content {
+          ip_block {
+            cidr = from.value
+          }
         }
       }
 

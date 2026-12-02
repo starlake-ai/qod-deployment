@@ -232,6 +232,23 @@ variable "operator_cidr" {
   default     = ""
 }
 
+variable "lb_annotations" {
+  description = "Annotations of the client and admin Services, for the cloud load balancer. EKS: { \"service.beta.kubernetes.io/aws-load-balancer-type\" = \"nlb\" }, since the default Classic LB hides the client IP from the NetworkPolicy."
+  type        = map(string)
+  default     = {}
+}
+
+variable "lb_snat_cidrs" {
+  description = "Addresses a source-NATing load balancer delivers client traffic from (OVH MKS: the external IP of the cluster's k8s-cluster-<id> gateway). With lb_service_type = LoadBalancer only, the client policy admits them on Flight SQL and Quack, and the admin one on 20900 with rest_ui_public; loadBalancerSourceRanges is unchanged. The trade-off: the pods then no longer tell clients apart, loadBalancerSourceRanges at the load balancer is the only client filter, and the address is shared by every load balancer of the cluster. Leave empty where the load balancer keeps the client IP."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.lb_snat_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every lb_snat_cidrs entry must be a CIDR such as 203.0.113.9/32."
+  }
+}
+
 variable "lb_service_type" {
   description = "\"LoadBalancer\" (k3s ServiceLB, MetalLB, kube-vip) or \"NodePort\". Empty: LoadBalancer."
   type        = string

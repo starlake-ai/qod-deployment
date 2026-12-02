@@ -498,6 +498,107 @@ run "extra_peers" {
   }
 }
 
+run "lb_annotations_reach_both_services" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    rest_ui_public          = true
+    operator_cidr           = "203.0.113.4/32"
+    lb_annotations          = { "service.beta.kubernetes.io/aws-load-balancer-type" = "nlb" }
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].metadata[0].annotations["service.beta.kubernetes.io/aws-load-balancer-type"] == "nlb"
+    error_message = "lb_annotations reach the client Service"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.admin_ui[0].metadata[0].annotations["service.beta.kubernetes.io/aws-load-balancer-type"] == "nlb"
+    error_message = "lb_annotations reach the admin Service"
+  }
+}
+
+run "lb_snat_cidrs" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    rest_ui_public          = true
+    operator_cidr           = "203.0.113.4/32"
+    lb_snat_cidrs           = ["192.0.2.9/32"]
+  }
+
+  assert {
+    condition     = [for f in kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from : f.ip_block[0].cidr] == ["198.51.100.0/24", "192.0.2.9/32"]
+    error_message = "the client policy admits the allowed CIDRs and the load balancer's SNAT address"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress) == 1 &&
+      join(",", sort([for p in kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].ports : p.port])) == "flightsql,quack"
+    )
+    error_message = "the client policy admits the SNAT address on Flight SQL and Quack only"
+  }
+
+  assert {
+    condition     = [for f in kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress[0].from : f.ip_block[0].cidr] == ["203.0.113.4/32", "192.0.2.9/32"]
+    error_message = "the admin policy admits the operator range and the load balancer's SNAT address"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress) == 1 &&
+      [for p in kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress[0].ports : p.port] == ["rest-ui"]
+    )
+    error_message = "the admin policy admits the SNAT address on 20900 only"
+  }
+
+  assert {
+    condition = (
+      kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges == toset(["198.51.100.0/24"]) &&
+      kubernetes_service_v1.admin_ui[0].spec[0].load_balancer_source_ranges == toset(["203.0.113.4/32"])
+    )
+    error_message = "the SNAT address never widens the load balancers' source ranges"
+  }
+}
+
+run "lb_snat_cidrs_without_the_admin_service" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    lb_snat_cidrs           = ["192.0.2.9/32"]
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.admin_ingress) == 0 && length(kubernetes_service_v1.admin_ui) == 0
+    error_message = "the SNAT address does not open 20900 without rest_ui_public"
+  }
+}
+
+run "lb_snat_cidrs_ignored_on_node_port" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    lb_service_type         = "NodePort"
+    lb_snat_cidrs           = ["192.0.2.9/32"]
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from) == 1
+    error_message = "without a load balancer there is no SNAT address to admit"
+  }
+}
+
+run "rejects_a_bad_snat_cidr" {
+  command = plan
+  variables { lb_snat_cidrs = ["192.0.2.9"] }
+  expect_failures = [var.lb_snat_cidrs]
+}
+
 run "telemetry_none_installs_nothing" {
   command = plan
 
