@@ -75,9 +75,11 @@ flowchart LR
    +------v------------------------------------------------v------------+
    | VPC <name>-vpc (private nodes, Cloud NAT, Private Google Access)    |
    |   GKE Standard, zonal, Dataplane V2, Workload Identity             |
-   |     system pool   2 x e2-standard-4: 2 managers (HA), collector    |
+   |     system pool   2 x e2-standard-4: 2 managers (HA)               |
    |     query pool    1 x c3-standard-4-lssd (local SSD): query pods   |
-   |   Cloud SQL PostgreSQL 16, private IP (Private Service Access)     |
+   |     every node    OTel Collector (DaemonSet)                       |
+   |   Private Service Access peering to Cloud SQL PostgreSQL 16        |
+   |     (private IP, in a Google-managed network outside the VPC)      |
    +-----------------------------+--------------------------------------+
                                  | S3 XML API + HMAC key   | metrics, logs
                  GCS bucket (+ Anywhere Cache)    Cloud Monitoring, Cloud Logging

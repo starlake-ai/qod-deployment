@@ -76,8 +76,9 @@ flowchart LR
 | resource group <prefix>-rg, VNet 10.42.0.0/16                              |
 |                                                                            |
 |  node subnet 10.42.1.0/24 (Azure CNI Overlay, Cilium NetworkPolicy)        |
-|   system pool  2 x Standard_E2ds_v4   2 managers (HA), collector, add-ons  |
+|   system pool  2 x Standard_E2ds_v4   2 managers (HA), add-ons             |
 |   query pool   1 x Standard_E4ds_v4   query pods (tainted), ephemeral OS   |
+|   every node   the qod-otel collector (DaemonSet)                          |
 |                                                                            |
 |  PostgreSQL subnet 10.42.2.0/24 (delegated)                                |
 |   Flexible Server B_Standard_B2s, private access only                      |
@@ -153,8 +154,8 @@ module README, "TLS fingerprint").
 
 | Pool | Default | Holds | Production |
 | --- | --- | --- | --- |
-| system | 2 x `Standard_E2ds_v4` (2 vCPU, 16 GiB) | AKS add-ons, 2 managers, the collector | 2 or 3 x `Standard_E4ds_v5` or `_v6` |
-| query | 1 x `Standard_E4ds_v4` (4 vCPU, 32 GiB), ephemeral OS disk | query pods | `Standard_E8ds_v6` or `Standard_L8s_v3` and up |
+| system | 2 x `Standard_E2ds_v4` (2 vCPU, 16 GiB) | AKS add-ons, 2 managers, the collector (one pod per node) | 2 or 3 x `Standard_E4ds_v5` or `_v6` |
+| query | 1 x `Standard_E4ds_v4` (4 vCPU, 32 GiB), ephemeral OS disk | query pods, the collector (one pod per node) | `Standard_E8ds_v6` or `Standard_L8s_v3` and up |
 
 - The defaults fit a 10 vCPU regional quota for creation and Kubernetes
   version upgrades: 2 x 2 + 4 = 8 vCPU, plus one surge node of 2 vCPU while
@@ -220,8 +221,9 @@ without SUPERUSER. TLS stays required (`require_secure_transport`); QoD's
 clients negotiate it but do not verify the server certificate. The pods'
 PostgreSQL egress is narrowed to the delegated subnet.
 
-`B_Standard_B2s` allows about 400 connections; `B_Standard_B1ms` (35) is too
-few for the managers plus one catalog connection per query pod.
+`B_Standard_B2s` allows 429 connections, 414 of them for users (Azure reserves
+15). `B_Standard_B1ms` (50 connections, 35 for users) is too few for the
+managers plus one catalog connection per query pod.
 
 ## Monitoring
 

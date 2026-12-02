@@ -80,7 +80,7 @@ The default setup (`s3`, `managed`, `public`):
 ```
                                Internet
                                   |
-             allowed CIDRs --+-- operator_cidr (SSH only)
+             allowed CIDRs --+-- operator_cidr (SSH; 20900 too with rest_ui_public)
                                  |               |
                                  v               v
 +------------------------------------------------------------+

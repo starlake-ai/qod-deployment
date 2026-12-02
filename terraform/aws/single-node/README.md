@@ -71,7 +71,7 @@ flowchart LR
 | `network` | VPC `10.42.0.0/16`, 2 public subnets (2 AZs: RDS needs ≥2), internet gateway, route table, S3 gateway endpoint. `private`: plus 2 private subnets and a NAT gateway |
 | `security` | EC2 SG + RDS SG (5432 from the EC2 SG only). `public`: 22 from `operator_cidr`, 31338 from `flightsql_allowed_cidrs` (none by default), 20900 from `operator_cidr` only with `rest_ui_public = true`. `private`: all three from the VPC CIDR plus `private_access_cidrs` |
 | `rds` | `managed` only: RDS PostgreSQL 16 (`db.t3.medium`), database `qod`, private, generated master password |
-| `s3` | `s3` only: DuckLake bucket (public access blocked, encrypted) + scoped IAM user + access key |
+| `s3` | `s3` only: DuckLake bucket (public access blocked, encrypted) + scoped IAM user + access key. With `s3_access_logging = true` (off by default): a second bucket that receives the DuckLake bucket's server access logs under `access/` |
 | `data-volume` | either local mode: encrypted gp3 EBS volume (`data_volume_size_gb`, default 100), separate from the instance so it survives replacement |
 | `instance` | EC2 (`t3.large`, Ubuntu 22.04) + cloud-init bootstrap; `public`: Elastic IP |
 
@@ -259,6 +259,7 @@ terraform output -json | jq -r '.rest_ui_url.value'
 | `ducklake_storage` | `s3` or `local` |
 | `ducklake_bucket` | S3 bucket (null when `local`) |
 | `data_volume_id` | EBS data volume (null when neither local mode is used) |
+| `s3_logs_bucket` | S3 server access log bucket; empty unless `ducklake_storage = "s3"` and `s3_access_logging = true` |
 | `admin_password` | sensitive: the tfvars value, echoed for scripts |
 
 ## Endpoints — which address do clients point at?

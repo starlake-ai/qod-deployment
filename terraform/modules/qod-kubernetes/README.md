@@ -1,8 +1,10 @@
 # qod-kubernetes
 
 Installs Quack on Demand into a Kubernetes namespace that it creates, secured
-by default, with telemetry. Used by every Kubernetes stack in this repository
-(`terraform/onprem/kubernetes` today; EKS, GKE, AKS and OVH MKS next). It
+by default, with telemetry. Used by every Kubernetes stack in this repository:
+`terraform/onprem/kubernetes`, `terraform/aws/kubernetes` (EKS),
+`terraform/gcp/kubernetes` (GKE), `terraform/azure/kubernetes` (AKS) and
+`terraform/ovhcloud/kubernetes` (OVH MKS). It
 creates nothing outside the cluster: the calling stack provides PostgreSQL,
 the object store and, on a cloud, the identities, which it binds to the
 `service_account` and `collector_service_account` outputs.

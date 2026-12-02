@@ -127,7 +127,7 @@ variable "query_kubelet_disk_type" {
 # --- PostgreSQL ---------------------------------------------------------------
 
 variable "db_sku" {
-  description = "Flexible Server SKU. B_Standard_B2s allows about 400 connections (B_Standard_B1ms only 35: too few for the managers plus a catalog connection per query pod). General Purpose (GP_Standard_D2ds_v5) for sustained load."
+  description = "Flexible Server SKU. B_Standard_B2s allows 429 connections, 414 of them for users (B_Standard_B1ms 50, 35 for users: too few for the managers plus a catalog connection per query pod). Azure reserves 15 connections. General Purpose (GP_Standard_D2ds_v5) for sustained load."
   type        = string
   default     = "B_Standard_B2s"
 }

@@ -14,7 +14,8 @@ Three setup options shape the stack (defaults first):
 | `postgres_mode` | `managed`, `local` | Catalog in OVH managed PostgreSQL on the private network, or in a PostgreSQL container on the VM (127.0.0.1 only, data on the volume) |
 | `network_mode` | `public`, `private` | Ext-Net public IP, or private network only with egress through an OVH Public Cloud Gateway |
 
-The diagram below is the default (`s3`, `managed`, `public`).
+Under [Architecture](#architecture), the ASCII sketch shows the default
+(`s3`, `managed`, `public`); the Mermaid diagram also shows the other options.
 
 Layout: [`single-node/`](single-node/) is the single-VM stack described
 here, [`fleet/`](fleet/) a multi-VM fleet (2+ managers, N workers, behind a
@@ -67,7 +68,7 @@ flowchart LR
 ```
                                Internet
                                   |
-             allowed CIDRs --+-- operator_cidr (SSH only)
+             allowed CIDRs --+-- operator_cidr (SSH; 20900 too with rest_ui_public)
                                  |               |
                                  v               v
 +------------------------------------------------------------+

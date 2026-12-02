@@ -70,9 +70,10 @@ flowchart LR
  +---v--------------------------------------------------------v------+
  | Octavia load balancer (floating IP, filters the client ranges)    |
  | vRack subnet 192.168.144.0/24 + Public Cloud Gateway              |
- |   system pool  c3-8   2 managers, collector, Prometheus, Grafana, |
+ |   system pool  c3-8   2 managers, Prometheus, Grafana,            |
  |                       Loki (without Logs Data Platform)           |
- |   query pool   c3-32  query pods only (tainted), 400 GB root disk |
+ |   query pool   c3-32  query pods (tainted), 400 GB root disk      |
+ |   every node          collector (DaemonSet)                       |
  |   managed PostgreSQL  private endpoint, accepts the subnet only   |
  +-------------------------------------------------------------------+
      | S3 (vhost): s3.gra.io.cloud.ovh.net, or s3.gra.perf.cloud.ovh.net

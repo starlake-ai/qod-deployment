@@ -113,7 +113,7 @@ flowchart LR
 | `flightsql_allowed_cidrs` | `[]` | Who reaches 31338 and 9494 (empty = closed) |
 | `operator_cidr` | required | Who reaches SSH (and REST/UI when `rest_ui_public`) |
 | `rest_ui_public` | `false` | Balance 20900 on the load balancer |
-| `db_sku` | `B_Standard_B2s` | Flexible Server SKU (about 429 connections) |
+| `db_sku` | `B_Standard_B2s` | Flexible Server SKU (429 connections, 414 of them for users) |
 | `qod_version` | `0.14.2` | QoD image tag, exact versions only |
 | `haproxy_image` | `haproxy:3.0.31` | Heartbeat proxy image, exact versions only |
 | `duckdb_memory_fraction` | `0.5` | Share of each VM's RAM for its quack node |

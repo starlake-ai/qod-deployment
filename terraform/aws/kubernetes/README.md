@@ -158,12 +158,12 @@ new values.
 | `cluster_admin_arns` | `[]` | More cluster admins, besides the identity running Terraform |
 | `tls_mode` | `self-signed` | `provided` with `tls_cert_pem` / `tls_key_pem` |
 
-Outputs: `kubeconfig_command`, `lb_address` (an NLB hostname, null until
-`flightsql_allowed_cidrs` is set), `admin_ui_command`,
+Outputs: `cluster_name`, `kubeconfig_command`, `namespace`, `lb_address` (an
+NLB hostname, null until `flightsql_allowed_cidrs` is set), `admin_ui_command`,
 `admin_password_command`, `tls_cert_pem`, `telemetry_console_url` (CloudWatch
-console), `grafana_command` (with `in_cluster`), `query_pool_placement`,
-`postgres_host`, `postgres_password_command`, `bucket`, `s3_endpoint`,
-`data_path`. Secrets are never outputs: the commands read them from the
+console), `grafana_command` and `grafana_password_command` (with
+`in_cluster`), `query_pool_placement`, `postgres_host`,
+`postgres_password_command`, `bucket`, `s3_endpoint`, `data_path`, `vpc_id`. Secrets are never outputs: the commands read them from the
 cluster.
 
 ## Costs
@@ -185,9 +185,10 @@ ingestion per GB and every metric and dimension set as a custom metric. The
 module bounds them with `metric_declarations` on its two EMF exporters
 (QoD's series per manager, tenant and pool; the QoD pods' CPU and memory) and
 drops unselected series in the collector, so they are not ingested as log
-events either: see the module README, "Telemetry" (that section lands with
-the module's cloud hooks, PR 2). Widening the bound is a change to the module. Query nodes are the bulk of
-the bill: size `query_node_count` to your pools.
+events either: see the
+[module README, "Telemetry"](../../modules/qod-kubernetes/README.md#telemetry).
+Widening the bound is a change to the module. Query nodes are the bulk of the
+bill: size `query_node_count` to your pools.
 
 ## First use
 
