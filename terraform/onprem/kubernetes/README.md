@@ -359,4 +359,6 @@ GKE, OVH MKS, your own k3s), destroys the stack afterwards and leaves the
 cluster in place; `smoke-k3d.sh` is a wrapper around it. Give it a dedicated
 `KUBECONFIG`, your address as the load balancer sees it in `CLIENT_CIDR` (for
 example `203.0.113.7/32`) and the cloud's settings in a `TFVARS_EXTRA` file;
-its header lists every input.
+its header lists every input. The checks themselves live in
+`terraform/modules/qod-kubernetes/tests/smoke-lib.sh`, which every
+Kubernetes stack's smoke test shares.
