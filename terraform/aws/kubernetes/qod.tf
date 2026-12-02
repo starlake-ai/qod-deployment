@@ -89,8 +89,11 @@ module "qod" {
 
   # Destroy order: the module's LoadBalancer Services (and with them the NLBs
   # and their node security group rules) and the Helm releases go first, while
-  # the nodes, add-ons, admin access, IAM policies and endpoints still exist.
+  # the nodes, add-ons, admin access, IAM policies and endpoints still exist,
+  # and before the network: an NLB still in the VPC would block the internet
+  # gateway's detach and the NAT gateway's public subnet.
   depends_on = [
+    module.network,
     aws_eks_node_group.system,
     aws_eks_node_group.query,
     aws_eks_addon.vpc_cni,
