@@ -12,8 +12,9 @@ you give it a stream, otherwise to Loki in the cluster.
      | 31338 Flight SQL, 9494 Quack                           | port-forward 20900, 3000
  +---v--------------------------------------------------------v------+
  | Octavia load balancer (floating IP, filters the client ranges)    |
- | vRack subnet 192.168.144.0/24 + Public Cloud Gateway               |
- |   system pool  c3-8   2 managers, collector, Prometheus, Grafana  |
+ | vRack subnet 192.168.144.0/24 + Public Cloud Gateway              |
+ |   system pool  c3-8   2 managers, collector, Prometheus, Grafana, |
+ |                       Loki (without Logs Data Platform)           |
  |   query pool   c3-32  query pods only (tainted), 400 GB root disk |
  |   managed PostgreSQL  private endpoint, accepts the subnet only   |
  +-------------------------------------------------------------------+
@@ -144,7 +145,7 @@ MKS regions vary per project: `GET /cloud/project/{serviceName}/capabilities/kub
 High Performance is a class of each object, not a kind of bucket: the same
 bucket, user and keys serve both endpoints. DuckDB sends no storage class, so
 the endpoint decides it: an object written through `perf` lands in High
-Performance, and through `io` reads back as `EXPRESS_ONEZONE`.
+Performance, and reads back through `io` as `EXPRESS_ONEZONE`.
 
 OVH keeps the `perf` endpoint "for backward compatibility purposes only" and
 recommends `io`. If OVH retires it, `high_performance` will need a client
@@ -192,6 +193,20 @@ runs a pool's query pods on the query node pool.
 - `412 InsufficientRAMQuota` on a node pool: see Quotas.
 - The database creation refuses the region: set `db_region = "GRA"` (the
   datacenter of GRA9).
+- The OVH API refuses the `postgres` database (a reserved name): QoD can use
+  the cluster's `defaultdb` as its maintenance database instead. In
+  `postgres.tf`, delete the `ovh_cloud_project_database_database "postgres"`
+  resource; in `qod.tf`, remove it from the module's `depends_on` and add
+  `manager_env = { PG_ADMIN_DB = "defaultdb" }` to the module call. Then
+  `terraform apply` again.
+- The first apply fails in the Kubernetes or Helm resources (no host, or
+  connection refused) because their providers read a cluster that does not
+  exist yet: create the cluster and its node pools first, then the rest.
+
+  ```bash
+  terraform apply -target=ovh_cloud_project_kube_nodepool.system -target=ovh_cloud_project_kube_nodepool.query
+  terraform apply
+  ```
 - A load balancer can get stuck in PROVISIONING or ERROR (an OVH-side
   conflict was seen during validation), and its Service then never goes: the
   cloud controller's finalizer cannot delete such a load balancer. Delete the
@@ -220,7 +235,8 @@ and the network.
 `tests/smoke.sh` creates the whole stack in a real project, runs the shared
 cluster checks (TLS clients through the load balancer, telemetry, failover,
 allow-list) and the OVH ones (the address pods see behind the load balancer,
-the storage class of the files QoD writes, the private catalog, the query
-node's disk, Logs Data Platform when configured), destroys everything and
+the storage class of the files QoD writes, the private catalog and its
+`ip_restrictions`, the query node's disk, the client NodePorts closed to the
+internet, Logs Data Platform when configured), destroys everything and
 proves through the OVH API that nothing is left. It is billed (about 1 hour);
 its header lists the inputs.
