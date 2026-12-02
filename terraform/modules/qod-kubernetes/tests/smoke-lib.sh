@@ -477,7 +477,20 @@ smoke_flightsql() {
     esac
   done
   # The table prints one number, the count (qod's row footer goes to stderr).
-  rows="$(qsql "SELECT count(*) AS n FROM t" | { grep -Eo '[0-9]+' || true; } | tr '\n' ' ')"
+  # The count can land on a manager that has not seen the node yet: retry it
+  # on that error only, like the write.
+  # qod prints the table on stdout and its row footer on stderr: keep them apart.
+  local count_out count_err="$WORK/count.err"
+  for i in $(seq 1 24); do
+    if count_out="$(qsql "SELECT count(*) AS n FROM t" 2>"$count_err")"; then
+      break
+    fi
+    case "$(cat "$count_err")" in
+      *"no node with role"*) [ "$i" = 24 ] && fail "SELECT count(*) FROM t: $(cat "$count_err")"; sleep 5 ;;
+      *) fail "SELECT count(*) FROM t: $(cat "$count_err")" ;;
+    esac
+  done
+  rows="$(printf '%s\n' "$count_out" | { grep -Eo '[0-9]+' || true; } | tr '\n' ' ')"
   [ "$rows" = "1000 " ] || fail "SELECT count(*) FROM t printed '${rows% }', not 1000"
   stop_forwards
 }
