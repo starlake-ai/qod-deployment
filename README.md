@@ -24,6 +24,7 @@
 | | [`terraform/azure/kubernetes`](terraform/azure/kubernetes/) | AKS, Flexible Server, Blob Storage through Workload Identity, Azure Monitor |
 | **OVHcloud** | [`terraform/ovhcloud/single-node`](terraform/ovhcloud/) | One Public Cloud instance, managed PostgreSQL, Object Storage |
 | | [`terraform/ovhcloud/fleet`](terraform/ovhcloud/fleet/) | 2+ active-active managers and N workers behind a load balancer |
+| | [`terraform/ovhcloud/kubernetes`](terraform/ovhcloud/kubernetes/) | Managed Kubernetes (MKS) on a vRack network: private managed PostgreSQL, Object Storage (standard or High Performance), Prometheus and Grafana, logs to Logs Data Platform or Loki |
 | **Kubernetes** | [`terraform/onprem/kubernetes`](terraform/onprem/kubernetes/) | Your own Kubernetes or k3s cluster: bundled PostgreSQL and S3 store, Prometheus, Loki and Grafana |
 | **Coolify** | [`coolify`](coolify/) | Docker Compose on an existing Coolify host, with bundled PostgreSQL and a seeded demo |
 
@@ -77,7 +78,7 @@ terraform/
   aws/        single-node/  fleet/  kubernetes/ modules/
   gcp/        single-node/  fleet/  cloud-run/  kubernetes/  modules/
   azure/      single-node/  fleet/  kubernetes/  modules/
-  ovhcloud/   single-node/  fleet/              modules/
+  ovhcloud/   single-node/  fleet/  kubernetes/ modules/
   onprem/     kubernetes/
   modules/    qod-kubernetes/   shared by every Kubernetes stack
 coolify/      Docker Compose files and the Coolify guide

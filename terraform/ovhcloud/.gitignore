@@ -10,9 +10,11 @@ crash.log
 # Rendered secrets, local certs
 *.pem
 *.key
+kubeconfig
 
 # The plan requires the ROOT provider lock file committed; the repo root
 # .gitignore ignores lock files globally, so re-include only the root one.
 # Module dirs are validated standalone but their stray lock files stay ignored.
 !/single-node/.terraform.lock.hcl
 !/fleet/.terraform.lock.hcl
+!/kubernetes/.terraform.lock.hcl
