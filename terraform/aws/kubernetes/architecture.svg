@@ -1,0 +1,298 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1184" width="1216" height="1184" role="img" aria-labelledby="title desc">
+  <title id="title">QoD on Amazon EKS</title>
+  <desc id="desc">Clients reach the QoD managers through the qod-client NLB on 31338 and 9494, from flightsql_allowed_cidrs only. The operator reaches the EKS API from operator_cidr and port-forwards 20900, or uses the optional qod-admin-ui NLB. Managers call query pods on 8080; both use RDS PostgreSQL 16 on 5432. Query pods on tainted NVMe nodes read S3, or S3 Express One Zone, through VPC gateway endpoints. An OTel Collector on every node ships metrics and logs to CloudWatch. The Pod Identity agent hands IAM role credentials to the query pods and the collector.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    text { font-size: 18px; fill: #1F2328; }
+
+    /* surfaces, outermost to innermost */
+    .canvas   { fill: #FFFFFF; stroke: #D1D9E0; stroke-width: 1; }
+    .b-cloud  { fill: #FFF7EF; stroke: #F0A35E; stroke-width: 1.5; }
+    .b-net    { fill: #F6F8FA; stroke: #C8D1DA; stroke-width: 1.25; }
+    .b-subnet { fill: #EDF0F4; stroke: #C8D1DA; stroke-width: 1; }
+    .b-cluster{ fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .b-pool   { fill: #F1F4F8; stroke: #C8D1DA; stroke-width: 1; }
+    .card     { fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .opt      { stroke-dasharray: 6 4; }
+    .store    { fill: #EAF1FB; stroke: #6F87A5; stroke-width: 1.25; }
+    .store-top{ fill: #D9E6F6; stroke: #6F87A5; stroke-width: 1.25; }
+    .pill     { fill: #24292F; stroke: none; }
+    .rule     { stroke: #D1D9E0; stroke-width: 1; }
+    .accent   { fill: #C2610C; }
+    .glyph    { fill: #C9D3DE; }
+
+    /* text */
+    .t-h1     { font-size: 28px; font-weight: 700; }
+    .t-h2     { font-size: 18px; fill: #59636E; }
+    .t-cloud  { font-size: 18px; font-weight: 700; letter-spacing: 1.2px; fill: #9A4A0B; }
+    .t-label  { font-size: 18px; font-weight: 600; letter-spacing: 1.2px; fill: #4A5561; }
+    .t-sub    { font-size: 18px; fill: #59636E; }
+    .t-title  { font-size: 19px; font-weight: 600; }
+    .t-detail { font-size: 18px; fill: #59636E; }
+    .t-key    { font-size: 18px; font-weight: 600; }
+    .t-pill   { font-size: 19px; font-weight: 600; fill: #FFFFFF; }
+    .t-chip   { font-size: 18px; font-weight: 500; }
+    .t-gate   { font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+    .t-legend { font-size: 18px; fill: #3D4651; }
+    .t-code   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: -0.5px; fill: #59636E; }
+    .mono     { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* edges */
+    .e        { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .e-req    { stroke: #3D4651; }
+    .e-tel    { stroke: #0F7B65; stroke-dasharray: 7 5; }
+    .e-id     { stroke: #7C4DDB; stroke-dasharray: 2 5; stroke-width: 2.25; }
+    .h-req    { fill: #3D4651; }
+    .h-tel    { fill: #0F7B65; }
+    .h-id     { fill: #7C4DDB; }
+    .chip     { fill: #FFFFFF; stroke: #C8D1DA; stroke-width: 1; }
+    .gate     { fill: #2F363D; stroke: #FFFFFF; stroke-width: 2; }
+    .door     { fill: #C2610C; stroke: #FFFFFF; stroke-width: 2; }
+
+    @media (prefers-color-scheme: dark) {
+      text      { fill: #E6EDF3; }
+      .canvas   { fill: #0D1117; stroke: #30363D; }
+      .b-cloud  { fill: #1C140D; stroke: #8A5221; }
+      .b-net    { fill: #131A22; stroke: #3A434E; }
+      .b-subnet { fill: #18202A; stroke: #3A434E; }
+      .b-cluster{ fill: #0D1117; stroke: #56606C; }
+      .b-pool   { fill: #18202A; stroke: #3A434E; }
+      .card     { fill: #222A35; stroke: #5E6977; }
+      .store    { fill: #172436; stroke: #5D7A9E; }
+      .store-top{ fill: #1E3049; stroke: #5D7A9E; }
+      .pill     { fill: #D7DEE6; }
+      .rule     { stroke: #3A434E; }
+      .accent   { fill: #F0913A; }
+      .glyph    { fill: #4A5563; }
+      .t-h2     { fill: #9198A1; }
+      .t-cloud  { fill: #F5A65B; }
+      .t-label  { fill: #A7B1BC; }
+      .t-sub    { fill: #9198A1; }
+      .t-detail { fill: #9DA7B3; }
+      .t-code   { fill: #9DA7B3; }
+      .t-pill   { fill: #0D1117; }
+      .t-gate   { fill: #0D1117; }
+      .t-legend { fill: #C2CAD3; }
+      .e-req    { stroke: #B7C0CA; }
+      .e-tel    { stroke: #3CC4A0; }
+      .e-id     { stroke: #B392F5; }
+      .h-req    { fill: #B7C0CA; }
+      .h-tel    { fill: #3CC4A0; }
+      .h-id     { fill: #B392F5; }
+      .chip     { fill: #0D1117; stroke: #3A434E; }
+      .gate     { fill: #D7DEE6; stroke: #0D1117; }
+      .door     { fill: #F0913A; stroke: #0D1117; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-req" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-tel" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-id" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-id" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+
+  <!-- background card -->
+  <rect class="canvas" x="0.5" y="0.5" width="1215" height="1183" rx="20"/>
+
+  <!-- header -->
+  <rect class="accent" x="32" y="30" width="6" height="58" rx="3"/>
+  <text class="t-h1" x="52" y="58">QoD on Amazon EKS</text>
+  <text class="t-h2" x="52" y="84"><tspan class="mono">terraform/aws/kubernetes</tspan> · requests flow left to right</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect class="b-cloud" x="152" y="112" width="1040" height="972" rx="18"/>
+  <text class="t-cloud" x="172" y="140">AWS REGION</text>
+
+  <rect class="b-net" x="168" y="156" width="812" height="788" rx="14"/>
+  <text class="t-label" x="186" y="184">VPC 10.42.0.0/16</text>
+
+  <rect class="b-subnet" x="184" y="200" width="220" height="728" rx="12"/>
+  <text class="t-label" x="200" y="228">PUBLIC SUBNETS</text>
+  <text class="t-sub" x="200" y="250">2 AZ</text>
+
+  <rect class="b-subnet" x="420" y="200" width="544" height="728" rx="12"/>
+  <text class="t-label" x="436" y="228">PRIVATE SUBNETS</text>
+  <text class="t-sub" x="436" y="250">2 AZ</text>
+
+  <rect class="b-cluster" x="436" y="330" width="512" height="584" rx="12"/>
+  <text class="t-label" x="452" y="358">EKS 1.35</text>
+
+  <rect class="b-pool" x="452" y="376" width="212" height="260" rx="10"/>
+  <text class="t-label" x="466" y="402">SYSTEM NODES</text>
+  <text class="t-sub" x="466" y="424">2 x m6i.xlarge</text>
+
+  <rect class="b-pool" x="720" y="376" width="212" height="260" rx="10"/>
+  <text class="t-label" x="734" y="402">QUERY NODES</text>
+  <text class="t-sub" x="734" y="424">2 x r5d.2xlarge</text>
+
+  <rect class="b-pool" x="452" y="772" width="480" height="128" rx="10"/>
+  <text class="t-label" x="466" y="798">EVERY NODE</text>
+
+  <!-- ============ edges (drawn under cards and chips) ============ -->
+  <!-- clients to NLB to managers -->
+  <path class="e e-req" d="M136 490 H198" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M390 490 H466" marker-end="url(#a-req)"/>
+  <!-- operator to admin NLB to managers -->
+  <path class="e e-req" d="M136 591 H198" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M390 591 H466" marker-end="url(#a-req)"/>
+  <!-- operator to EKS API to managers -->
+  <path class="e e-req" d="M80 613 V690 Q80 700 90 700 H466" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M540 664 V616" marker-end="url(#a-req)"/>
+  <!-- managers to query pods -->
+  <path class="e e-req" d="M650 520 H734" marker-end="url(#a-req)"/>
+  <!-- catalog -->
+  <path class="e e-req" d="M642 446 V274 Q642 264 652 264 H780" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M900 446 V313" marker-end="url(#a-req)"/>
+  <!-- object storage through gateway endpoints -->
+  <path class="e e-req" d="M918 480 H996" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M918 588 H996" marker-end="url(#a-req)"/>
+  <!-- node egress -->
+  <path class="e e-req" d="M436 848 H390" marker-end="url(#a-req)"/>
+  <!-- telemetry -->
+  <path class="e e-tel" d="M636 616 V812" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M770 616 V734 Q770 744 760 744 H668 Q658 744 658 754 V812" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M569 884 V972" marker-end="url(#a-tel)"/>
+  <!-- identity -->
+  <path class="e e-id" d="M811 972 V884" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M880 812 V616" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M704 848 H672" marker-end="url(#a-id)"/>
+
+  <!-- ============ actors ============ -->
+  <rect class="pill" x="24" y="468" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="497" text-anchor="middle">Clients</text>
+  <rect class="pill" x="24" y="569" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="598" text-anchor="middle">Operator</text>
+
+  <!-- allow-list gates on the VPC boundary -->
+  <rect class="gate" x="155" y="477" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="496" text-anchor="middle">A</text>
+  <rect class="gate" x="155" y="578" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="597" text-anchor="middle">B</text>
+  <rect class="gate" x="155" y="687" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="706" text-anchor="middle">B</text>
+
+  <!-- ============ public subnets ============ -->
+  <rect class="card" x="198" y="450" width="192" height="80" rx="10"/>
+  <text class="t-title" x="212" y="482">NLB qod-client</text>
+  <text class="t-detail" x="212" y="508">31338, 9494</text>
+
+  <rect class="card opt" x="198" y="556" width="192" height="70" rx="10"/>
+  <text class="t-title" x="212" y="585">NLB qod-admin-ui</text>
+  <text class="t-code" x="212" y="610">rest_ui_public</text>
+
+  <rect class="chip" x="208" y="674" width="172" height="52" rx="8"/>
+  <text class="t-chip" x="294" y="696" text-anchor="middle">443 kubectl</text>
+  <text class="t-chip" x="294" y="718" text-anchor="middle">20900 port-forward</text>
+
+  <rect class="card" x="198" y="812" width="192" height="72" rx="10"/>
+  <text class="t-title" x="212" y="842">NAT gateway</text>
+  <text class="t-detail" x="212" y="867">node egress</text>
+
+  <!-- ============ private subnets ============ -->
+  <!-- RDS cylinder -->
+  <path class="store" d="M780 226 V302 A84 10 0 0 0 948 302 V226"/>
+  <ellipse class="store-top" cx="864" cy="226" rx="84" ry="10"/>
+  <text class="t-title" x="864" y="264" text-anchor="middle">PostgreSQL 16</text>
+  <text class="t-detail" x="864" y="289" text-anchor="middle">RDS, catalog</text>
+
+  <!-- managers -->
+  <rect class="card" x="466" y="446" width="184" height="170" rx="10"/>
+  <text class="t-title" x="480" y="474">QoD managers</text>
+  <text class="t-detail" x="480" y="498">2 replicas, HA</text>
+  <line class="rule" x1="480" y1="514" x2="636" y2="514"/>
+  <text class="t-key" x="480" y="542">31338</text><text class="t-detail" x="542" y="542">Flight SQL</text>
+  <text class="t-key" x="480" y="567">9494</text><text class="t-detail" x="542" y="567">Quack TLS</text>
+  <text class="t-key" x="480" y="597">20900</text><text class="t-detail" x="542" y="597">REST UI</text>
+
+  <!-- query pods -->
+  <rect class="card" x="734" y="446" width="184" height="170" rx="10"/>
+  <text class="t-title" x="748" y="474">Query pods</text>
+  <text class="t-detail" x="748" y="498">NVMe RAID0 spill</text>
+  <text class="t-detail" x="748" y="522">tainted nodes</text>
+  <rect class="glyph" x="748" y="562" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="789" y="562" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="831" y="562" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="872" y="562" width="32" height="32" rx="6"/>
+
+  <!-- EKS API -->
+  <rect class="card" x="466" y="664" width="150" height="72" rx="10"/>
+  <text class="t-title" x="480" y="693">EKS API</text>
+  <text class="t-detail" x="480" y="718">control plane</text>
+
+  <!-- every node -->
+  <rect class="card" x="466" y="812" width="206" height="72" rx="10"/>
+  <text class="t-title" x="480" y="841">OTel Collector</text>
+  <text class="t-detail" x="480" y="866">DaemonSet</text>
+
+  <rect class="card" x="704" y="812" width="214" height="72" rx="10"/>
+  <text class="t-title" x="718" y="841">Pod Identity agent</text>
+  <text class="t-detail" x="718" y="866">DaemonSet</text>
+
+  <!-- ============ AWS services outside the VPC ============ -->
+  <!-- S3 -->
+  <path class="store" d="M996 442 V518 A90 10 0 0 0 1176 518 V442"/>
+  <ellipse class="store-top" cx="1086" cy="442" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="482" text-anchor="middle">S3 bucket</text>
+  <text class="t-detail" x="1086" y="507" text-anchor="middle">standard tier</text>
+
+  <!-- S3 Express -->
+  <path class="store opt" d="M996 550 V640 A90 10 0 0 0 1176 640 V550"/>
+  <ellipse class="store-top opt" cx="1086" cy="550" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="588" text-anchor="middle">S3 Express</text>
+  <text class="t-detail" x="1086" y="611" text-anchor="middle">One Zone, 1 AZ</text>
+  <text class="t-code" x="1086" y="634" text-anchor="middle">high_performance</text>
+
+  <!-- IAM -->
+  <rect class="card" x="704" y="972" width="214" height="96" rx="10"/>
+  <text class="t-title" x="718" y="1001">IAM roles</text>
+  <text class="t-code" x="718" y="1027">qod-s3</text>
+  <text class="t-code" x="718" y="1051">qod-collector</text>
+
+  <!-- CloudWatch -->
+  <rect class="card" x="466" y="972" width="206" height="96" rx="10"/>
+  <text class="t-title" x="480" y="1001">CloudWatch</text>
+  <text class="t-detail" x="480" y="1027">logs, EMF metrics</text>
+  <text class="t-code" x="480" y="1051">/qod/name_prefix</text>
+
+  <!-- gateway endpoints on the VPC edge -->
+  <rect class="door" x="973" y="466" width="14" height="28" rx="4"/>
+  <rect class="door" x="973" y="574" width="14" height="28" rx="4"/>
+
+  <!-- ============ chips (on top of edges) ============ -->
+  <rect class="chip" x="665" y="506" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="692" y="526" text-anchor="middle">8080</text>
+  <rect class="chip" x="689" y="250" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="716" y="270" text-anchor="middle">5432</text>
+  <rect class="chip" x="873" y="340" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="900" y="360" text-anchor="middle">5432</text>
+  <rect class="chip" x="828" y="690" width="104" height="28" rx="8"/>
+  <text class="t-chip" x="880" y="710" text-anchor="middle">credentials</text>
+
+  <!-- ============ legend ============ -->
+  <g transform="translate(32 1120)">
+    <path class="e e-req" d="M0 0 H34" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="44" y="6">request path</text>
+    <path class="e e-tel" d="M178 0 H212" marker-end="url(#a-tel)"/>
+    <text class="t-legend" x="222" y="6">telemetry</text>
+    <path class="e e-id" d="M334 0 H368" marker-end="url(#a-id)"/>
+    <text class="t-legend" x="378" y="6">identity</text>
+    <rect class="card opt" x="482" y="-11" width="34" height="22" rx="5"/>
+    <text class="t-legend" x="526" y="6">optional, set by the flag shown</text>
+    <rect class="door" x="822" y="-14" width="14" height="28" rx="4"/>
+    <text class="t-legend" x="846" y="6">VPC gateway endpoint</text>
+  </g>
+  <g transform="translate(32 1158)">
+    <rect class="gate" x="0" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="13" y="6" text-anchor="middle">A</text>
+    <text class="t-legend" x="36" y="6">allow-list <tspan class="mono">flightsql_allowed_cidrs</tspan></text>
+    <rect class="gate" x="392" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="405" y="6" text-anchor="middle">B</text>
+    <text class="t-legend" x="428" y="6">allow-list <tspan class="mono">operator_cidr</tspan></text>
+  </g>
+</svg>

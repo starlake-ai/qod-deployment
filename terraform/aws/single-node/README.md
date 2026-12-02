@@ -23,46 +23,7 @@ processes, with the catalog in RDS or a local container and the data in S3
 or on the EBS volume. In private mode the instance has no public IP and
 leaves through the NAT gateway.
 
-```mermaid
-flowchart LR
-  client(["Clients"])
-  operator(["Operator"])
-  vpn(["VPN or peered hosts<br/>network_mode = private"])
-  subgraph vpc["VPC 10.42.0.0/16"]
-    igw["Internet gateway"]
-    eip["Elastic IP<br/>network_mode = public"]
-    nat["NAT gateway<br/>network_mode = private"]
-    s3ep["S3 gateway endpoint"]
-    subgraph sn["Public subnet, or private subnet when network_mode = private"]
-      subgraph ec2["EC2 t3.large, Ubuntu 22.04"]
-        mgr["qod-manager container<br/>systemd, host network"]
-        qn["Quack nodes<br/>child processes"]
-        lpg[("PostgreSQL container<br/>127.0.0.1, postgres_mode = local")]
-        logs["journald<br/>container logs"]
-      end
-      ebs[("EBS gp3 data volume<br/>/srv/qod-data, local modes")]
-      rds[("RDS PostgreSQL 16<br/>postgres_mode = managed")]
-    end
-  end
-  s3[("S3 bucket, DuckLake data<br/>ducklake_storage = s3")]
-  key["IAM user access key<br/>scoped to the bucket"]
-
-  client -->|"31338 Flight SQL<br/>flightsql_allowed_cidrs"| eip
-  operator -->|"22 SSH, operator_cidr<br/>20900 tunnel, or rest_ui_public"| eip
-  vpn -->|"22, 20900, 31338<br/>vpc_cidr + private_access_cidrs"| mgr
-  eip --> mgr
-  mgr --> qn
-  mgr -->|"5432 catalog"| rds
-  mgr -->|"catalog"| lpg
-  lpg --> ebs
-  qn -->|"parquet, ducklake_storage = local"| ebs
-  qn -->|"S3 API"| s3ep
-  s3ep --> s3
-  key -.->|"static key in env file"| qn
-  mgr -.->|"logs"| logs
-  mgr -->|"egress, private mode"| nat
-  nat --> igw
-```
+![Architecture of QoD single node on EC2: clients reach the manager through an Elastic IP on 31338 from flightsql_allowed_cidrs, the operator uses 22 from operator_cidr, and in private mode VPN hosts reach the instance directly and egress goes through a NAT gateway; the manager runs quack nodes as child processes, keeps the catalog in RDS or a local PostgreSQL container, and the nodes write parquet to S3 through the gateway endpoint or to the EBS data volume](architecture.svg)
 
 ## What gets created
 

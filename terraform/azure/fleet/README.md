@@ -22,51 +22,7 @@ manager 0 through a NAT rule from `operator_cidr`, and tunnels 20900 unless
 through its local HAProxy and gets its assignments on 21900. The VMs have no
 public IP and reach Blob Storage through the NAT gateway.
 
-```mermaid
-flowchart LR
-  client(["Clients"])
-  op(["Operator"])
-  subgraph rg["Resource group prefix-rg"]
-    lb["Azure Standard LB<br/>public IP, or private .6"]
-    subgraph vnet["VNet 10.42.0.0/16"]
-      subgraph vmsub["VM subnet 10.42.1.0/24, NSG, no public IPs"]
-        subgraph mvm["Manager VMs .10, .11 (manager_count)"]
-          mgr["qod-manager<br/>active-active"]
-          hpm["qod-haproxy<br/>127.0.0.1:20990"]
-          wm["qod-worker, quack node<br/>scratch: NVMe, temp or OS disk"]
-        end
-        subgraph wvm["Worker-only VMs .12 and up (worker_count)"]
-          hpw["qod-haproxy<br/>127.0.0.1:20990"]
-          ww["qod-worker, quack node<br/>scratch: NVMe, temp or OS disk"]
-        end
-      end
-      subgraph pgsub["PostgreSQL subnet 10.42.2.0/24, delegated"]
-        pg[("Flexible Server PostgreSQL 16<br/>private access, leader election")]
-      end
-    end
-    nat["NAT gateway<br/>only egress"]
-    blob[("Storage account<br/>container ducklake")]
-  end
-  journal["journald, local to each VM<br/>logs"]
-
-  client -->|"31338 Flight SQL, 9494 Quack TLS<br/>flightsql_allowed_cidrs"| lb
-  op -->|"22 SSH NAT rule, 20900 if rest_ui_public<br/>operator_cidr"| lb
-  lb -->|"31338, 9494<br/>probe /health 20900"| mgr
-  lb -->|"22 to manager 0"| mvm
-  wm -->|"heartbeat"| hpm
-  ww -->|"heartbeat"| hpw
-  hpm -->|"20900"| mgr
-  hpw -->|"20900"| mgr
-  mgr -->|"assignments, 21900"| wm
-  mgr -->|"assignments, 21900"| ww
-  mgr -->|"5432"| pg
-  wm -->|"5432 catalog"| pg
-  ww -->|"5432 catalog"| pg
-  vmsub -->|"egress"| nat
-  nat -->|"az://ducklake/qod"| blob
-  mgr -.->|"connection string, sent to nodes"| blob
-  vmsub -.->|"logs"| journal
-```
+![Clients reach the active-active managers through the Standard load balancer and the VM subnet's NSG; every VM's worker heartbeats through its local HAProxy to a manager and gets assignments on 21900, managers and workers use Flexible Server PostgreSQL in a delegated subnet, and the VMs reach Blob Storage through the NAT gateway](architecture.svg)
 
 ## Topology
 

@@ -1,0 +1,256 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1204" width="1216" height="1204" role="img" aria-labelledby="title desc">
+  <title id="title">QoD on an Azure VM</title>
+  <desc id="desc">Clients reach the manager VM on 31338 through its static public IP, from flightsql_allowed_cidrs only; the operator reaches SSH on 22 from operator_cidr and tunnels to the REST UI on 20900, unless rest_ui_public opens it. Both allow-lists are rules of the NSG on the VM subnet. The manager container spawns a DuckDB query node that spills to local NVMe, the temp disk or the OS disk. Both use the catalog on Flexible Server PostgreSQL 16 in a delegated subnet, or, with postgres_mode = local, a PostgreSQL container on 127.0.0.1. Data lives in the ducklake container of a dedicated storage account, reached with its connection string, or, in either local mode, on a managed data disk at /srv/qod-data. With network_mode = private the VM has no public IP and leaves through a NAT gateway. Logs go to journald.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    text { font-size: 18px; fill: #1F2328; }
+
+    /* surfaces, outermost to innermost */
+    .canvas   { fill: #FFFFFF; stroke: #D1D9E0; stroke-width: 1; }
+    .b-cloud  { fill: #EEF7FD; stroke: #7CC2EE; stroke-width: 1.5; }
+    .b-net    { fill: #F6F8FA; stroke: #C8D1DA; stroke-width: 1.25; }
+    .b-subnet { fill: #EDF0F4; stroke: #C8D1DA; stroke-width: 1; }
+    .b-cluster{ fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .b-pool   { fill: #F1F4F8; stroke: #C8D1DA; stroke-width: 1; }
+    .card     { fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .opt      { stroke-dasharray: 6 4; }
+    .store    { fill: #EAF1FB; stroke: #6F87A5; stroke-width: 1.25; }
+    .store-top{ fill: #D9E6F6; stroke: #6F87A5; stroke-width: 1.25; }
+    .pill     { fill: #24292F; stroke: none; }
+    .rule     { stroke: #D1D9E0; stroke-width: 1; }
+    .accent   { fill: #0078D4; }
+    .glyph    { fill: #C9D3DE; }
+
+    /* text */
+    .t-h1     { font-size: 28px; font-weight: 700; }
+    .t-h2     { font-size: 18px; fill: #59636E; }
+    .t-cloud  { font-size: 18px; font-weight: 700; letter-spacing: 1.2px; fill: #005A9E; }
+    .t-label  { font-size: 18px; font-weight: 600; letter-spacing: 1.2px; fill: #4A5561; }
+    .t-sub    { font-size: 18px; fill: #59636E; }
+    .t-title  { font-size: 19px; font-weight: 600; }
+    .t-detail { font-size: 18px; fill: #59636E; }
+    .t-key    { font-size: 18px; font-weight: 600; }
+    .t-pill   { font-size: 19px; font-weight: 600; fill: #FFFFFF; }
+    .t-chip   { font-size: 18px; font-weight: 500; }
+    .t-gate   { font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+    .t-legend { font-size: 18px; fill: #3D4651; }
+    .t-code   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: -0.5px; fill: #59636E; }
+    .mono     { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* edges */
+    .e        { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .e-req    { stroke: #3D4651; }
+    .e-tel    { stroke: #0F7B65; stroke-dasharray: 7 5; }
+    .e-id     { stroke: #7C4DDB; stroke-dasharray: 2 5; stroke-width: 2.25; }
+    .h-req    { fill: #3D4651; }
+    .h-tel    { fill: #0F7B65; }
+    .h-id     { fill: #7C4DDB; }
+    .chip     { fill: #FFFFFF; stroke: #C8D1DA; stroke-width: 1; }
+    .gate     { fill: #2F363D; stroke: #FFFFFF; stroke-width: 2; }
+    .door     { fill: #0078D4; stroke: #FFFFFF; stroke-width: 2; }
+
+    @media (prefers-color-scheme: dark) {
+      text      { fill: #E6EDF3; }
+      .canvas   { fill: #0D1117; stroke: #30363D; }
+      .b-cloud  { fill: #0B1822; stroke: #1F6496; }
+      .b-net    { fill: #131A22; stroke: #3A434E; }
+      .b-subnet { fill: #18202A; stroke: #3A434E; }
+      .b-cluster{ fill: #0D1117; stroke: #56606C; }
+      .b-pool   { fill: #18202A; stroke: #3A434E; }
+      .card     { fill: #222A35; stroke: #5E6977; }
+      .store    { fill: #172436; stroke: #5D7A9E; }
+      .store-top{ fill: #1E3049; stroke: #5D7A9E; }
+      .pill     { fill: #D7DEE6; }
+      .rule     { stroke: #3A434E; }
+      .accent   { fill: #2B9AEB; }
+      .glyph    { fill: #4A5563; }
+      .t-h2     { fill: #9198A1; }
+      .t-cloud  { fill: #6CC0F5; }
+      .t-label  { fill: #A7B1BC; }
+      .t-sub    { fill: #9198A1; }
+      .t-detail { fill: #9DA7B3; }
+      .t-code   { fill: #9DA7B3; }
+      .t-pill   { fill: #0D1117; }
+      .t-gate   { fill: #0D1117; }
+      .t-legend { fill: #C2CAD3; }
+      .e-req    { stroke: #B7C0CA; }
+      .e-tel    { stroke: #3CC4A0; }
+      .e-id     { stroke: #B392F5; }
+      .h-req    { fill: #B7C0CA; }
+      .h-tel    { fill: #3CC4A0; }
+      .h-id     { fill: #B392F5; }
+      .chip     { fill: #0D1117; stroke: #3A434E; }
+      .gate     { fill: #D7DEE6; stroke: #0D1117; }
+      .door     { fill: #2B9AEB; stroke: #0D1117; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-req" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-tel" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-id" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-id" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+
+  <!-- background card -->
+  <rect class="canvas" x="0.5" y="0.5" width="1215" height="1203" rx="20"/>
+
+  <!-- header -->
+  <rect class="accent" x="32" y="30" width="6" height="58" rx="3"/>
+  <text class="t-h1" x="52" y="58">QoD on an Azure VM</text>
+  <text class="t-h2" x="52" y="84"><tspan class="mono">terraform/azure/single-node</tspan> · requests flow left to right</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect class="b-cloud" x="152" y="112" width="1040" height="990" rx="18"/>
+  <text class="t-cloud" x="172" y="140">AZURE RESOURCE GROUP</text>
+
+  <rect class="b-net" x="452" y="156" width="528" height="930" rx="14"/>
+  <text class="t-label" x="470" y="184">VNET 10.42.0.0/16</text>
+
+  <rect class="b-subnet" x="468" y="240" width="496" height="200" rx="12"/>
+  <text class="t-label" x="484" y="268">PG SUBNET</text>
+  <text class="t-sub" x="484" y="290">10.42.2.0/24</text>
+  <text class="t-sub" x="484" y="312">delegated</text>
+
+  <rect class="b-subnet" x="468" y="456" width="496" height="614" rx="12"/>
+  <text class="t-label" x="484" y="484">VM SUBNET</text>
+  <text class="t-sub" x="484" y="506">10.42.1.0/24, NSG</text>
+
+  <rect class="b-cluster" x="484" y="524" width="464" height="530" rx="12"/>
+  <text class="t-label" x="500" y="552">MANAGER VM</text>
+  <text class="t-sub" x="500" y="574">Standard_D4s_v5</text>
+
+  <!-- ============ edges (drawn under cards and chips) ============ -->
+  <!-- clients and operator through the static public IP -->
+  <path class="e e-req" d="M136 648 H176" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M440 648 H500" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M136 716 H176" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M440 716 H500" marker-end="url(#a-req)"/>
+  <!-- manager spawns the query node -->
+  <path class="e e-req" d="M720 648 H760" marker-end="url(#a-req)"/>
+  <!-- catalog -->
+  <path class="e e-req" d="M702 600 V380 Q702 370 712 370 H760" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M900 600 V423" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M690 788 V922" marker-end="url(#a-req)"/>
+  <!-- data -->
+  <path class="e e-req" d="M932 620 H1076 Q1086 620 1086 610 V290" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M932 690 H996" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M740 980 H1076 Q1086 980 1086 970 V770" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M846 720 V770" marker-end="url(#a-req)"/>
+  <!-- egress in private mode -->
+  <path class="e e-req" d="M484 960 H440" marker-end="url(#a-req)"/>
+  <!-- logs -->
+  <path class="e e-tel" d="M560 788 V818" marker-end="url(#a-tel)"/>
+  <!-- storage credential -->
+  <path class="e e-id" d="M664 600 V222 Q664 212 674 212 H996" marker-end="url(#a-id)"/>
+
+  <!-- ============ actors ============ -->
+  <rect class="pill" x="24" y="626" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="655" text-anchor="middle">Clients</text>
+  <rect class="pill" x="24" y="694" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="723" text-anchor="middle">Operator</text>
+
+  <!-- ============ resource group, outside the VNet ============ -->
+  <rect class="card" x="176" y="600" width="264" height="140" rx="10"/>
+  <text class="t-title" x="190" y="628">Static public IP</text>
+  <text class="t-code" x="190" y="654">network_mode = public</text>
+  <text class="t-detail" x="190" y="680">31338 Flight SQL TLS</text>
+  <text class="t-detail" x="190" y="704">22 SSH</text>
+
+  <rect class="card opt" x="176" y="912" width="264" height="96" rx="10"/>
+  <text class="t-title" x="190" y="941">NAT gateway</text>
+  <text class="t-detail" x="190" y="966">egress only</text>
+  <text class="t-code" x="190" y="991">network_mode = private</text>
+
+  <!-- ============ PostgreSQL subnet ============ -->
+  <path class="store" d="M760 318 V414 A94 10 0 0 0 948 414 V318"/>
+  <ellipse class="store-top" cx="854" cy="318" rx="94" ry="10"/>
+  <text class="t-title" x="854" y="356" text-anchor="middle">PostgreSQL 16</text>
+  <text class="t-detail" x="854" y="381" text-anchor="middle">Flexible Server</text>
+  <text class="t-detail" x="854" y="405" text-anchor="middle">private access, DNS</text>
+
+  <!-- ============ manager VM ============ -->
+  <rect class="card" x="500" y="600" width="220" height="188" rx="10"/>
+  <text class="t-title" x="514" y="628">quack-on-demand</text>
+  <text class="t-detail" x="514" y="653">manager container</text>
+  <line class="rule" x1="514" y1="669" x2="706" y2="669"/>
+  <text class="t-key" x="514" y="697">31338</text><text class="t-detail" x="576" y="697">Flight SQL TLS</text>
+  <text class="t-key" x="514" y="722">20900</text><text class="t-detail" x="576" y="722">REST UI</text>
+  <text class="t-detail" x="514" y="748">SSH tunnel, unless</text>
+  <text class="t-code" x="514" y="772">rest_ui_public</text>
+
+  <rect class="card" x="760" y="600" width="172" height="120" rx="10"/>
+  <text class="t-title" x="774" y="628">Query node</text>
+  <text class="t-detail" x="774" y="653">DuckDB, run by</text>
+  <text class="t-detail" x="774" y="677">the manager</text>
+
+  <rect class="card" x="760" y="770" width="172" height="96" rx="10"/>
+  <text class="t-title" x="774" y="798">Scratch</text>
+  <text class="t-detail" x="774" y="823">NVMe, temp disk</text>
+  <text class="t-detail" x="774" y="847">or OS disk</text>
+
+  <rect class="card" x="500" y="818" width="164" height="72" rx="10"/>
+  <text class="t-title" x="514" y="846">journald</text>
+  <text class="t-detail" x="514" y="871">logs</text>
+
+  <path class="store opt" d="M500 930 V1028 A120 10 0 0 0 740 1028 V930"/>
+  <ellipse class="store-top opt" cx="620" cy="930" rx="120" ry="10"/>
+  <text class="t-title" x="620" y="968" text-anchor="middle">Local PostgreSQL</text>
+  <text class="t-detail" x="620" y="992" text-anchor="middle">127.0.0.1:5432</text>
+  <text class="t-code" x="620" y="1016" text-anchor="middle">postgres_mode = local</text>
+
+  <!-- ============ storage outside the VNet ============ -->
+  <path class="store" d="M996 196 V280 A90 10 0 0 0 1176 280 V196"/>
+  <ellipse class="store-top" cx="1086" cy="196" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="234" text-anchor="middle">Storage account</text>
+  <text class="t-detail" x="1086" y="258" text-anchor="middle">container ducklake</text>
+
+  <path class="store opt" d="M996 655 V760 A90 10 0 0 0 1176 760 V655"/>
+  <ellipse class="store-top opt" cx="1086" cy="655" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="693" text-anchor="middle">Data disk</text>
+  <text class="t-code" x="1086" y="717" text-anchor="middle">/srv/qod-data</text>
+  <text class="t-detail" x="1086" y="741" text-anchor="middle">either local mode</text>
+
+  <!-- NSG allow-lists on the VM subnet -->
+  <rect class="gate" x="455" y="635" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="468" y="654" text-anchor="middle">A</text>
+  <rect class="gate" x="455" y="703" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="468" y="722" text-anchor="middle">B</text>
+
+  <!-- ============ chips (on top of edges) ============ -->
+  <rect class="chip" x="744" y="198" width="152" height="28" rx="8"/>
+  <text class="t-chip" x="820" y="218" text-anchor="middle">connection string</text>
+  <rect class="chip" x="675" y="462" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="702" y="482" text-anchor="middle">5432</text>
+  <rect class="chip" x="873" y="462" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="900" y="482" text-anchor="middle">5432</text>
+  <rect class="chip" x="1008" y="431" width="156" height="28" rx="8"/>
+  <text class="t-chip" x="1086" y="451" text-anchor="middle">az://ducklake/qod</text>
+  <rect class="chip" x="822" y="731" width="48" height="28" rx="8"/>
+  <text class="t-chip" x="846" y="751" text-anchor="middle">spill</text>
+
+  <!-- ============ legend ============ -->
+  <g transform="translate(32 1138)">
+    <path class="e e-req" d="M0 0 H34" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="44" y="6">request path</text>
+    <path class="e e-tel" d="M178 0 H212" marker-end="url(#a-tel)"/>
+    <text class="t-legend" x="222" y="6">telemetry</text>
+    <path class="e e-id" d="M334 0 H368" marker-end="url(#a-id)"/>
+    <text class="t-legend" x="378" y="6">identity</text>
+    <rect class="card opt" x="479" y="-11" width="34" height="22" rx="5"/>
+    <text class="t-legend" x="523" y="6">optional, set by the flag shown (default setup drawn solid)</text>
+  </g>
+  <g transform="translate(32 1176)">
+    <rect class="gate" x="0" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="13" y="6" text-anchor="middle">A</text>
+    <text class="t-legend" x="36" y="6">NSG allow-list <tspan class="mono">flightsql_allowed_cidrs</tspan></text>
+    <rect class="gate" x="440" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="453" y="6" text-anchor="middle">B</text>
+    <text class="t-legend" x="476" y="6">NSG allow-list <tspan class="mono">operator_cidr</tspan></text>
+  </g>
+</svg>

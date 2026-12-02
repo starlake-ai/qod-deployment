@@ -1,0 +1,275 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1330" width="1216" height="1330" role="img" aria-labelledby="title desc">
+  <title id="title">QoD on a Compute Engine VM</title>
+  <desc id="desc">Clients reach the quack-on-demand service on the manager VM on 31338 through its static external IP, from flightsql_allowed_cidrs only. The operator uses SSH from operator_cidr and tunnels 20900, unless rest_ui_public opens it. The VM, an e2-standard-4 with no service account, sits in subnet 10.42.0.0/24 of VPC qod-vpc, with Private Google Access. By default the catalog is in Cloud SQL PostgreSQL 16, reached on 5432 with TLS through Private Service Access, and the data is in a GCS bucket reached through the S3 XML API with an HMAC key. A bucket-scoped service account holds roles/storage.objectAdmin and owns the HMAC key, which is written to /etc/quack-on-demand.env. Other modes add a local PostgreSQL container, a persistent data disk at /srv/qod-data, local NVMe SSDs for DuckDB spill, or Cloud NAT instead of the external IP. Container logs go to journald.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    text { font-size: 18px; fill: #1F2328; }
+
+    /* surfaces, outermost to innermost */
+    .canvas   { fill: #FFFFFF; stroke: #D1D9E0; stroke-width: 1; }
+    .b-cloud  { fill: #F0F6FF; stroke: #8AB4F8; stroke-width: 1.5; }
+    .b-net    { fill: #F6F8FA; stroke: #C8D1DA; stroke-width: 1.25; }
+    .b-subnet { fill: #EDF0F4; stroke: #C8D1DA; stroke-width: 1; }
+    .b-cluster{ fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .b-pool   { fill: #F1F4F8; stroke: #C8D1DA; stroke-width: 1; }
+    .card     { fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .opt      { stroke-dasharray: 6 4; }
+    .store    { fill: #EAF1FB; stroke: #6F87A5; stroke-width: 1.25; }
+    .store-top{ fill: #D9E6F6; stroke: #6F87A5; stroke-width: 1.25; }
+    .pill     { fill: #24292F; stroke: none; }
+    .rule     { stroke: #D1D9E0; stroke-width: 1; }
+    .accent   { fill: #1A73E8; }
+    .glyph    { fill: #C9D3DE; }
+
+    /* text */
+    .t-h1     { font-size: 28px; font-weight: 700; }
+    .t-h2     { font-size: 18px; fill: #59636E; }
+    .t-cloud  { font-size: 18px; font-weight: 700; letter-spacing: 1.2px; fill: #1A56B8; }
+    .t-label  { font-size: 18px; font-weight: 600; letter-spacing: 1.2px; fill: #4A5561; }
+    .t-sub    { font-size: 18px; fill: #59636E; }
+    .t-title  { font-size: 19px; font-weight: 600; }
+    .t-detail { font-size: 18px; fill: #59636E; }
+    .t-key    { font-size: 18px; font-weight: 600; }
+    .t-pill   { font-size: 19px; font-weight: 600; fill: #FFFFFF; }
+    .t-chip   { font-size: 18px; font-weight: 500; }
+    .t-gate   { font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+    .t-legend { font-size: 18px; fill: #3D4651; }
+    .t-code   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: -0.5px; fill: #59636E; }
+    .mono     { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* edges */
+    .e        { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .e-req    { stroke: #3D4651; }
+    .e-tel    { stroke: #0F7B65; stroke-dasharray: 7 5; }
+    .e-id     { stroke: #7C4DDB; stroke-dasharray: 2 5; stroke-width: 2.25; }
+    .h-req    { fill: #3D4651; }
+    .h-tel    { fill: #0F7B65; }
+    .h-id     { fill: #7C4DDB; }
+    .chip     { fill: #FFFFFF; stroke: #C8D1DA; stroke-width: 1; }
+    .gate     { fill: #2F363D; stroke: #FFFFFF; stroke-width: 2; }
+    .door     { fill: #1A73E8; stroke: #FFFFFF; stroke-width: 2; }
+
+    @media (prefers-color-scheme: dark) {
+      text      { fill: #E6EDF3; }
+      .canvas   { fill: #0D1117; stroke: #30363D; }
+      .b-cloud  { fill: #0E1726; stroke: #2F5FA8; }
+      .b-net    { fill: #131A22; stroke: #3A434E; }
+      .b-subnet { fill: #18202A; stroke: #3A434E; }
+      .b-cluster{ fill: #0D1117; stroke: #56606C; }
+      .b-pool   { fill: #18202A; stroke: #3A434E; }
+      .card     { fill: #222A35; stroke: #5E6977; }
+      .store    { fill: #172436; stroke: #5D7A9E; }
+      .store-top{ fill: #1E3049; stroke: #5D7A9E; }
+      .pill     { fill: #D7DEE6; }
+      .rule     { stroke: #3A434E; }
+      .accent   { fill: #4C8DF6; }
+      .glyph    { fill: #4A5563; }
+      .t-h2     { fill: #9198A1; }
+      .t-cloud  { fill: #8AB4F8; }
+      .t-label  { fill: #A7B1BC; }
+      .t-sub    { fill: #9198A1; }
+      .t-detail { fill: #9DA7B3; }
+      .t-code   { fill: #9DA7B3; }
+      .t-pill   { fill: #0D1117; }
+      .t-gate   { fill: #0D1117; }
+      .t-legend { fill: #C2CAD3; }
+      .e-req    { stroke: #B7C0CA; }
+      .e-tel    { stroke: #3CC4A0; }
+      .e-id     { stroke: #B392F5; }
+      .h-req    { fill: #B7C0CA; }
+      .h-tel    { fill: #3CC4A0; }
+      .h-id     { fill: #B392F5; }
+      .chip     { fill: #0D1117; stroke: #3A434E; }
+      .gate     { fill: #D7DEE6; stroke: #0D1117; }
+      .door     { fill: #4C8DF6; stroke: #0D1117; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-req" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-tel" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-id" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-id" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+
+  <!-- background card -->
+  <rect class="canvas" x="0.5" y="0.5" width="1215" height="1329" rx="20"/>
+
+  <!-- header -->
+  <rect class="accent" x="32" y="30" width="6" height="58" rx="3"/>
+  <text class="t-h1" x="52" y="58">QoD on a Compute Engine VM</text>
+  <text class="t-h2" x="52" y="84"><tspan class="mono">terraform/gcp/single-node</tspan> · requests flow left to right</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect class="b-cloud" x="152" y="112" width="1040" height="1072" rx="18"/>
+  <text class="t-cloud" x="172" y="140">GCP PROJECT · REGION</text>
+
+  <rect class="b-net" x="392" y="156" width="784" height="822" rx="14"/>
+  <text class="t-label" x="410" y="184">VPC qod-vpc</text>
+  <text class="t-sub" x="410" y="206">firewall rules on tag qod-manager</text>
+
+  <rect class="b-subnet" x="408" y="284" width="752" height="678" rx="12"/>
+  <text class="t-label" x="424" y="312">SUBNET 10.42.0.0/24</text>
+  <text class="t-sub" x="424" y="334">Private Google Access</text>
+
+  <rect class="b-cluster" x="424" y="350" width="720" height="596" rx="12"/>
+  <text class="t-label" x="440" y="378">MANAGER VM</text>
+  <text class="t-sub" x="440" y="400">e2-standard-4, no service account</text>
+
+  <!-- ============ edges ============ -->
+  <!-- clients and operator through the external IP and the firewall -->
+  <path class="e e-req" d="M136 470 H172" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M372 470 H440" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M136 580 H172" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M372 580 H440" marker-end="url(#a-req)"/>
+  <!-- image pulls through Cloud NAT (private mode) -->
+  <path class="e e-req" d="M700 440 H1090 Q1100 440 1100 430 V264" marker-end="url(#a-req)"/>
+  <!-- local resources on the VM -->
+  <path class="e e-req" d="M700 508 H816" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M700 735 H816" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M936 796 V816" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M690 740 V861 Q690 871 700 871 H816" marker-end="url(#a-req)"/>
+  <!-- catalog through Private Service Access, data in GCS -->
+  <path class="e e-req" d="M480 740 V990 Q480 1000 470 1000 H296 Q286 1000 286 1010 V1044" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M570 740 V1044" marker-end="url(#a-req)"/>
+  <!-- logs -->
+  <path class="e e-tel" d="M700 616 H816" marker-end="url(#a-tel)"/>
+  <!-- identity -->
+  <path class="e e-id" d="M784 1098 H660" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M974 1098 H1014" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M1095 1062 V1020 Q1095 1010 1085 1010 H660 Q650 1010 650 1000 V740" marker-end="url(#a-id)"/>
+
+  <!-- ============ actors ============ -->
+  <rect class="pill" x="24" y="448" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="477" text-anchor="middle">Clients</text>
+  <rect class="pill" x="24" y="558" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="587" text-anchor="middle">Operator</text>
+
+  <!-- ============ project, outside the VPC ============ -->
+  <rect class="card" x="172" y="430" width="200" height="190" rx="10"/>
+  <text class="t-title" x="186" y="460">External IP</text>
+  <text class="t-detail" x="186" y="485">static address</text>
+  <text class="t-detail" x="186" y="510">31338, 22</text>
+
+  <!-- firewall allow-lists on the VPC edge -->
+  <rect class="gate" x="379" y="457" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="392" y="476" text-anchor="middle">A</text>
+  <rect class="gate" x="379" y="567" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="392" y="586" text-anchor="middle">B</text>
+
+  <!-- Cloud NAT, private mode only -->
+  <rect class="card opt" x="896" y="168" width="264" height="96" rx="10"/>
+  <text class="t-title" x="910" y="196">Cloud NAT</text>
+  <text class="t-detail" x="910" y="221">internet egress</text>
+  <text class="t-code" x="910" y="246">network_mode = private</text>
+
+  <!-- ============ manager VM ============ -->
+  <rect class="card" x="440" y="420" width="260" height="320" rx="10"/>
+  <text class="t-title" x="454" y="448">quack-on-demand</text>
+  <text class="t-detail" x="454" y="473">systemd, Docker image</text>
+  <line class="rule" x1="454" y1="490" x2="686" y2="490"/>
+  <text class="t-key" x="454" y="518">31338</text><text class="t-detail" x="516" y="518">Flight SQL, TLS</text>
+  <text class="t-key" x="454" y="543">20900</text><text class="t-detail" x="516" y="543">REST/UI</text>
+  <text class="t-key" x="454" y="568">22</text><text class="t-detail" x="516" y="568">SSH</text>
+  <line class="rule" x1="454" y1="586" x2="686" y2="586"/>
+  <text class="t-detail" x="454" y="612">manager and local</text>
+  <text class="t-detail" x="454" y="636">DuckDB nodes</text>
+  <rect class="glyph" x="454" y="664" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="495" y="664" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="537" y="664" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="578" y="664" width="32" height="32" rx="6"/>
+
+  <rect class="card opt" x="816" y="460" width="240" height="96" rx="10"/>
+  <text class="t-title" x="830" y="488">Local NVMe SSD</text>
+  <text class="t-detail" x="830" y="513">DuckDB spill</text>
+  <text class="t-code" x="830" y="538">local_ssd_count</text>
+
+  <rect class="card" x="816" y="580" width="240" height="72" rx="10"/>
+  <text class="t-title" x="830" y="609">journald</text>
+  <text class="t-detail" x="830" y="634">container logs</text>
+
+  <path class="store opt" d="M816 690 V786 A120 10 0 0 0 1056 786 V690"/>
+  <ellipse class="store-top opt" cx="936" cy="690" rx="120" ry="10"/>
+  <text class="t-title" x="936" y="724" text-anchor="middle">Local PostgreSQL</text>
+  <text class="t-detail" x="936" y="748" text-anchor="middle">container, 127.0.0.1</text>
+  <text class="t-code" x="936" y="772" text-anchor="middle">postgres_mode = local</text>
+
+  <path class="store opt" d="M816 826 V916 A120 10 0 0 0 1056 916 V826"/>
+  <ellipse class="store-top opt" cx="936" cy="826" rx="120" ry="10"/>
+  <text class="t-title" x="936" y="860" text-anchor="middle">Persistent disk</text>
+  <text class="t-code" x="936" y="884" text-anchor="middle">/srv/qod-data</text>
+  <text class="t-detail" x="936" y="908" text-anchor="middle">local modes</text>
+
+  <!-- ============ managed services, outside the VPC ============ -->
+  <path class="store" d="M196 1054 V1154 A90 10 0 0 0 376 1154 V1054"/>
+  <ellipse class="store-top" cx="286" cy="1054" rx="90" ry="10"/>
+  <text class="t-title" x="286" y="1090" text-anchor="middle">Cloud SQL</text>
+  <text class="t-detail" x="286" y="1114" text-anchor="middle">PostgreSQL 16</text>
+  <text class="t-detail" x="286" y="1138" text-anchor="middle">private IP, TLS</text>
+
+  <path class="store" d="M480 1054 V1154 A90 10 0 0 0 660 1154 V1054"/>
+  <ellipse class="store-top" cx="570" cy="1054" rx="90" ry="10"/>
+  <text class="t-title" x="570" y="1090" text-anchor="middle">GCS bucket</text>
+  <text class="t-detail" x="570" y="1114" text-anchor="middle">DuckLake data</text>
+  <text class="t-detail" x="570" y="1138" text-anchor="middle">S3 XML API</text>
+
+  <rect class="card" x="784" y="1062" width="190" height="72" rx="10"/>
+  <text class="t-title" x="798" y="1091">Service account</text>
+  <text class="t-detail" x="798" y="1116">bucket-scoped</text>
+
+  <rect class="card" x="1014" y="1062" width="162" height="72" rx="10"/>
+  <text class="t-title" x="1028" y="1091">HMAC key</text>
+  <text class="t-detail" x="1028" y="1116">of the SA</text>
+
+  <!-- Private Service Access peering on the VPC edge -->
+  <rect class="door" x="466" y="971" width="28" height="14" rx="4"/>
+
+  <!-- ============ chips ============ -->
+  <rect class="chip" x="728" y="494" width="60" height="28" rx="8"/>
+  <text class="t-chip" x="758" y="514" text-anchor="middle">spill</text>
+  <rect class="chip" x="732" y="602" width="52" height="28" rx="8"/>
+  <text class="t-chip" x="758" y="622" text-anchor="middle">logs</text>
+  <rect class="chip" x="731" y="721" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="758" y="741" text-anchor="middle">5432</text>
+  <rect class="chip" x="436" y="806" width="88" height="28" rx="8"/>
+  <text class="t-chip" x="480" y="826" text-anchor="middle">5432 TLS</text>
+  <rect class="chip" x="517" y="866" width="106" height="28" rx="8"/>
+  <text class="t-chip" x="570" y="886" text-anchor="middle">S3 XML API</text>
+  <rect class="chip" x="664" y="1084" width="114" height="28" rx="8"/>
+  <text class="t-chip" x="721" y="1104" text-anchor="middle">objectAdmin</text>
+  <rect class="chip" x="742" y="996" width="260" height="28" rx="8"/>
+  <text class="t-code" x="872" y="1016" text-anchor="middle">/etc/quack-on-demand.env</text>
+
+  <rect class="chip" x="880" y="426" width="112" height="28" rx="8"/>
+  <text class="t-chip" x="936" y="446" text-anchor="middle">image pulls</text>
+
+  <!-- ============ legend ============ -->
+  <g transform="translate(32 1222)">
+    <path class="e e-req" d="M0 0 H34" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="44" y="6">request path</text>
+    <path class="e e-tel" d="M178 0 H212" marker-end="url(#a-tel)"/>
+    <text class="t-legend" x="222" y="6">telemetry</text>
+    <path class="e e-id" d="M334 0 H368" marker-end="url(#a-id)"/>
+    <text class="t-legend" x="378" y="6">identity</text>
+    <rect class="card opt" x="482" y="-11" width="34" height="22" rx="5"/>
+    <text class="t-legend" x="526" y="6">only in the mode or with the flag shown</text>
+    <rect class="door" x="892" y="-14" width="14" height="28" rx="4"/>
+    <text class="t-legend" x="916" y="6">Private Service Access</text>
+  </g>
+  <g transform="translate(32 1260)">
+    <rect class="gate" x="0" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="13" y="6" text-anchor="middle">A</text>
+    <text class="t-legend" x="36" y="6">firewall <tspan class="mono">flightsql_allowed_cidrs</tspan>: 31338</text>
+    <rect class="gate" x="440" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="453" y="6" text-anchor="middle">B</text>
+    <text class="t-legend" x="476" y="6">firewall <tspan class="mono">operator_cidr</tspan>: 22, and 20900 with <tspan class="mono">rest_ui_public</tspan></text>
+  </g>
+  <g transform="translate(32 1298)">
+    <text class="t-legend" x="0" y="6">Default setup: <tspan class="mono">network_mode = public</tspan>, <tspan class="mono">postgres_mode = managed</tspan>, <tspan class="mono">ducklake_storage = s3</tspan></text>
+  </g>
+</svg>

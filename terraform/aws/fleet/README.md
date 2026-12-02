@@ -19,45 +19,7 @@ worker with one quack node, which heartbeats to a live manager through its
 local HAProxy. The managers share the RDS catalog and pass the bucket key to
 the nodes; logs stay in journald on each VM.
 
-```mermaid
-flowchart LR
-  client(["Clients"])
-  operator(["Operator"])
-  subgraph vpc["VPC 10.42.0.0/16"]
-    subgraph pub["Public subnets, 2 AZs"]
-      nlb["Network Load Balancer<br/>internal, in the private subnets,<br/>when network_mode = private"]
-      nat["NAT gateway"]
-    end
-    igw["Internet gateway"]
-    s3ep["S3 gateway endpoint"]
-    subgraph priv["Private subnets, 2 AZs"]
-      subgraph vms["EC2 fleet VMs, worker_count = 3, no public IP<br/>10.42.2.10, 10.42.3.11, 10.42.2.12"]
-        mgr["qod-manager x2, HA<br/>VMs 0 and 1, manager_count"]
-        w["qod-worker on every VM<br/>one Quack node each"]
-        hp["qod-haproxy on every VM<br/>127.0.0.1:20990"]
-        logs["journald on each VM<br/>container logs"]
-      end
-      rds[("RDS PostgreSQL 16<br/>control plane + catalogs")]
-    end
-  end
-  s3[("S3 bucket<br/>DuckLake data")]
-  key["IAM user access key<br/>scoped to the bucket"]
-
-  client -->|"31338 Flight SQL, 9494 Quack TLS<br/>flightsql_allowed_cidrs"| nlb
-  operator -->|"22 SSH to VM 0, operator_cidr<br/>20900 with rest_ui_public"| nlb
-  nlb -->|"health: GET /health"| mgr
-  w -->|"heartbeats"| hp
-  hp -->|"20900 to a live manager"| mgr
-  mgr -->|"21900 node calls"| w
-  mgr -->|"5432"| rds
-  w -->|"5432"| rds
-  w -->|"S3 API"| s3ep
-  s3ep --> s3
-  key -.->|"static key in managers' env,<br/>sent with node assignments"| mgr
-  mgr -.->|"logs"| logs
-  w -->|"egress"| nat
-  nat --> igw
-```
+![Architecture of the QoD fleet on EC2: clients reach two HA managers through the qod-fleet NLB on 31338 and 9494 from flightsql_allowed_cidrs, the operator reaches SSH on VM 0 from operator_cidr; every VM runs a worker with one Quack node that heartbeats through its local HAProxy, managers call nodes on 21900, all share RDS PostgreSQL on 5432, and workers read S3 through the gateway endpoint with the bucket key the managers hand out](architecture.svg)
 
 ## Topology
 

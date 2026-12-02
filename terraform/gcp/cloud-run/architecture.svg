@@ -1,0 +1,259 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1210" width="1216" height="1210" role="img" aria-labelledby="title desc">
+  <title id="title">QoD on Cloud Run</title>
+  <desc id="desc">Clients and operators use one HTTPS URL on 443, open as the ingress setting allows, with no IP allow-list. The Cloud Run front end ends TLS with a Google-managed certificate and passes requests over h2c on 8080 to the HAProxy edge sidecar of the single gen2 instance (min = max = 1). The edge routes gRPC to Flight SQL on 31338, /quack to Quack on 9494, and everything else to the REST API and UI on 20900, all on the qod container, which runs the manager and its local DuckDB nodes and spills to the ephemeral /duckdb-tmp disk. QoD reaches Cloud SQL PostgreSQL 16 on 5432 with TLS through Direct VPC egress into subnet 10.42.0.0/24 of VPC qod-vpc and Private Service Access, and the GCS bucket through the S3 XML API over internet egress. The service account qod-run can read the five Secret Manager secrets, which reach qod as secret env vars and the edge as haproxy.cfg; one of them holds the HMAC key of the bucket-scoped service account. Both containers log to Cloud Logging.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    text { font-size: 18px; fill: #1F2328; }
+
+    /* surfaces, outermost to innermost */
+    .canvas   { fill: #FFFFFF; stroke: #D1D9E0; stroke-width: 1; }
+    .b-cloud  { fill: #F0F6FF; stroke: #8AB4F8; stroke-width: 1.5; }
+    .b-net    { fill: #F6F8FA; stroke: #C8D1DA; stroke-width: 1.25; }
+    .b-subnet { fill: #EDF0F4; stroke: #C8D1DA; stroke-width: 1; }
+    .b-cluster{ fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .b-pool   { fill: #F1F4F8; stroke: #C8D1DA; stroke-width: 1; }
+    .card     { fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .opt      { stroke-dasharray: 6 4; }
+    .store    { fill: #EAF1FB; stroke: #6F87A5; stroke-width: 1.25; }
+    .store-top{ fill: #D9E6F6; stroke: #6F87A5; stroke-width: 1.25; }
+    .pill     { fill: #24292F; stroke: none; }
+    .rule     { stroke: #D1D9E0; stroke-width: 1; }
+    .accent   { fill: #1A73E8; }
+    .glyph    { fill: #C9D3DE; }
+
+    /* text */
+    .t-h1     { font-size: 28px; font-weight: 700; }
+    .t-h2     { font-size: 18px; fill: #59636E; }
+    .t-cloud  { font-size: 18px; font-weight: 700; letter-spacing: 1.2px; fill: #1A56B8; }
+    .t-label  { font-size: 18px; font-weight: 600; letter-spacing: 1.2px; fill: #4A5561; }
+    .t-sub    { font-size: 18px; fill: #59636E; }
+    .t-title  { font-size: 19px; font-weight: 600; }
+    .t-detail { font-size: 18px; fill: #59636E; }
+    .t-key    { font-size: 18px; font-weight: 600; }
+    .t-pill   { font-size: 19px; font-weight: 600; fill: #FFFFFF; }
+    .t-chip   { font-size: 18px; font-weight: 500; }
+    .t-gate   { font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+    .t-legend { font-size: 18px; fill: #3D4651; }
+    .t-code   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: -0.5px; fill: #59636E; }
+    .mono     { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* edges */
+    .e        { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .e-req    { stroke: #3D4651; }
+    .e-tel    { stroke: #0F7B65; stroke-dasharray: 7 5; }
+    .e-id     { stroke: #7C4DDB; stroke-dasharray: 2 5; stroke-width: 2.25; }
+    .h-req    { fill: #3D4651; }
+    .h-tel    { fill: #0F7B65; }
+    .h-id     { fill: #7C4DDB; }
+    .chip     { fill: #FFFFFF; stroke: #C8D1DA; stroke-width: 1; }
+    .gate     { fill: #2F363D; stroke: #FFFFFF; stroke-width: 2; }
+    .door     { fill: #1A73E8; stroke: #FFFFFF; stroke-width: 2; }
+
+    @media (prefers-color-scheme: dark) {
+      text      { fill: #E6EDF3; }
+      .canvas   { fill: #0D1117; stroke: #30363D; }
+      .b-cloud  { fill: #0E1726; stroke: #2F5FA8; }
+      .b-net    { fill: #131A22; stroke: #3A434E; }
+      .b-subnet { fill: #18202A; stroke: #3A434E; }
+      .b-cluster{ fill: #0D1117; stroke: #56606C; }
+      .b-pool   { fill: #18202A; stroke: #3A434E; }
+      .card     { fill: #222A35; stroke: #5E6977; }
+      .store    { fill: #172436; stroke: #5D7A9E; }
+      .store-top{ fill: #1E3049; stroke: #5D7A9E; }
+      .pill     { fill: #D7DEE6; }
+      .rule     { stroke: #3A434E; }
+      .accent   { fill: #4C8DF6; }
+      .glyph    { fill: #4A5563; }
+      .t-h2     { fill: #9198A1; }
+      .t-cloud  { fill: #8AB4F8; }
+      .t-label  { fill: #A7B1BC; }
+      .t-sub    { fill: #9198A1; }
+      .t-detail { fill: #9DA7B3; }
+      .t-code   { fill: #9DA7B3; }
+      .t-pill   { fill: #0D1117; }
+      .t-gate   { fill: #0D1117; }
+      .t-legend { fill: #C2CAD3; }
+      .e-req    { stroke: #B7C0CA; }
+      .e-tel    { stroke: #3CC4A0; }
+      .e-id     { stroke: #B392F5; }
+      .h-req    { fill: #B7C0CA; }
+      .h-tel    { fill: #3CC4A0; }
+      .h-id     { fill: #B392F5; }
+      .chip     { fill: #0D1117; stroke: #3A434E; }
+      .gate     { fill: #D7DEE6; stroke: #0D1117; }
+      .door     { fill: #4C8DF6; stroke: #0D1117; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-req" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-tel" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-id" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-id" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+
+  <!-- background card -->
+  <rect class="canvas" x="0.5" y="0.5" width="1215" height="1209" rx="20"/>
+
+  <!-- header -->
+  <rect class="accent" x="32" y="30" width="6" height="58" rx="3"/>
+  <text class="t-h1" x="52" y="58">QoD on Cloud Run</text>
+  <text class="t-h2" x="52" y="84"><tspan class="mono">terraform/gcp/cloud-run</tspan> · requests flow left to right</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect class="b-cloud" x="152" y="112" width="1040" height="980" rx="18"/>
+  <text class="t-cloud" x="172" y="140">GCP PROJECT · REGION</text>
+
+  <rect class="b-net" x="706" y="156" width="274" height="180" rx="14"/>
+  <text class="t-label" x="724" y="184">VPC qod-vpc</text>
+
+  <rect class="b-cluster" x="392" y="352" width="524" height="478" rx="12"/>
+  <text class="t-label" x="408" y="380">CLOUD RUN</text>
+
+  <rect class="b-pool" x="408" y="400" width="492" height="412" rx="10"/>
+  <text class="t-label" x="424" y="426">INSTANCE</text>
+  <text class="t-sub" x="424" y="448">gen2</text>
+  <text class="t-sub" x="424" y="470">min = max = 1</text>
+
+  <!-- ============ edges ============ -->
+  <!-- clients and operators through the front end -->
+  <path class="e e-req" d="M136 520 H172" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M136 600 H172" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M372 520 H424" marker-end="url(#a-req)"/>
+  <!-- edge routes to the three listeners -->
+  <path class="e e-req" d="M600 604 H660" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M600 629 H660" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M600 654 H660" marker-end="url(#a-req)"/>
+  <!-- spill, catalog, data -->
+  <path class="e e-req" d="M840 682 V720" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M800 490 V320" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M930 258 H996" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M886 536 H996" marker-end="url(#a-req)"/>
+  <!-- logs -->
+  <path class="e e-tel" d="M572 490 V240" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M670 490 V240" marker-end="url(#a-tel)"/>
+  <!-- identity -->
+  <path class="e e-id" d="M512 880 V682" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M690 880 V682" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M530 1000 V952" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M720 1000 V952" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M996 1036 H860" marker-end="url(#a-id)"/>
+  <path class="e e-id" d="M1086 1000 V610" marker-end="url(#a-id)"/>
+
+  <!-- ============ actors ============ -->
+  <rect class="pill" x="24" y="498" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="527" text-anchor="middle">Clients</text>
+  <rect class="pill" x="24" y="578" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="607" text-anchor="middle">Operators</text>
+
+  <!-- ============ project services ============ -->
+  <rect class="card" x="172" y="470" width="200" height="170" rx="10"/>
+  <text class="t-title" x="186" y="499">Front end</text>
+  <text class="t-detail" x="186" y="524">Cloud Run, 443</text>
+  <text class="t-detail" x="186" y="549">Google-managed TLS</text>
+  <text class="t-code" x="186" y="587">ingress</text>
+  <text class="t-detail" x="186" y="612">all, internal, ...</text>
+
+  <rect class="card" x="424" y="168" width="266" height="72" rx="10"/>
+  <text class="t-title" x="438" y="197">Cloud Logging</text>
+  <text class="t-detail" x="438" y="222">one stream per container</text>
+
+  <rect class="card" x="722" y="196" width="208" height="124" rx="10"/>
+  <text class="t-title" x="736" y="224">Subnet</text>
+  <text class="t-detail" x="736" y="249">10.42.0.0/24</text>
+  <text class="t-detail" x="736" y="274">Direct VPC egress</text>
+  <text class="t-detail" x="736" y="299">private ranges only</text>
+
+  <!-- ============ the instance ============ -->
+  <rect class="card" x="424" y="490" width="176" height="192" rx="10"/>
+  <text class="t-title" x="438" y="518">edge</text>
+  <text class="t-detail" x="438" y="542">HAProxy :8080</text>
+  <text class="t-detail" x="438" y="566">h2c</text>
+  <line class="rule" x1="438" y1="582" x2="586" y2="582"/>
+  <text class="t-key" x="438" y="610">gRPC</text>
+  <text class="t-key" x="438" y="635">/quack</text>
+  <text class="t-key" x="438" y="660">else</text>
+
+  <rect class="card" x="660" y="490" width="226" height="192" rx="10"/>
+  <text class="t-title" x="674" y="518">qod</text>
+  <text class="t-detail" x="674" y="542">manager + local</text>
+  <text class="t-detail" x="674" y="566">DuckDB nodes</text>
+  <line class="rule" x1="674" y1="582" x2="872" y2="582"/>
+  <text class="t-key" x="674" y="610">31338</text><text class="t-detail" x="736" y="610">Flight SQL</text>
+  <text class="t-key" x="674" y="635">9494</text><text class="t-detail" x="736" y="635">Quack</text>
+  <text class="t-key" x="674" y="660">20900</text><text class="t-detail" x="736" y="660">REST + UI</text>
+
+  <rect class="card" x="726" y="720" width="160" height="72" rx="10"/>
+  <text class="t-code" x="740" y="749">/duckdb-tmp</text>
+  <text class="t-detail" x="740" y="774">ephemeral disk</text>
+
+  <!-- ============ secrets and identity ============ -->
+  <rect class="card" x="470" y="880" width="290" height="72" rx="10"/>
+  <text class="t-title" x="484" y="909">Secret Manager</text>
+  <text class="t-detail" x="484" y="934">5 secrets</text>
+
+  <rect class="card" x="424" y="1000" width="216" height="72" rx="10"/>
+  <text class="t-title" x="438" y="1029">Service account</text>
+  <text class="t-code" x="438" y="1054">qod-run</text>
+
+  <rect class="card" x="680" y="1000" width="180" height="72" rx="10"/>
+  <text class="t-title" x="694" y="1029">HMAC key</text>
+  <text class="t-detail" x="694" y="1054">of the bucket SA</text>
+
+  <rect class="card" x="996" y="1000" width="180" height="72" rx="10"/>
+  <text class="t-title" x="1010" y="1029">Bucket SA</text>
+  <text class="t-detail" x="1010" y="1054">service account</text>
+
+  <!-- ============ managed storage ============ -->
+  <path class="store" d="M996 210 V306 A90 10 0 0 0 1176 306 V210"/>
+  <ellipse class="store-top" cx="1086" cy="210" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="246" text-anchor="middle">Cloud SQL</text>
+  <text class="t-detail" x="1086" y="270" text-anchor="middle">PostgreSQL 16</text>
+  <text class="t-detail" x="1086" y="294" text-anchor="middle">private IP, TLS</text>
+
+  <path class="store" d="M996 476 V600 A90 10 0 0 0 1176 600 V476"/>
+  <ellipse class="store-top" cx="1086" cy="476" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="514" text-anchor="middle">GCS bucket</text>
+  <text class="t-detail" x="1086" y="538" text-anchor="middle">DuckLake data</text>
+  <text class="t-detail" x="1086" y="562" text-anchor="middle">S3 XML API</text>
+  <text class="t-detail" x="1086" y="586" text-anchor="middle">internet egress</text>
+
+  <!-- Private Service Access peering on the VPC edge -->
+  <rect class="door" x="973" y="244" width="14" height="28" rx="4"/>
+
+  <!-- ============ chips ============ -->
+  <rect class="chip" x="756" y="362" width="88" height="28" rx="8"/>
+  <text class="t-chip" x="800" y="382" text-anchor="middle">5432 TLS</text>
+  <rect class="chip" x="810" y="687" width="60" height="28" rx="8"/>
+  <text class="t-chip" x="840" y="707" text-anchor="middle">spill</text>
+  <rect class="chip" x="455" y="841" width="114" height="28" rx="8"/>
+  <text class="t-chip" x="512" y="861" text-anchor="middle">haproxy.cfg</text>
+  <rect class="chip" x="614" y="841" width="152" height="28" rx="8"/>
+  <text class="t-chip" x="690" y="861" text-anchor="middle">secret env vars</text>
+  <rect class="chip" x="459" y="962" width="142" height="28" rx="8"/>
+  <text class="t-chip" x="530" y="982" text-anchor="middle">secretAccessor</text>
+  <rect class="chip" x="640" y="962" width="160" height="28" rx="8"/>
+  <text class="t-chip" x="720" y="982" text-anchor="middle">secret stored in</text>
+  <rect class="chip" x="1029" y="786" width="114" height="28" rx="8"/>
+  <text class="t-chip" x="1086" y="806" text-anchor="middle">objectAdmin</text>
+
+  <!-- ============ legend ============ -->
+  <g transform="translate(32 1130)">
+    <path class="e e-req" d="M0 0 H34" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="44" y="6">request path</text>
+    <path class="e e-tel" d="M178 0 H212" marker-end="url(#a-tel)"/>
+    <text class="t-legend" x="222" y="6">telemetry</text>
+    <path class="e e-id" d="M334 0 H368" marker-end="url(#a-id)"/>
+    <text class="t-legend" x="378" y="6">identity and secrets</text>
+    <rect class="door" x="592" y="-14" width="14" height="28" rx="4"/>
+    <text class="t-legend" x="616" y="6">Private Service Access</text>
+  </g>
+  <g transform="translate(32 1168)">
+    <text class="t-legend" x="0" y="6">Clients: browser, qod CLI, ADBC/JDBC, DuckDB, on one HTTPS URL; no IP allow-list, only <tspan class="mono">ingress</tspan></text>
+  </g>
+</svg>
