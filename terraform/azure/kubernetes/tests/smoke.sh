@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/azure/kubernetes in your Azure subscription:
 # applies the stack (cluster, Flexible Server, storage account, identities,
 # Azure Monitor), runs the shared cluster checks of
