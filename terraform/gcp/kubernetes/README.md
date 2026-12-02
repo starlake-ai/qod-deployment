@@ -190,13 +190,13 @@ bucket. Before choosing it:
   `gcloud storage buckets anywhere-caches list gs://<bucket>` and run
   `terraform destroy` again once it lists nothing.
 - **Cost:** cache storage (about $0.09 per GiB-month), ingest ($0.0032 per GiB)
-  and operations, on top of the bucket. Within one region the gain is
-  bandwidth and latency, not egress. Check current prices on the
+  and operations, on top of the bucket. Within one region Google's stated
+  gain is bandwidth and latency, not egress. Check current prices on the
   [Cloud Storage pricing](https://cloud.google.com/storage/pricing) page.
 - Google documents the cache as transparent to applications but does not name
-  the XML API or HMAC keys. Measured live: QoD's reads through the XML API,
-  signed with the HMAC key, are served by the cache (`anywhere_cache_hit=true`
-  on `ReadObject`; see Status).
+  the XML API or HMAC keys. Measured live: the cache serves QoD's reads
+  (`anywhere_cache_hit=true` on `ReadObject`); no speed-up was measured at the
+  tested size. See Status.
 - Rapid Bucket (zonal buckets) is not offered: it refuses HMAC keys and XML
   multipart uploads, which DuckDB needs.
 
@@ -302,8 +302,9 @@ nodes, the collector's IAM, metrics in Cloud Monitoring and logs in Cloud
 Logging, a pool placed on the query nodes, warm reads with and without the
 external file cache, DuckLake maintenance deletes on GCS, and with
 `TIER=high_performance` Anywhere Cache hits), then destroys everything and
-lists what is left. It bills while it runs: about 50 minutes, over 2 hours
-with `TIER=high_performance`. Its header lists its inputs.
+lists what is left. It bills while it runs: about 25 minutes with
+`TIER=standard`, about 85 minutes with `TIER=high_performance` (75 of them
+the destroy's wait for the disabled cache). Its header lists its inputs.
 
 ## Status
 
@@ -323,13 +324,33 @@ about 25 minutes from apply to the end of teardown.
 | Warm reads | see Warm queries on GCS |
 | Failover, allow-list, teardown | queries served with one manager left; a range without the runner refused TLS at once; nothing left after destroy |
 
-`high_performance` was applied twice. The Anywhere Cache was created in 15
-and 6 minutes, and the cluster checks passed as in the standard run up to the
-warm reads. The cache then served QoD's reads in europe-west1-b:
-`storage.googleapis.com/anywhere_cache/request_count` for the bucket counted
-150 `ReadObject` hits and 25 misses. Those were XML API requests signed with
-the HMAC key (the same series shows `CreateMultipartUpload` and `UploadPart`).
-The smoke test then stopped on its own state check (gcloud prints `running` in
-lower case; fixed since), so DuckLake maintenance, failover and the allow-list
-ran in the standard run only. The destroys measured the grace period that sets
-the 75-minute wait (see "`high_performance`: Anywhere Cache").
+`high_performance` was applied in two runs on 2026-12-02:
+
+- Run 3 failed in `smoke_flightsql` on a manager readiness race (one
+  manager routed to the new query pod, the next connection reached the other
+  one), a defect of the shared smoke library, now fixed on main. Its Anywhere
+  Cache was created in 15 minutes.
+- Run 4 ran with that fix. Its cache was created in 6 minutes, and it passed
+  every step up to the cache-state check: the GKE checks, managers, API
+  egress, load balancer, Flight SQL, DuckDB over Quack with TLS, the
+  collector's IAM, metrics and logs, the pool on the query nodes and the warm
+  reads. It then failed on that check: gcloud prints the state in lower case
+  (`running`) and the script compared it with `RUNNING` (fixed since). DuckLake
+  maintenance, failover, Pod Security and the allow-list did not run with
+  `high_performance`; they passed in the standard run.
+
+The final Anywhere Cache check of the smoke test (the state compare and the
+hit poll) has not been re-run since the fix. The 150 hits were read from
+Cloud Monitoring by hand: `storage.googleapis.com/anywhere_cache/request_count`
+for run 4's bucket in europe-west1-b counted 150 `ReadObject` hits and 25
+misses, consistent with XML API requests signed with the HMAC key: the
+multipart methods (`CreateMultipartUpload`, `UploadPart`) appear in the same
+series, and QoD has no other credential.
+
+Proven: the cache serves QoD's XML API/HMAC reads (150 hits, 25 misses).
+Speed-up not measured at this size (about 50 small files, where per-request
+latency dominates); a larger dataset is needed to show one.
+
+The destroys measured the grace period that sets the 75-minute wait (see
+"`high_performance`: Anywhere Cache"); with it, run 4's teardown took about
+76 minutes and deleted the bucket at the first attempt.

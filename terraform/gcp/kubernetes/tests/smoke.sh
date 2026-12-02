@@ -5,8 +5,8 @@
 # TIER=high_performance, an Anywhere Cache), runs the shared cluster checks of
 # terraform/modules/qod-kubernetes/tests/smoke-lib.sh and the Google Cloud
 # checks below, then destroys everything and lists what is left (the run fails
-# unless nothing is). It bills while it runs: about 25 minutes, over 2 hours
-# with TIER=high_performance (the cache's 75-minute destroy wait).
+# unless nothing is). It bills while it runs: about 25 minutes, about 85 minutes
+# with TIER=high_performance (75 of them the destroy's wait for the cache).
 #
 # Needs gcloud (gcloud auth login and gcloud auth application-default login
 # done, gke-gcloud-auth-plugin installed), kubectl, terraform, duckdb (2.0.1,
@@ -387,7 +387,7 @@ if [ "$TIER" = high_performance ]; then
     [ "${hits:-0}" -gt 0 ] && break
     sleep 20
   done
-  [ "${hits:-0}" -gt 0 ] || fail "no Anywhere Cache hit for XML API reads with an HMAC key: high_performance does not speed up QoD's reads"
+  [ "${hits:-0}" -gt 0 ] || fail "no Anywhere Cache hit recorded for the bucket $BUCKET after QoD's XML API reads with the HMAC key"
   echo "Anywhere Cache hits: $hits"
 fi
 stop_forwards
