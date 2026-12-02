@@ -255,3 +255,59 @@ run "multi_az_pins_both_pools_to_the_zone" {
     error_message = "3-AZ regions pin both pools to the zone"
   }
 }
+
+# --- Catalog and object storage -------------------------------------------------------
+
+run "catalog_defaults" {
+  command = plan
+
+  assert {
+    condition     = ovh_cloud_project_database_database.postgres.name == "postgres" && ovh_cloud_project_database_database.postgres.engine == "postgresql"
+    error_message = "the stack creates QoD's maintenance database, which OVH clusters lack"
+  }
+
+  assert {
+    condition     = local.postgres.user == "avnadmin" && local.postgres.database == "qod" && local.postgres.cidr == "192.168.144.0/24"
+    error_message = "QoD connects as avnadmin to qod, and its PostgreSQL egress is narrowed to the subnet"
+  }
+
+  assert {
+    condition     = local.db_region == "GRA9"
+    error_message = "the database node sits in the cluster's region by default"
+  }
+}
+
+run "db_region_override" {
+  command = plan
+
+  variables {
+    db_region = "GRA"
+  }
+
+  assert {
+    condition     = local.db_region == "GRA"
+    error_message = "db_region replaces the MKS region for the database node"
+  }
+}
+
+run "storage_defaults" {
+  command = plan
+
+  assert {
+    condition     = local.s3.endpoint == "https://s3.gra.io.cloud.ovh.net" && local.s3.region == "gra" && local.s3.url_style == "vhost" && local.s3.use_ssl
+    error_message = "standard tier: the io endpoint, vhost style, region gra"
+  }
+}
+
+run "high_performance_uses_the_perf_endpoint" {
+  command = plan
+
+  variables {
+    object_storage_tier = "high_performance"
+  }
+
+  assert {
+    condition     = local.s3.endpoint == "https://s3.gra.perf.cloud.ovh.net" && local.s3.url_style == "vhost"
+    error_message = "high_performance writes through the perf endpoint, whose default class is High Performance"
+  }
+}
