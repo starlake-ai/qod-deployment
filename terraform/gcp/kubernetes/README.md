@@ -188,6 +188,12 @@ With `google_cloud`:
   (`roles/iam.workloadIdentityUser`), and pass
   `telemetry_service_account_annotations = { "iam.gke.io/gcp-service-account" = "<gsa email>" }`
   to the module.
+- That principal names the project's workload identity pool, the namespace
+  and the Kubernetes service account, not the cluster. Two stacks in one
+  project with the same `namespace` therefore share one principal and the
+  same two bindings, and destroying one stack removes the bindings, so the
+  other's collector loses its telemetry roles. Give each stack in a project
+  its own `namespace` (the collector's is `<namespace>-telemetry`).
 
 `in_cluster` installs Prometheus, Loki and Grafana in the cluster on
 `standard-rwo` volumes (see the on-prem README's Monitoring); `otlp`,
