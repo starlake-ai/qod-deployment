@@ -116,7 +116,7 @@ variable "postgres_volume_size" {
 }
 
 variable "postgres_pod_cidrs" {
-  description = "Pod network ranges the bundled PostgreSQL admits on 5432 besides the QoD namespace. A query pod connects at once and never retries, before k3s admits its new address by namespace. null: the k3s cluster-cidr (10.42.0.0/16) on k3s, none on generic. Set it if your k3s uses another --cluster-cidr."
+  description = "Extra source ranges the bundled PostgreSQL accepts on 5432, besides the QoD namespace. A query pod opens its catalog connection once, as soon as it starts, and k3s admits a new pod by namespace only about a second later, so on k3s the default is the k3s cluster-cidr (10.42.0.0/16). With that range, every pod in every namespace of the cluster can open a connection to 5432; logging in still needs the generated password. [] opts out on k3s (new query pods may then start without their catalog). null: that k3s default, none on generic. Set it if your k3s uses another --cluster-cidr."
   type        = list(string)
   default     = null
 

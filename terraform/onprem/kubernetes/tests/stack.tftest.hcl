@@ -219,3 +219,13 @@ run "postgres_pod_cidrs_must_be_cidrs" {
   variables { postgres_pod_cidrs = ["10.42.0.0"] }
   expect_failures = [var.postgres_pod_cidrs]
 }
+
+run "postgres_pod_cidrs_opt_out" {
+  command = plan
+  variables { postgres_pod_cidrs = [] }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from) == 1
+    error_message = "postgres_pod_cidrs = [] leaves the QoD namespace as the only 5432 peer on k3s"
+  }
+}
