@@ -74,19 +74,17 @@ resource "aws_s3_directory_bucket" "ducklake" {
 }
 
 # Zonal endpoint traffic from the private subnets skips the NAT gateway, as
-# S3 traffic does through the network module's S3 gateway endpoint.
-data "aws_route_table" "private" {
-  count     = local.express ? 1 : 0
-  subnet_id = module.network.private_subnet_ids[0]
-}
-
+# S3 traffic does through the network module's S3 gateway endpoint. The route
+# table comes from the module, not from a lookup by subnet: a data source read
+# as soon as the subnet exists found no table, since the association did not
+# exist yet ("query returned no results" on a first apply).
 resource "aws_vpc_endpoint" "s3express" {
   count = local.express ? 1 : 0
 
   vpc_id            = module.network.vpc_id
   service_name      = "com.amazonaws.${var.region}.s3express"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [data.aws_route_table.private[0].id]
+  route_table_ids   = module.network.private_route_table_ids
   tags              = { Name = "${local.name}-s3express-endpoint" }
 }
 

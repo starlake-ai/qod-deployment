@@ -23,9 +23,6 @@ mock_provider "aws" {
   mock_data "aws_iam_session_context" {
     defaults = { issuer_arn = "arn:aws:iam::123456789012:role/admin" }
   }
-  mock_data "aws_route_table" {
-    defaults = { id = "rtb-0123456789abcdef0" }
-  }
 
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
@@ -97,6 +94,11 @@ run "apply_high_performance_without_telemetry" {
   assert {
     condition     = length(aws_s3_directory_bucket.ducklake) == 1 && length(aws_eks_pod_identity_association.collector) == 0
     error_message = "high_performance without telemetry: a directory bucket, no collector association"
+  }
+
+  assert {
+    condition     = length(module.network.private_route_table_ids) == 1 && aws_vpc_endpoint.s3express[0].route_table_ids == toset(module.network.private_route_table_ids)
+    error_message = "the S3 Express endpoint is on the network module's private route table, not on a lookup that runs before the subnet association exists"
   }
 }
 
