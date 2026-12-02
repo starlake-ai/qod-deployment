@@ -49,8 +49,12 @@ data "google_client_config" "this" {}
 
 locals {
   cluster_host = "https://${google_container_cluster.this.endpoint}"
-  # GKE always returns master_auth; only a mocked plan (terraform test) leaves
-  # the block empty.
+  # try(): GKE always returns master_auth, but terraform test's mocked plans
+  # leave it an empty list. A mock_resource default cannot fill it (Terraform
+  # 1.14 mocks fill only blocks the configuration writes, and this one is
+  # computed), and override_during = plan would also turn the private
+  # endpoint into a random non-CIDR string. Against a real cluster this never
+  # yields null.
   cluster_ca = try(base64decode(google_container_cluster.this.master_auth[0].cluster_ca_certificate), null)
 }
 

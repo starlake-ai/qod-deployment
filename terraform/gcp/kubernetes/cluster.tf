@@ -81,7 +81,7 @@ resource "google_container_cluster" "this" {
 
   lifecycle {
     postcondition {
-      condition     = try(self.private_cluster_config[0].private_endpoint, "") != ""
+      condition     = try(length(self.private_cluster_config[0].private_endpoint) > 0, false)
       error_message = "GKE returned no private endpoint, so the managers' Kubernetes API egress (kube_api) has no address to allow. See \"Kubernetes API egress\" in the README."
     }
   }
