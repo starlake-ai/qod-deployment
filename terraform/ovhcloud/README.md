@@ -23,6 +23,47 @@ and [`modules/`](modules/) the provider modules they use.
 
 ## Architecture
 
+Clients reach the manager VM on 31338, from `flightsql_allowed_cidrs` only.
+The operator uses SSH from `operator_cidr` and tunnels 20900, unless
+`rest_ui_public` opens it. By default the catalog is the managed PostgreSQL
+on the private network, and the data is the bucket, with S3 keys scoped to
+it. Edges that name a variable are the other options.
+
+```mermaid
+flowchart LR
+  clients(["Clients<br/>flightsql_allowed_cidrs"])
+  operator(["Operator<br/>operator_cidr"])
+  subgraph ovh["OVHcloud Public Cloud project"]
+    extnet["Ext-Net public IP + security group<br/>(network_mode = public)"]
+    subgraph vrack["Private network, vRack VLAN 142, 10.42.0.0/24"]
+      subgraph vm["Manager VM, b3-16 (i1 flavors add NVMe)"]
+        mgr["qod-manager container<br/>systemd, host network"]
+        scratch["DuckDB spill<br/>local NVMe or root disk"]
+        localpg[("Local PostgreSQL container<br/>127.0.0.1 only")]
+        journal["journald<br/>container logs"]
+      end
+      pg[("OVH managed PostgreSQL 16<br/>catalog, no public endpoint")]
+      gw["Public Cloud Gateway<br/>(network_mode = private)"]
+    end
+    vol[("Block Storage volume<br/>/srv/qod-data")]
+    s3[("Object Storage bucket<br/>DuckLake data")]
+    s3user["S3 user + static keys<br/>policy: this bucket only"]
+  end
+
+  clients -->|"31338 Flight SQL (TLS)"| extnet
+  operator -->|"22 SSH, tunnel to 20900 REST/UI<br/>20900 direct if rest_ui_public"| extnet
+  extnet --> mgr
+  mgr -->|"catalog, TLS"| pg
+  mgr -->|"postgres_mode = local"| localpg
+  localpg --> vol
+  mgr -->|"ducklake_storage = local"| vol
+  mgr -->|"ducklake_storage = s3<br/>S3 HTTPS"| s3
+  mgr --> scratch
+  mgr -->|"egress, private mode"| gw
+  s3user -.->|"keys in /etc/quack-on-demand.env"| mgr
+  mgr -.->|"logs"| journal
+```
+
 ```
                                Internet
                                   |

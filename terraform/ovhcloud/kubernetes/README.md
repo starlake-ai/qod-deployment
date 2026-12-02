@@ -7,6 +7,63 @@ Quack on Demand with the shared module
 to Prometheus and Grafana in the cluster. Logs go to Logs Data Platform when
 you give it a stream, otherwise to Loki in the cluster.
 
+## Architecture
+
+Clients reach the managers through an Octavia load balancer on 31338 and
+9494, from `flightsql_allowed_cidrs` only. The operator port-forwards 20900
+and Grafana, unless `rest_ui_public` adds a second load balancer. Managers
+and query pods use the private managed PostgreSQL and the bucket with static
+S3 keys; `high_performance` switches to the `perf` endpoint. Metrics go to
+Prometheus in the cluster, and logs to Logs Data Platform or Loki.
+
+```mermaid
+flowchart LR
+  clients(["Clients<br/>flightsql_allowed_cidrs"])
+  operator(["Operator<br/>kubectl"])
+  subgraph ovh["OVHcloud Public Cloud project"]
+    fip["Floating IP, Ext-Net"]
+    subgraph vrack["vRack private network, VLAN 144, 192.168.144.0/24"]
+      gw["Public Cloud Gateway, size S<br/>floating IP router, Standard plan egress"]
+      lb["Octavia load balancer<br/>loadBalancerSourceRanges"]
+      pg[("OVH managed PostgreSQL 16<br/>no public endpoint, ip_restrictions = subnet")]
+      subgraph mks["MKS cluster, Free plan (or Standard)"]
+        api["Kubernetes API"]
+        otel["qod-otel collector<br/>DaemonSet, every node"]
+        subgraph sys["System pool, 1 x c3-8"]
+          mgr["QoD managers x2"]
+          prom["Prometheus + Grafana"]
+          loki["Loki<br/>(no telemetry_ldp)"]
+        end
+        subgraph qry["Query pool, 1 x c3-32, tainted"]
+          qp["Query pods<br/>spill to 400 GB root disk"]
+        end
+      end
+    end
+    s3[("Object Storage bucket<br/>standard: s3.gra.io.cloud.ovh.net<br/>high_performance: s3.gra.perf.cloud.ovh.net")]
+    s3user["S3 user + static keys<br/>policy: this bucket only<br/>Secret qod-s3"]
+  end
+  ldp["Logs Data Platform<br/>syslog TLS 6514 (telemetry_ldp)"]
+
+  clients -->|"31338 Flight SQL<br/>9494 Quack TLS"| fip
+  operator -->|"20900 if rest_ui_public<br/>(operator_cidr)"| fip
+  fip --> gw
+  gw --> lb
+  lb -->|"Service qod-client"| mgr
+  operator -->|"port-forward<br/>20900 REST/UI, 3000 Grafana"| api
+  api --> mgr
+  mgr -->|"schedules"| qp
+  mgr -->|"catalog, TLS"| pg
+  qp -->|"catalog, TLS"| pg
+  qp -->|"S3 HTTPS, vhost"| s3
+  s3user -.->|"static keys"| mgr
+  s3user -.->|"static keys"| qp
+  mgr -.->|"logs, metrics"| otel
+  qp -.->|"logs, metrics"| otel
+  otel -.->|"metrics"| prom
+  otel -.->|"logs"| loki
+  otel -.->|"logs"| ldp
+```
+
 ```
  clients (flightsql_allowed_cidrs)                        you (kubectl)
      | 31338 Flight SQL, 9494 Quack                           | port-forward 20900, 3000
