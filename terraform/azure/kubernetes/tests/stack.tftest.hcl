@@ -172,3 +172,117 @@ run "rejects_bad_choices" {
     var.api_server_extra_cidrs,
   ]
 }
+
+run "cluster" {
+  command = plan
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.network_profile[0].network_plugin == "azure" &&
+      azurerm_kubernetes_cluster.this.network_profile[0].network_plugin_mode == "overlay" &&
+      azurerm_kubernetes_cluster.this.network_profile[0].network_data_plane == "cilium" &&
+      azurerm_kubernetes_cluster.this.network_profile[0].network_policy == "cilium"
+    )
+    error_message = "Azure CNI Overlay with Cilium (the validated NetworkPolicy engine)"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.oidc_issuer_enabled && azurerm_kubernetes_cluster.this.workload_identity_enabled
+    error_message = "OIDC issuer and Workload Identity must be on"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.identity[0].type == "UserAssigned"
+    error_message = "the control plane uses a user-assigned identity, created before the cluster"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.control_plane_subnet.role_definition_name == "Network Contributor"
+    error_message = "the control-plane identity needs Network Contributor on the node subnet"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.api_server_access_profile[0].authorized_ip_ranges == toset(["203.0.113.4/32"])
+    error_message = "the API server accepts operator_cidr only by default"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster.this.default_node_pool[0].vm_size == "Standard_E2ds_v4" &&
+      azurerm_kubernetes_cluster.this.default_node_pool[0].node_count == 2 &&
+      azurerm_kubernetes_cluster.this.default_node_pool[0].upgrade_settings[0].max_surge == "1"
+    )
+    error_message = "system pool: 2 x Standard_E2ds_v4, one surge node"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster_node_pool.query.vm_size == "Standard_E4ds_v4" &&
+      azurerm_kubernetes_cluster_node_pool.query.node_count == 1 &&
+      azurerm_kubernetes_cluster_node_pool.query.os_disk_type == "Ephemeral" &&
+      azurerm_kubernetes_cluster_node_pool.query.os_disk_size_gb == 100 &&
+      azurerm_kubernetes_cluster_node_pool.query.kubelet_disk_type == "OS" &&
+      azurerm_kubernetes_cluster_node_pool.query.upgrade_settings[0].max_unavailable == "1"
+    )
+    error_message = "query pool: 1 x Standard_E4ds_v4 on a 100 GiB ephemeral OS disk, no surge node"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster_node_pool.query.node_labels["qod.starlake.ai/pool"] == "query" &&
+      azurerm_kubernetes_cluster_node_pool.query.node_taints == tolist(["qod.starlake.ai/query=true:NoSchedule"])
+    )
+    error_message = "the query pool carries the QoD label and taint"
+  }
+
+  assert {
+    condition = (
+      local.query_placement.nodeSelector["qod.starlake.ai/pool"] == "query" &&
+      local.query_placement.tolerations[0].key == "qod.starlake.ai/query" &&
+      local.query_placement.tolerations[0].value == "true" &&
+      local.query_placement.tolerations[0].effect == "NoSchedule"
+    )
+    error_message = "the placement matches the query pool's label and taint"
+  }
+}
+
+run "extra_api_server_ranges" {
+  command = plan
+
+  variables {
+    api_server_extra_cidrs = ["198.51.100.7/32", "203.0.113.4/32"]
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.api_server_access_profile[0].authorized_ip_ranges == toset(["203.0.113.4/32", "198.51.100.7/32"])
+    error_message = "api_server_extra_cidrs are added to operator_cidr, once each"
+  }
+}
+
+run "sizes_are_variables" {
+  command = plan
+
+  variables {
+    system_vm_size          = "Standard_E4ds_v6"
+    system_node_count       = 3
+    query_vm_size           = "Standard_L8s_v3"
+    query_node_count        = 2
+    query_os_disk_size_gb   = 200
+    query_kubelet_disk_type = "Temporary"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.default_node_pool[0].vm_size == "Standard_E4ds_v6" && azurerm_kubernetes_cluster.this.default_node_pool[0].node_count == 3
+    error_message = "system pool size and count follow the variables"
+  }
+
+  assert {
+    condition = (
+      azurerm_kubernetes_cluster_node_pool.query.vm_size == "Standard_L8s_v3" &&
+      azurerm_kubernetes_cluster_node_pool.query.node_count == 2 &&
+      azurerm_kubernetes_cluster_node_pool.query.os_disk_size_gb == 200 &&
+      azurerm_kubernetes_cluster_node_pool.query.kubelet_disk_type == "Temporary"
+    )
+    error_message = "query pool size, count and disks follow the variables"
+  }
+}
