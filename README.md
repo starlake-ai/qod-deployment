@@ -21,9 +21,10 @@
 | | [`terraform/azure/fleet`](terraform/azure/fleet/) | 2+ active-active managers and N workers behind a load balancer |
 | **OVHcloud** | [`terraform/ovhcloud/single-node`](terraform/ovhcloud/) | One Public Cloud instance, managed PostgreSQL, Object Storage |
 | | [`terraform/ovhcloud/fleet`](terraform/ovhcloud/fleet/) | 2+ active-active managers and N workers behind a load balancer |
+| **Kubernetes** | [`terraform/onprem/kubernetes`](terraform/onprem/kubernetes/) | Your own Kubernetes or k3s cluster: bundled PostgreSQL and S3 store, Prometheus, Loki and Grafana |
 | **Coolify** | [`coolify`](coolify/) | Docker Compose on an existing Coolify host, with bundled PostgreSQL and a seeded demo |
 
-**Which one?** Start with **single-node**: it is the simplest to run and plenty for most teams. Move to **fleet** when you need managers that survive the loss of a VM, or more query capacity than one machine gives. Choose **Cloud Run** if you would rather not manage a VM at all. Choose **Coolify** if you already run a Coolify host.
+**Which one?** Start with **single-node**: it is the simplest to run and plenty for most teams. Move to **fleet** when you need managers that survive the loss of a VM, or more query capacity than one machine gives. Choose **Cloud Run** if you would rather not manage a VM at all. Choose **Coolify** if you already run a Coolify host. Choose **Kubernetes** if you already run a cluster on your own hardware.
 
 ## Quick start
 
@@ -74,6 +75,8 @@ terraform/
   gcp/        single-node/  fleet/  cloud-run/  modules/
   azure/      single-node/  fleet/              modules/
   ovhcloud/   single-node/  fleet/              modules/
+  onprem/     kubernetes/
+  modules/    qod-kubernetes/   shared by every Kubernetes stack
 coolify/      Docker Compose files and the Coolify guide
 ```
 
