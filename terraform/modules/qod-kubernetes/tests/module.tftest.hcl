@@ -490,3 +490,26 @@ run "telemetry_remote_write" {
     error_message = "basic auth reads its passwords from the environment and both authenticators are enabled"
   }
 }
+
+run "outputs_carry_no_secret" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition     = output.admin_password_command == "kubectl -n qod get secret qod-admin -o jsonpath='{.data.password}' | base64 -d"
+    error_message = "the admin password is read with kubectl, never output"
+  }
+
+  assert {
+    condition     = output.admin_ui_command == "kubectl -n qod port-forward svc/qod-quack-on-demand 20900:20900"
+    error_message = "the admin UI is reached through a port-forward"
+  }
+
+  assert {
+    condition     = output.grafana_command == "kubectl -n qod-telemetry port-forward svc/qod-grafana 3000:80"
+    error_message = "Grafana is reached through a port-forward"
+  }
+}
