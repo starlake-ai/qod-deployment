@@ -297,6 +297,20 @@ run "storage_defaults" {
     condition     = local.s3.endpoint == "https://s3.gra.io.cloud.ovh.net" && local.s3.region == "gra" && local.s3.url_style == "vhost" && local.s3.use_ssl
     error_message = "standard tier: the io endpoint, vhost style, region gra"
   }
+
+  assert {
+    condition     = module.s3.region == "gra" && module.s3.endpoint == "https://s3.gra.io.cloud.ovh.net"
+    error_message = "the S3 region and endpoint stay in lower case"
+  }
+}
+
+run "bucket_region_upper_case" {
+  command = plan
+
+  assert {
+    condition     = module.s3.bucket_region == "GRA"
+    error_message = "the storage API takes the bucket's region in upper case (it refuses gra)"
+  }
 }
 
 run "high_performance_uses_the_perf_endpoint" {

@@ -11,9 +11,11 @@ resource "random_id" "bucket" {
   byte_length = 4
 }
 
+# The storage API takes the region in upper case (GRA): it refuses "gra" with
+# "Invalid region parameter". The S3 endpoints keep it in lower case.
 resource "ovh_cloud_project_storage" "ducklake" {
   service_name = var.service_name
-  region_name  = var.s3_region
+  region_name  = upper(var.s3_region)
   name         = "${var.name}-ducklake-${random_id.bucket.hex}"
 
   versioning = {
