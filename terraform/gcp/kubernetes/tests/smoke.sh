@@ -115,14 +115,20 @@ gke_leftovers() {
   listing serviceaccount gcloud iam service-accounts list --project "$PROJECT" --filter="email~^$NAME-" --format='value(email)'
   listing iam gcloud projects get-iam-policy "$PROJECT" --flatten='bindings[].members' \
     --filter="bindings.members~$PROJECT.svc.id.goog/subject/ns/qod-telemetry/" --format='value(bindings.role)'
+  # GKE names a LoadBalancer Service's forwarding rule a<hash> and writes the
+  # Service in its description: list them even when LB was never read.
+  listing forwardingrule gcloud compute forwarding-rules list --project "$PROJECT" \
+    --filter="description~'kubernetes.io/service-name\":\"qod/'" --format='value(name)'
   if [ -n "$LB" ]; then
-    listing forwardingrule gcloud compute forwarding-rules list --project "$PROJECT" --filter="IPAddress=$LB" --format='value(name)'
+    listing forwardingrule-ip gcloud compute forwarding-rules list --project "$PROJECT" --filter="IPAddress=$LB" --format='value(name)'
   fi
 }
 
 gke_teardown() {
   local status=$? left="" stuck
   set +e
+  # It holds the HMAC secret: gone on every path, KEEP=1 included.
+  rm -f "$WORK/maint-attach.sql"
   stop_forwards
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: the stack stays in $PROJECT (name_prefix $NAME), its state in $WORK"
@@ -307,7 +313,7 @@ perl -MJSON::PP -e '
 echo "$ADMIN_PASSWORD" | HOME="$WORK" qod login --url "http://127.0.0.1:$REST_PORT" --password-stdin
 gqsql() { alive "$PF"; echo "$ADMIN_PASSWORD" | HOME="$WORK" QOD_HOST="$LB" QOD_PORT=31338 qod sql --tenant acme --pool "$1" --superuser "$2"; }
 for i in $(seq 1 $((READY_TIMEOUT / 10))); do
-  gqsql gke "SELECT count(*) AS n FROM t" 2>"$WORK/gke.err" | grep -q 1000 && break
+  gqsql gke "SELECT 'rows=' || count(*) AS n FROM t" 2>"$WORK/gke.err" | grep -o 'rows=[0-9]*' | grep -qx 'rows=1000' && break
   [ "$i" = $((READY_TIMEOUT / 10)) ] && { cat "$WORK/gke.err"; fail "pool gke never read t"; }
   sleep 10
 done
