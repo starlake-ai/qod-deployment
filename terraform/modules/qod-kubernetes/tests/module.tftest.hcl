@@ -357,3 +357,107 @@ run "extra_peers" {
     error_message = "an extra peer is one element holding both selectors (AND), not two peers (OR)"
   }
 }
+
+run "telemetry_none_installs_nothing" {
+  command = plan
+
+  assert {
+    condition     = length(kubernetes_namespace_v1.telemetry) == 0 && length(helm_release.otel) == 0
+    error_message = "telemetry_destination = none installs no collector"
+  }
+}
+
+run "telemetry_in_cluster" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition = (
+      length(helm_release.otel) == 1 && length(helm_release.prometheus) == 1 &&
+      length(helm_release.loki) == 1 && length(helm_release.grafana) == 1
+    )
+    error_message = "in_cluster installs the collector, Prometheus, Loki and Grafana"
+  }
+
+  assert {
+    condition     = kubernetes_namespace_v1.telemetry[0].metadata[0].name == "qod-telemetry"
+    error_message = "telemetry runs in <namespace>-telemetry"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.prometheus_remote_write.endpoint == "http://qod-prometheus-server.qod-telemetry.svc/api/v1/write"
+    error_message = "metrics go to the in-cluster Prometheus"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["otlp_http/logs"].logs_endpoint == "http://qod-loki.qod-telemetry.svc:3100/otlp/v1/logs"
+    error_message = "logs go to the in-cluster Loki over OTLP"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.receivers.file_log.include == ["/var/log/pods/qod_*/*/*.log"]
+    error_message = "the collector reads the QoD namespace's logs only"
+  }
+
+  assert {
+    condition     = length(yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom) == 2
+    error_message = "the collector is admitted to scrape the managers"
+  }
+}
+
+run "telemetry_otlp" {
+  command = plan
+
+  variables {
+    telemetry_destination  = "otlp"
+    telemetry_otlp         = { endpoint = "https://otlp.example.com" }
+    telemetry_otlp_headers = { Authorization = "Bearer token-for-tests" }
+  }
+
+  assert {
+    condition     = length(helm_release.prometheus) == 0 && length(helm_release.loki) == 0 && length(helm_release.grafana) == 0
+    error_message = "otlp installs the collector only"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.otlp_http.headers.Authorization == "$${env:OTLP_HEADER_0}"
+    error_message = "header values reach the collector as environment variables"
+  }
+
+  assert {
+    condition     = !strcontains(helm_release.otel[0].values[0], "token-for-tests") && length(kubernetes_secret_v1.telemetry_auth) == 1
+    error_message = "the token lives in a Secret, never in Helm values"
+  }
+}
+
+run "telemetry_remote_write" {
+  command = plan
+
+  variables {
+    telemetry_destination           = "remote_write"
+    telemetry_remote_write          = { url = "https://prom.example.com/api/prom/push", username = "123", loki_url = "https://logs.example.com", loki_username = "456" }
+    telemetry_remote_write_password = "rw-password-for-tests"
+    telemetry_loki_password         = "loki-password-for-tests"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.prometheus_remote_write.auth.authenticator == "basic_auth/metrics"
+    error_message = "remote_write authenticates with basic auth"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["otlp_http/logs"].logs_endpoint == "https://logs.example.com/otlp/v1/logs"
+    error_message = "logs go to the Loki OTLP endpoint"
+  }
+
+  assert {
+    condition = (
+      !strcontains(helm_release.otel[0].values[0], "rw-password-for-tests") &&
+      !strcontains(helm_release.otel[0].values[0], "loki-password-for-tests")
+    )
+    error_message = "passwords never appear in Helm values"
+  }
+}
