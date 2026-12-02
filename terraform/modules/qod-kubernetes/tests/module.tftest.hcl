@@ -1,0 +1,710 @@
+mock_provider "kubernetes" {}
+mock_provider "helm" {}
+mock_provider "random" {}
+# The managers' pod annotation hashes the certificate, so the Helm values need
+# it at plan time.
+mock_provider "tls" {
+  override_during = plan
+
+  mock_resource "tls_self_signed_cert" {
+    defaults = { cert_pem = "-----BEGIN CERTIFICATE-----\nmock\n-----END CERTIFICATE-----\n" }
+  }
+}
+
+variables {
+  postgres          = { host = "pg.example.internal", user = "qod" }
+  postgres_password = "pg-password-for-tests"
+  data_path         = "s3://qod-test/qod"
+  s3                = { endpoint = "http://s3.example.internal:8333", url_style = "path", use_ssl = false }
+  s3_access_key     = "AKIATESTKEY"
+  s3_secret_key     = "s3-secret-for-tests"
+  admin_password    = "admin-password-for-tests"
+}
+
+run "rejects_a_bad_cidr" {
+  command = plan
+  variables { flightsql_allowed_cidrs = ["not-a-cidr"] }
+  expect_failures = [var.flightsql_allowed_cidrs]
+}
+
+run "rejects_a_short_admin_password" {
+  command = plan
+  variables { admin_password = "short" }
+  expect_failures = [var.admin_password]
+}
+
+run "rest_ui_public_needs_operator_cidr" {
+  command = plan
+  variables { rest_ui_public = true }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "provided_tls_needs_a_pair" {
+  command = plan
+  variables { tls_mode = "provided" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "s3_keys_go_in_pairs" {
+  command = plan
+  variables { s3_secret_key = "" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "static_credentials_with_keys" {
+  command = plan
+  variables { s3_static_credentials = true }
+
+  assert {
+    condition     = length(kubernetes_secret_v1.s3) == 1
+    error_message = "s3_static_credentials with keys creates the S3 Secret"
+  }
+}
+
+run "static_credentials_without_keys_is_rejected" {
+  command = plan
+
+  variables {
+    s3_static_credentials = true
+    s3_access_key         = ""
+    s3_secret_key         = ""
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "otlp_needs_an_endpoint" {
+  command = plan
+  variables { telemetry_destination = "otlp" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "remote_write_needs_a_url" {
+  command = plan
+  variables { telemetry_destination = "remote_write" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "rejects_an_empty_extra_peer" {
+  command = plan
+  variables { client_extra_peers = [{}] }
+  expect_failures = [var.client_extra_peers]
+}
+
+run "release_defaults" {
+  command = plan
+
+  assert {
+    condition     = kubernetes_namespace_v1.qod.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "baseline"
+    error_message = "the QoD namespace enforces the baseline Pod Security level"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).replicaCount == 2
+    error_message = "two managers by default (HA)"
+  }
+
+  assert {
+    condition     = helm_release.qod.version == "0.16.1" && helm_release.qod.chart == "quack-on-demand"
+    error_message = "the release pins the chart to qod_version"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.qod.values[0]).quack.tls.enabled &&
+      yamldecode(helm_release.qod.values[0]).flightsql.tls.enabled &&
+      yamldecode(helm_release.qod.values[0]).flightsql.tls.existingSecret == "qod-tls"
+    )
+    error_message = "Flight SQL and Quack both serve TLS from the qod-tls Secret"
+  }
+
+  assert {
+    condition     = length(tls_self_signed_cert.qod) == 1
+    error_message = "self-signed mode generates one certificate for every manager"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).podAnnotations["checksum/tls"] == sha256(tls_self_signed_cert.qod[0].cert_pem)
+    error_message = "the managers' pod annotation tracks the self-signed certificate"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.enabled
+    error_message = "the chart's NetworkPolicies are on"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.from == 8080 && yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.to == 8080
+    error_message = "managers reach query pods on 8080, the port the Kubernetes backend gives them"
+  }
+
+  assert {
+    condition     = length(yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom) == 1
+    error_message = "without telemetry, the chart's ingress admits only pods labelled as QoD clients (never an empty list, which means everyone)"
+  }
+
+  assert {
+    condition = (
+      !strcontains(helm_release.qod.values[0], "pg-password-for-tests") &&
+      !strcontains(helm_release.qod.values[0], "s3-secret-for-tests") &&
+      !strcontains(helm_release.qod.values[0], "admin-password-for-tests")
+    )
+    error_message = "no secret value may appear in Helm values"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).s3.existingSecret == "qod-s3"
+    error_message = "S3 keys reach the chart through the qod-s3 Secret"
+  }
+
+  assert {
+    condition     = kubernetes_limit_range_v1.query_defaults.spec[0].limit[0].default_request["memory"] == "8Gi"
+    error_message = "query pods without requests get the default memory request"
+  }
+}
+
+run "pod_identity_has_no_s3_secret" {
+  command = plan
+
+  variables {
+    s3_access_key = ""
+    s3_secret_key = ""
+  }
+
+  assert {
+    condition     = length(kubernetes_secret_v1.s3) == 0 && !can(yamldecode(helm_release.qod.values[0]).s3.existingSecret)
+    error_message = "without keys, no S3 Secret: query pods use their credential chain"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).s3.accessKey == ""
+    error_message = "no access key is passed when using pod identity"
+  }
+}
+
+run "provided_tls_skips_generation" {
+  command = plan
+
+  variables {
+    tls_mode     = "provided"
+    tls_cert_pem = "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n"
+    tls_key_pem  = "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----\n"
+  }
+
+  assert {
+    condition     = length(tls_self_signed_cert.qod) == 0 && length(tls_private_key.qod) == 0
+    error_message = "provided mode generates nothing"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).podAnnotations["checksum/tls"] == sha256("-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----\n")
+    error_message = "a new certificate changes the managers' pod annotation, which rolls them"
+  }
+
+  assert {
+    condition     = keys(yamldecode(helm_release.qod.values[0]).podAnnotations) == ["checksum/tls"]
+    error_message = "the certificate is the only checksum in Helm values: never a password or its hash"
+  }
+}
+
+run "extra_egress_reaches_the_chart" {
+  command = plan
+
+  variables {
+    extra_egress = [{
+      port             = 8333
+      namespace_labels = { "kubernetes.io/metadata.name" = "qod-data" }
+      pod_labels       = { "app.kubernetes.io/name" = "seaweedfs" }
+    }]
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].ports[0].port == 8333
+    error_message = "extra_egress is appended to the chart's query pod policy"
+  }
+}
+
+run "kube_api_cidrs_cannot_be_empty" {
+  command = plan
+  variables { kube_api = { cidrs = [], ports = [6443] } }
+  expect_failures = [var.kube_api]
+}
+
+run "manager_egress_shape" {
+  command = plan
+
+  variables {
+    kube_api = { cidrs = ["192.0.2.10/32"], ports = [6443] }
+    extra_egress = [{
+      port             = 8333
+      namespace_labels = { "kubernetes.io/metadata.name" = "qod-data" }
+      pod_labels       = { "app.kubernetes.io/name" = "seaweedfs" }
+    }]
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.manager_egress.spec[0].egress) == 2
+    error_message = "one egress rule for the Kubernetes API, one per extra_egress entry"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].cidr == "192.0.2.10/32" && kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].ports[0].port == "6443"
+    error_message = "managers reach the API server addresses on its port only"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].pod_selector[0].match_labels["app.kubernetes.io/name"] == "seaweedfs"
+    error_message = "extra_egress reaches the managers' policy with its selectors"
+  }
+}
+
+run "port_only_extra_egress_keeps_imds_closed" {
+  command = plan
+
+  variables {
+    kube_api     = { cidrs = ["192.0.2.10/32"], ports = [6443] }
+    extra_egress = [{ port = 80 }]
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to) == 2 &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].ip_block[0].cidr == "0.0.0.0/0" &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "a port-only entry opens every IPv4 address but IMDS to the managers, never an empty to (every destination)"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].to == [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.169.254/32"] } }, { namespaceSelector = {} }]
+    error_message = "a port-only entry opens every IPv4 address but IMDS, plus every pod, to the query pods, never an empty to (every destination)"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[1].namespace_selector) == 1 &&
+      length(kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[1].ip_block) == 0 &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "a port-only entry carries the IMDS-excepting ipBlock and the all-namespaces selector, as separate peers"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].ports == [{ protocol = "TCP", port = 80 }]
+    error_message = "the port-only entry keeps its port"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].except) == 0
+    error_message = "an API server /32 needs no IMDS exception"
+  }
+}
+
+run "default_kube_api_keeps_imds_closed" {
+  command = plan
+
+  assert {
+    condition = (
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].cidr == "0.0.0.0/0" &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "the 0.0.0.0/0 API fallback excludes IMDS"
+  }
+}
+
+run "imds_exception_follows_the_cidr" {
+  command = plan
+
+  variables {
+    extra_egress = [
+      { port = 9000, cidrs = ["198.51.100.0/24"] },
+      { port = 80, cidrs = ["169.254.0.0/16"] },
+      { port = 80, cidrs = ["169.254.169.254/32"] },
+      { port = 8333, namespace_labels = { "kubernetes.io/metadata.name" = "qod-data" } },
+    ]
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].to == [{ ipBlock = { cidr = "198.51.100.0/24" } }]
+    error_message = "a CIDR without the IMDS address carries no exception"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[1].to == [{ ipBlock = { cidr = "169.254.0.0/16", except = ["169.254.169.254/32"] } }] &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[2].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "any wider CIDR holding the IMDS address excludes it, for query pods and managers"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[2].to == [{ ipBlock = { cidr = "169.254.169.254/32" } }]
+    error_message = "only an explicit 169.254.169.254/32 opens IMDS"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[3].to == [{ namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "qod-data" } } }]
+    error_message = "a selector-only entry gets no ipBlock"
+  }
+}
+
+run "closed_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(kubernetes_service_v1.client) == 0 && length(kubernetes_service_v1.admin_ui) == 0
+    error_message = "with no flightsql_allowed_cidrs and rest_ui_public off, nothing is exposed"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress) == 0 && length(kubernetes_network_policy_v1.admin_ingress) == 0
+    error_message = "no outside ingress is admitted by default"
+  }
+}
+
+run "clients_allowed" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = length(kubernetes_service_v1.client) == 1 && kubernetes_service_v1.client[0].spec[0].type == "LoadBalancer"
+    error_message = "allowed CIDRs create one LoadBalancer Service"
+  }
+
+  assert {
+    condition     = toset(kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges) == toset(["198.51.100.0/24"])
+    error_message = "the load balancer admits the allowed CIDRs only"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].external_traffic_policy == "Local"
+    error_message = "externalTrafficPolicy Local keeps client IPs for the NetworkPolicy"
+  }
+
+  assert {
+    condition     = [for p in kubernetes_service_v1.client[0].spec[0].port : p.port] == [31338, 9494]
+    error_message = "the client Service carries Flight SQL and Quack only"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "198.51.100.0/24"
+    error_message = "the client policy admits the allowed CIDRs"
+  }
+
+  assert {
+    condition     = length(kubernetes_service_v1.admin_ui) == 0
+    error_message = "the admin port stays private unless rest_ui_public"
+  }
+
+  assert {
+    condition     = [for p in kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].ports : p.port] == ["flightsql", "quack"]
+    error_message = "the client policy admits the data ports only, never rest-ui"
+  }
+}
+
+run "admin_ui_public" {
+  command = plan
+
+  variables {
+    rest_ui_public = true
+    operator_cidr  = "203.0.113.4/32"
+  }
+
+  assert {
+    condition     = toset(kubernetes_service_v1.admin_ui[0].spec[0].load_balancer_source_ranges) == toset(["203.0.113.4/32"])
+    error_message = "the admin Service opens to operator_cidr only"
+  }
+
+  assert {
+    condition     = [for p in kubernetes_service_v1.admin_ui[0].spec[0].port : p.port] == [20900]
+    error_message = "the admin Service carries 20900 only"
+  }
+
+  assert {
+    condition     = length(kubernetes_service_v1.client) == 0
+    error_message = "the admin Service does not expose the data ports"
+  }
+
+  assert {
+    condition     = [for p in kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress[0].ports : p.port] == ["rest-ui"]
+    error_message = "the admin policy admits 20900 (rest-ui) only, never the data ports"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "203.0.113.4/32"
+    error_message = "the admin policy admits operator_cidr"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress) == 0
+    error_message = "the operator range is not admitted to the data ports"
+  }
+}
+
+run "node_port" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    lb_service_type         = "NodePort"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].type == "NodePort"
+    error_message = "NodePort when the cluster has no load balancer"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "198.51.100.0/24"
+    error_message = "on NodePort the NetworkPolicy alone filters clients"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges == null || length(kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges) == 0
+    error_message = "NodePort carries no load balancer source ranges"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].external_traffic_policy == "Local"
+    error_message = "NodePort keeps client IPs too, so the NetworkPolicy can filter them"
+  }
+}
+
+run "extra_peers" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    client_extra_peers = [{
+      namespace_labels = { "kubernetes.io/metadata.name" = "kube-system" }
+      pod_labels       = { "svccontroller.k3s.cattle.io/svcnamespace" = "qod" }
+    }]
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from) == 2
+    error_message = "the client policy admits the allowed CIDRs and the extra peer"
+  }
+
+  assert {
+    condition = (
+      kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[1].namespace_selector[0].match_labels["kubernetes.io/metadata.name"] == "kube-system" &&
+      kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[1].pod_selector[0].match_labels["svccontroller.k3s.cattle.io/svcnamespace"] == "qod"
+    )
+    error_message = "an extra peer is one element holding both selectors (AND), not two peers (OR)"
+  }
+}
+
+run "telemetry_none_installs_nothing" {
+  command = plan
+
+  assert {
+    condition     = length(kubernetes_namespace_v1.telemetry) == 0 && length(helm_release.otel) == 0
+    error_message = "telemetry_destination = none installs no collector"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.telemetry_default_deny) == 0 && length(kubernetes_network_policy_v1.prometheus_ingress) == 0 && length(kubernetes_network_policy_v1.loki_ingress) == 0
+    error_message = "no telemetry namespace, no telemetry policy"
+  }
+}
+
+run "telemetry_in_cluster" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition = (
+      length(helm_release.otel) == 1 && length(helm_release.prometheus) == 1 &&
+      length(helm_release.loki) == 1 && length(helm_release.grafana) == 1
+    )
+    error_message = "in_cluster installs the collector, Prometheus, Loki and Grafana"
+  }
+
+  assert {
+    condition     = kubernetes_namespace_v1.telemetry[0].metadata[0].name == "qod-telemetry"
+    error_message = "telemetry runs in <namespace>-telemetry"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.prometheus_remote_write.endpoint == "http://qod-prometheus-server.qod-telemetry.svc/api/v1/write"
+    error_message = "metrics go to the in-cluster Prometheus"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["otlp_http/logs"].logs_endpoint == "http://qod-loki.qod-telemetry.svc:3100/otlp/v1/logs"
+    error_message = "logs go to the in-cluster Loki over OTLP"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.receivers.file_log.include == ["/var/log/pods/qod_*/*/*.log"]
+    error_message = "the collector reads the QoD namespace's logs only"
+  }
+
+  assert {
+    condition     = length(yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom) == 2
+    error_message = "the collector is admitted to scrape the managers"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.processors["filter/qod_pods"].metrics.metric == ["resource.attributes[\"k8s.namespace.name\"] != \"qod\""]
+    error_message = "kubelet stats outside the QoD namespace are dropped"
+  }
+
+  assert {
+    condition = (
+      contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.metrics.processors, "filter/qod_pods") &&
+      !contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].processors, "filter/qod_pods") &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].receivers == ["prometheus"]
+    )
+    error_message = "the namespace filter applies to kubelet stats only, never to QoD's own metrics"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.receivers.prometheus.config.scrape_configs[0].kubernetes_sd_configs[0].selectors[0].field == "spec.nodeName=$${env:K8S_NODE_NAME}"
+    error_message = "each agent scrapes the managers on its own node only"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "qod-telemetry" && yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom[1].podSelector.matchLabels["app.kubernetes.io/name"] == "opentelemetry-collector"
+    error_message = "the second chart ingress peer is the collector in the telemetry namespace"
+  }
+
+  assert {
+    condition = (
+      kubernetes_network_policy_v1.telemetry_default_deny[0].metadata[0].namespace == "qod-telemetry" &&
+      length(kubernetes_network_policy_v1.telemetry_default_deny[0].spec[0].ingress) == 0 &&
+      kubernetes_network_policy_v1.telemetry_default_deny[0].spec[0].policy_types == tolist(["Ingress"]) &&
+      length(coalesce(kubernetes_network_policy_v1.telemetry_default_deny[0].spec[0].pod_selector[0].match_labels, {})) == 0
+    )
+    error_message = "every pod of the telemetry namespace (Grafana and the collector included) admits nothing by default"
+  }
+
+  assert {
+    condition = (
+      [for p in kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress[0].ports : p.port] == ["9090"] &&
+      kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].pod_selector[0].match_labels == tomap({ "app.kubernetes.io/name" = "prometheus", "app.kubernetes.io/instance" = "qod-prometheus", "app.kubernetes.io/component" = "server" })
+    )
+    error_message = "the Prometheus policy selects the Prometheus server and opens 9090 only"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress) == 1 &&
+      [for f in kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress[0].from : f.pod_selector[0].match_labels["app.kubernetes.io/instance"]] == ["qod-otel", "qod-grafana"] &&
+      alltrue([for f in kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress[0].from : length(f.namespace_selector) == 0 && length(f.ip_block) == 0])
+    )
+    error_message = "Prometheus admits the collector and Grafana of its own namespace only"
+  }
+
+  assert {
+    condition = (
+      [for p in kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[0].ports : p.port] == ["3100"] &&
+      [for f in kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[0].from : f.pod_selector[0].match_labels["app.kubernetes.io/instance"]] == ["qod-otel", "qod-grafana"] &&
+      alltrue([for f in kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[0].from : length(f.namespace_selector) == 0 && length(f.ip_block) == 0])
+    )
+    error_message = "Loki admits the collector and Grafana of its own namespace on 3100 only"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress) == 2 &&
+      kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[1].from[0].pod_selector[0].match_labels == tomap({ "app.kubernetes.io/name" = "loki", "app.kubernetes.io/instance" = "qod-loki" }) &&
+      length(kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[1].from) == 1
+    )
+    error_message = "the only other Loki peer is Loki itself (memberlist, gRPC)"
+  }
+}
+
+run "telemetry_otlp" {
+  command = plan
+
+  variables {
+    telemetry_destination  = "otlp"
+    telemetry_otlp         = { endpoint = "https://otlp.example.com" }
+    telemetry_otlp_headers = { Authorization = "Bearer token-for-tests" }
+  }
+
+  assert {
+    condition     = length(helm_release.prometheus) == 0 && length(helm_release.loki) == 0 && length(helm_release.grafana) == 0
+    error_message = "otlp installs the collector only"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.telemetry_default_deny) == 1 && length(kubernetes_network_policy_v1.prometheus_ingress) == 0 && length(kubernetes_network_policy_v1.loki_ingress) == 0
+    error_message = "with otlp the collector's namespace admits nothing"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.otlp_http.headers.Authorization == "$${env:OTLP_HEADER_0}"
+    error_message = "header values reach the collector as environment variables"
+  }
+
+  assert {
+    condition     = !strcontains(helm_release.otel[0].values[0], "token-for-tests") && length(kubernetes_secret_v1.telemetry_auth) == 1
+    error_message = "the token lives in a Secret, never in Helm values"
+  }
+}
+
+run "telemetry_remote_write" {
+  command = plan
+
+  variables {
+    telemetry_destination           = "remote_write"
+    telemetry_remote_write          = { url = "https://prom.example.com/api/prom/push", username = "123", loki_url = "https://logs.example.com", loki_username = "456" }
+    telemetry_remote_write_password = "rw-password-for-tests"
+    telemetry_loki_password         = "loki-password-for-tests"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.prometheus_remote_write.auth.authenticator == "basic_auth/metrics"
+    error_message = "remote_write authenticates with basic auth"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["otlp_http/logs"].logs_endpoint == "https://logs.example.com/otlp/v1/logs"
+    error_message = "logs go to the Loki OTLP endpoint"
+  }
+
+  assert {
+    condition = (
+      !strcontains(helm_release.otel[0].values[0], "rw-password-for-tests") &&
+      !strcontains(helm_release.otel[0].values[0], "loki-password-for-tests")
+    )
+    error_message = "passwords never appear in Helm values"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.extensions["basic_auth/metrics"].client_auth.password == "$${env:RW_PASSWORD}" && contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.extensions, "basic_auth/logs")
+    error_message = "basic auth reads its passwords from the environment and both authenticators are enabled"
+  }
+}
+
+run "outputs_carry_no_secret" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition     = output.admin_password_command == "kubectl -n qod get secret qod-admin -o jsonpath='{.data.password}' | base64 -d"
+    error_message = "the admin password is read with kubectl, never output"
+  }
+
+  assert {
+    condition     = output.admin_ui_command == "kubectl -n qod port-forward svc/qod-quack-on-demand 20900:20900"
+    error_message = "the admin UI is reached through a port-forward"
+  }
+
+  assert {
+    condition     = output.grafana_command == "kubectl -n qod-telemetry port-forward svc/qod-grafana 3000:80"
+    error_message = "Grafana is reached through a port-forward"
+  }
+}

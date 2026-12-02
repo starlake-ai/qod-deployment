@@ -39,6 +39,8 @@ jobs:
           - terraform/azure/fleet
           - terraform/ovhcloud/single-node
           - terraform/ovhcloud/fleet
+          - terraform/modules/qod-kubernetes
+          - terraform/onprem/kubernetes
     defaults:
       run:
         working-directory: ${{ matrix.stack }}

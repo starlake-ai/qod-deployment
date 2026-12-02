@@ -1,0 +1,16 @@
+# Terraform local state and workdirs
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+tfplan*
+crash.log
+
+# Rendered secrets, local certs
+*.pem
+*.key
+
+# The repo root .gitignore ignores lock files globally; re-include only the
+# stack's own, so provider versions are pinned for everyone.
+!/kubernetes/.terraform.lock.hcl

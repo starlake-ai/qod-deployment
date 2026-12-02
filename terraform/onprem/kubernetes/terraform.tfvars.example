@@ -1,0 +1,40 @@
+# --- Required -------------------------------------------------------------------
+
+# "k3s", or "generic" for kubeadm, Rancher, OpenShift, Talos...
+distribution = "k3s"
+
+# Who may reach Flight SQL (31338) and DuckDB quack: (9494). Empty = nobody.
+flightsql_allowed_cidrs = ["198.51.100.0/24"]
+
+# --- Cluster --------------------------------------------------------------------
+
+# kubeconfig_path = "~/.kube/config"
+# kube_context    = ""
+# storage_class   = ""            # required with distribution = "generic"
+
+# --- QoD ------------------------------------------------------------------------
+
+# admin_password   = "change-me-to-a-real-passphrase"   # empty: generated
+# manager_replicas = 2
+# qod_version      = "0.16.1"
+# query_default_cpu    = "2"
+# query_default_memory = "8Gi"
+
+# --- Dependencies ---------------------------------------------------------------
+
+# postgres_mode     = "bundled"   # or "external" + external_postgres
+# object_store_mode = "bundled"   # or "external" + external_s3
+# object_storage_tier = "standard"   # "high_performance" + fast_storage_class
+# fast_storage_class  = "nvme-local"
+
+# --- Exposure and TLS -----------------------------------------------------------
+
+# lb_service_type = ""            # "NodePort" without MetalLB / kube-vip
+# rest_ui_public  = false
+# operator_cidr   = "203.0.113.4/32"
+# tls_mode        = "self-signed"
+
+# --- Telemetry ------------------------------------------------------------------
+
+# telemetry_destination = "in_cluster"   # "otlp", "remote_write" or "none"
+# telemetry_otlp        = { endpoint = "https://otlp.example.com" }
