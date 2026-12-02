@@ -1,0 +1,116 @@
+locals {
+  # Peers the chart's manager policy admits on 20900, 31338 and 9494. Never
+  # empty: the chart reads an empty list as "everyone". Outside traffic is
+  # admitted per port by the policies in exposure.tf.
+  in_cluster_peers = concat(
+    [{
+      namespaceSelector = {}
+      podSelector       = { matchLabels = { (local.client_label) = "true" } }
+    }],
+    local.telemetry_enabled ? [{
+      namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = local.telemetry_namespace } }
+      podSelector       = { matchLabels = { "app.kubernetes.io/name" = "opentelemetry-collector" } }
+    }] : [],
+  )
+
+  # extra_egress in the chart's raw NetworkPolicy shape, appended to the
+  # query pod policy (networkPolicy.extraEgress).
+  extra_egress_raw = [for r in var.extra_egress : {
+    to = concat(
+      [for c in r.cidrs : { ipBlock = { cidr = c } }],
+      length(r.namespace_labels) + length(r.pod_labels) > 0 ? [merge(
+        length(r.namespace_labels) > 0 ? { namespaceSelector = { matchLabels = r.namespace_labels } } : {},
+        length(r.pod_labels) > 0 ? { podSelector = { matchLabels = r.pod_labels } } : {},
+      )] : [],
+    )
+    ports = [{ protocol = "TCP", port = r.port }]
+  }]
+
+  qod_values = {
+    replicaCount = var.manager_replicas
+
+    serviceAccount = {
+      create      = true
+      annotations = var.service_account_annotations
+    }
+
+    postgres = {
+      host              = var.postgres.host
+      port              = var.postgres.port
+      user              = var.postgres.user
+      dbName            = var.postgres.database
+      password          = ""
+      existingSecret    = local.secret_names.postgres
+      existingSecretKey = "password"
+    }
+
+    storage = { dataPath = var.data_path }
+
+    s3 = merge(
+      {
+        endpoint  = var.s3.endpoint
+        region    = var.s3.region
+        urlStyle  = var.s3.url_style
+        useSsl    = var.s3.use_ssl
+        accessKey = ""
+        secretKey = ""
+      },
+      local.s3_keys ? {
+        existingSecret             = local.secret_names.s3
+        existingSecretAccessKeyKey = "accessKey"
+        existingSecretSecretKeyKey = "secretKey"
+      } : {},
+    )
+
+    admin = {
+      username          = var.admin_username
+      password          = ""
+      existingSecret    = local.secret_names.admin
+      existingSecretKey = "password"
+    }
+
+    # Remote DuckDB clients require TLS on the Quack front door.
+    quack = { enabled = true, tls = { enabled = true } }
+
+    flightsql = {
+      tls = {
+        enabled        = true
+        existingSecret = local.secret_names.tls
+        certKey        = "tls.crt"
+        keyKey         = "tls.key"
+      }
+    }
+
+    networkPolicy = {
+      enabled     = true
+      ingressFrom = local.in_cluster_peers
+      postgres    = { port = var.postgres.port }
+      extraEgress = local.extra_egress_raw
+    }
+
+    metrics = { sink = "prometheus" }
+  }
+}
+
+resource "helm_release" "qod" {
+  name       = local.release
+  namespace  = local.ns
+  repository = var.chart_repository
+  chart      = "quack-on-demand"
+  version    = var.qod_version
+  values     = [yamlencode(local.qod_values)]
+
+  # Managers stay unready until PostgreSQL answers; a fresh bundled database
+  # can take a few minutes.
+  wait    = true
+  timeout = 900
+
+  depends_on = [
+    kubernetes_secret_v1.admin,
+    kubernetes_secret_v1.postgres,
+    kubernetes_secret_v1.s3,
+    kubernetes_secret_v1.tls,
+    kubernetes_limit_range_v1.query_defaults,
+    kubernetes_network_policy_v1.manager_egress,
+  ]
+}
