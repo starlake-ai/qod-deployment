@@ -300,6 +300,12 @@ run "catalog_and_data" {
     error_message = "QoD's identity holds Storage Blob Data Contributor"
   }
 
+  # francecentral refused Burstable (SkuNotAvailable) in the live run.
+  assert {
+    condition     = var.db_sku == "GP_Standard_D2ds_v5"
+    error_message = "the default Flexible Server SKU is GP_Standard_D2ds_v5, which francecentral accepts"
+  }
+
   assert {
     condition     = module.postgres.port == 5432 && module.storage.container == "ducklake"
     error_message = "Flexible Server on 5432, container ducklake"

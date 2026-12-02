@@ -127,9 +127,9 @@ variable "query_kubelet_disk_type" {
 # --- PostgreSQL ---------------------------------------------------------------
 
 variable "db_sku" {
-  description = "Flexible Server SKU. B_Standard_B2s allows 429 connections, 414 of them for users (B_Standard_B1ms 50, 35 for users: too few for the managers plus a catalog connection per query pod). Azure reserves 15 connections. General Purpose (GP_Standard_D2ds_v5) for sustained load."
+  description = "Flexible Server SKU. GP_Standard_D2ds_v5 allows 859 connections, 844 of them for users (Azure reserves 15). Where Azure allows Burstable in your subscription and region, B_Standard_B2s costs less and allows 429, 414 of them for users; francecentral refuses Burstable for some subscriptions (SkuNotAvailable). B_Standard_B1ms (50, 35 for users) is too few for the managers plus a catalog connection per query pod."
   type        = string
-  default     = "B_Standard_B2s"
+  default     = "GP_Standard_D2ds_v5"
 }
 
 variable "db_storage_mb" {

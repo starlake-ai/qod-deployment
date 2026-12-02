@@ -33,7 +33,7 @@ sends metrics to Azure Monitor and logs to Application Insights.
 |   every node   the qod-otel collector (DaemonSet)                          |
 |                                                                            |
 |  PostgreSQL subnet 10.42.2.0/24 (delegated)                                |
-|   Flexible Server B_Standard_B2s, private access only                      |
+|   Flexible Server GP_Standard_D2ds_v5, private access only                 |
 |                                                                            |
 |  Storage account, container ducklake (az://ducklake/qod/), keys off        |
 |  Azure Monitor workspace, Log Analytics + Application Insights             |
@@ -173,9 +173,11 @@ without SUPERUSER. TLS stays required (`require_secure_transport`); QoD's
 clients negotiate it but do not verify the server certificate. The pods'
 PostgreSQL egress is narrowed to the delegated subnet.
 
-`B_Standard_B2s` allows 429 connections, 414 of them for users (Azure reserves
-15). `B_Standard_B1ms` (50 connections, 35 for users) is too few for the
-managers plus one catalog connection per query pod.
+The default `db_sku`, `GP_Standard_D2ds_v5`, allows 859 connections, 844 of
+them for users (Azure reserves 15). Where Azure allows Burstable in your
+subscription and region, `B_Standard_B2s` costs less and allows 429
+connections, 414 of them for users. `B_Standard_B1ms` (50 connections, 35 for
+users) is too few for the managers plus one catalog connection per query pod.
 
 ## Monitoring
 
@@ -214,12 +216,12 @@ your region:
 | --- | --- |
 | 2 x `Standard_E2ds_v4` | about 245 |
 | 1 x `Standard_E4ds_v4` | about 245 |
-| Flexible Server `B_Standard_B2s`, 32 GiB | about 60 |
+| Flexible Server `GP_Standard_D2ds_v5`, 32 GiB | about 155 |
 | Standard load balancer, public IPs | about 25 |
 | Blob Storage, Azure Monitor, Log Analytics | usage based, a few dollars at test volumes |
 | AKS control plane, `Free` tier | 0 (`Standard`: about 75) |
 
-About USD 575 a month, or USD 0.80 an hour: destroy test stacks when done.
+About USD 670 a month, or USD 0.90 an hour: destroy test stacks when done.
 
 ## Security
 
@@ -257,6 +259,11 @@ Application Insights Smart Detection action group).
 - The first apply fails creating the cluster with a permission error on the
   node subnet: the control plane's Network Contributor role had not
   propagated yet. Run `terraform apply` again.
+- Creating the Flexible Server fails with `SkuNotAvailable` ("Specified SKU
+  is not supported in this region"): the subscription cannot create that
+  SKU there, even though `az postgres flexible-server list-skus` lists it.
+  francecentral refuses Burstable SKUs for some subscriptions. Keep the
+  default `GP_Standard_D2ds_v5` or pick another General Purpose SKU.
 - Terraform hangs or times out on `kubernetes_*` or `helm_release`: your
   address is not in `operator_cidr` / `api_server_extra_cidrs`.
 - `MissingSubscriptionRegistration` for `Microsoft.Monitor`: register it

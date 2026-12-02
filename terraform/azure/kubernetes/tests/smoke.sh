@@ -99,8 +99,9 @@ flightsql_allowed_cidrs = ["$1"]
 EOF
 }
 
-# Until the teardown trap below takes over, only $WORK exists.
-trap 'stop_forwards; rm -rf "$WORK"' EXIT
+# Until the teardown trap below takes over, only $WORK exists. No exit
+# before PASS is a success: a bash error can leave $? at 0 in the trap.
+trap 'rc=$?; stop_forwards; rm -rf "$WORK"; exit $((rc ? rc : 1))' EXIT
 
 step "copy the stack and its modules into $WORK/tree"
 # No .terraform, state or tfvars; the stack's lock file must be there.
@@ -164,6 +165,7 @@ teardown() {
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: the stack stays in $RG, its state in $WORK"
     echo "  clean up: ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
+    [ "$PASSED" = 1 ] || exit $((status ? status : 1))
     exit "$status"
   fi
   step "teardown"
@@ -202,8 +204,12 @@ teardown() {
   rm -rf "$WORK"
   if [ -n "$left" ]; then echo "FAIL: left after destroy: $left"; exit 1; fi
   echo "teardown: destroy succeeded; no resource group of the stack left ($RG, its MC_ and MA_ groups)"
+  # Only a run that printed PASS succeeds: a bash error (a syntax error
+  # while the script is edited mid-run) can leave $? at 0 here.
+  [ "$PASSED" = 1 ] || exit $((status ? status : 1))
   exit "$status"
 }
+PASSED=0
 trap teardown EXIT
 
 # --- apply ------------------------------------------------------------------------
@@ -305,15 +311,20 @@ echo "pool q runs on $QNODE and reads t from Blob"
 
 step "Azure Monitor: QoD metrics in the workspace"
 QUERY_ENDPOINT="$("${TF[@]}" output -raw prometheus_query_endpoint)"
+# Managed Prometheus answers HTTP 501 to a selector without exactly one
+# metric name ({job="..."} alone): ask for a series QoD emits itself (up
+# would only prove the scrape).
 metrics=0
 for i in $(seq 1 $((READY_TIMEOUT / 20))); do
   PROM_TOKEN="$(az account get-access-token --resource https://prometheus.monitor.azure.com --query accessToken -o tsv)"
-  curl -fsS --max-time 20 -H "Authorization: Bearer $PROM_TOKEN" \
-    --data-urlencode 'query=count({job="quack-on-demand"})' "$QUERY_ENDPOINT/api/v1/query" 2>/dev/null \
-    | grep -q '"result":\[{' && { metrics=1; break; }
+  reply="$(curl -sS --max-time 20 -H "Authorization: Bearer $PROM_TOKEN" \
+    --data-urlencode 'query=count(process_uptime_seconds{job="quack-on-demand"})' "$QUERY_ENDPOINT/api/v1/query" 2>&1 || true)"
+  grep -q '"result":\[{' <<<"$reply" && { metrics=1; break; }
+  # A rejected query never turns into a result: stop at once.
+  grep -q '"status":"error"' <<<"$reply" && fail "the Azure Monitor workspace rejected the query: $reply"
   sleep 20
 done
-[ "$metrics" = 1 ] || fail "no quack-on-demand series in the Azure Monitor workspace"
+[ "$metrics" = 1 ] || fail "no quack-on-demand series in the Azure Monitor workspace (last reply: ${reply:-none})"
 echo "metrics found after about $(( (i - 1) * 20 )) s"
 
 step "Application Insights: QoD logs in Log Analytics"
@@ -334,3 +345,4 @@ smoke_pod_security
 smoke_allow_list
 
 step "PASS"
+PASSED=1
