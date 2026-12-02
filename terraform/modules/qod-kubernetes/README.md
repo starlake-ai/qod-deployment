@@ -68,9 +68,14 @@ Set exactly one of `s3` and `azure`; `data_path` must match it.
 - `manager_env` adds environment variables to the managers, for QoD settings
   the module does not model (`PG_ADMIN_DB` when the server's maintenance
   database is not `postgres`). They are set on the managers only, and QoD
-  forwards none of them to its query pods but its S3 and Azure settings,
-  which `s3` and `azure` own. The managers' `QOD_K8S_*` settings still shape
-  the query pods they start. Refused:
+  does not forward them to its query pods. But the managers' `QOD_K8S_*`,
+  `QOD_NODE_*` and `QOD_AUTHZ_*` settings shape the query pods they start:
+  the manager re-emits `QOD_NODE_ALLOW_COMMUNITY_EXTENSIONS`,
+  `QOD_NODE_ALLOW_UNSIGNED_EXTENSIONS`, `QOD_NODE_AUTOINSTALL_KNOWN_EXTENSIONS`,
+  `QOD_NODE_ALLOW_LOCAL_FILES`, `QOD_AUTHZ_DECIDE_TIMEOUT_MS` and
+  `QOD_AUTHZ_CACHE_ENTRIES` to every query pod, and unsigned or community
+  extensions let user SQL run native code under the query pods' identity.
+  Refused:
   - every variable the chart sets on the manager container (`JAVA_OPTS`
     excepted: the chart lets `env` replace it), among them the `QOD_S3_*`,
     `QOD_AZURE_*` and `QOD_PG_*` settings and `QOD_K8S_IMAGE`,
@@ -81,7 +86,23 @@ Set exactly one of `s3` and `azure`; `data_path` must match it.
     which the chart leaves at QoD's defaults and the module relies on: the
     query pods' NetworkPolicies admit 8080 only, the chart's node policy
     selects `managed-by: quack-on-demand`, and Pod Security admits the query
-    pods' security context.
+    pods' security context;
+  - `QOD_K8S_SERVICE_TYPE` and `QOD_POD_TEMPLATE_ENABLED` (isolation: query
+    pods behind a LoadBalancer or NodePort, raw pod templates with sidecars,
+    Secret volumes and service account tokens);
+  - `QOD_AZURE_CONNECTION_STRING`, `QOD_GCS_KEY_ID` and `QOD_GCS_SECRET`
+    (store credentials `s3` and `azure` own);
+  - `PROXY_PORT`, `PROXY_HOST`, `QOD_QUACK_PORT`, `QOD_QUACK_HOST`,
+    `QOD_ON_DEMAND_PORT` and `QOD_ON_DEMAND_HOST` (ports and binds the module
+    relies on);
+  - `QOD_PG_EMBEDDED`, `QOD_PG_EMBEDDED_PORT` and `QOD_PG_EMBEDDED_DATA_DIR`
+    (they bypass `postgres`), and `QOD_CONFIG_FILE` (it bypasses this list);
+  - any name containing `PASSWORD`, `SECRET`, `TOKEN`, `PRIVATE`, `APIKEY` or
+    `API_KEY`, `ACCESS_KEY`, `CONNECTION_STRING` or `JWT`, case-insensitive.
+
+  The refusal list guards against accidents, not against a determined
+  operator, because `JAVA_OPTS` can set any config through
+  `-Dquack-on-demand.*`.
 
   Values are not secret: they land in Helm values.
 

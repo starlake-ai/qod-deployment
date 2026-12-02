@@ -73,7 +73,27 @@ locals {
   # and Pod Security admits the query pods' security context
   # (QOD_K8S_RUN_AS_USER). The manager applies these to the pods it starts, so
   # manager_env may not change them either.
-  module_env_names = ["QOD_K8S_POD_LABEL", "QOD_K8S_QUACK_PORT", "QOD_K8S_RUN_AS_USER"]
+  #
+  # Also refused, for the same reason:
+  #  - isolation: a Service type that exposes query pods, and raw pod templates;
+  #  - store credentials and settings that s3 and azure own;
+  #  - the ports and binds the module relies on;
+  #  - the embedded metastore, which bypasses the postgres input;
+  #  - QOD_CONFIG_FILE, which bypasses this whole list.
+  module_env_names = [
+    "QOD_K8S_POD_LABEL", "QOD_K8S_QUACK_PORT", "QOD_K8S_RUN_AS_USER",
+    "QOD_K8S_SERVICE_TYPE", "QOD_POD_TEMPLATE_ENABLED",
+    "QOD_AZURE_CONNECTION_STRING", "QOD_GCS_KEY_ID", "QOD_GCS_SECRET",
+    "PROXY_PORT", "PROXY_HOST", "QOD_QUACK_PORT", "QOD_QUACK_HOST",
+    "QOD_ON_DEMAND_PORT", "QOD_ON_DEMAND_HOST",
+    "QOD_PG_EMBEDDED", "QOD_PG_EMBEDDED_PORT", "QOD_PG_EMBEDDED_DATA_DIR",
+    "QOD_CONFIG_FILE",
+  ]
+
+  # manager_env is "Not for secrets": names that look like one are refused.
+  # Case-insensitive. QOD_FEDERATION_SECRET_STORE matches by accident; no
+  # setting the module or the stacks use does.
+  secret_env_pattern = "(?i)(PASSWORD|SECRET|TOKEN|PRIVATE|API_?KEY|ACCESS_KEY|CONNECTION_STRING|JWT)"
 
   # Indexed, not a conditional: a conditional would unify both shapes into a
   # map of strings and turn useSsl into "true". Without s3, only the chart's

@@ -161,9 +161,10 @@ variable "service_account_annotations" {
 }
 
 variable "manager_env" {
-  description = "Extra environment variables of the QoD managers (the chart's env, which wins over its ConfigMap), for QoD settings the module does not model: PG_ADMIN_DB, for example, when the server's maintenance database is not named postgres. They are set on the managers only, and QoD forwards none of them to its query pods but its S3 and Azure settings, which s3 and azure own. The managers' QOD_K8S_* settings still shape the query pods they start. Refused: every variable the chart sets (JAVA_OPTS excepted), and QOD_K8S_QUACK_PORT, QOD_K8S_POD_LABEL and QOD_K8S_RUN_AS_USER, which the module's NetworkPolicies and Pod Security rely on. Not for secrets: values land in Helm values."
+  description = "Extra environment variables of the QoD managers (the chart's env, which wins over its ConfigMap), for QoD settings the module does not model: PG_ADMIN_DB, for example, when the server's maintenance database is not named postgres. They are set on the managers only, and QoD does not forward them to its query pods, but the managers' QOD_K8S_*, QOD_NODE_* and QOD_AUTHZ_* settings shape the query pods they start: the manager re-emits QOD_NODE_ALLOW_COMMUNITY_EXTENSIONS, QOD_NODE_ALLOW_UNSIGNED_EXTENSIONS, QOD_NODE_AUTOINSTALL_KNOWN_EXTENSIONS, QOD_NODE_ALLOW_LOCAL_FILES, QOD_AUTHZ_DECIDE_TIMEOUT_MS and QOD_AUTHZ_CACHE_ENTRIES to every query pod, and unsigned or community extensions let user SQL run native code under the query pods' identity. Refused: every variable the chart sets (JAVA_OPTS excepted), the settings the module relies on or that s3, azure and postgres own (QOD_K8S_QUACK_PORT, QOD_K8S_POD_LABEL, QOD_K8S_RUN_AS_USER, QOD_K8S_SERVICE_TYPE, QOD_POD_TEMPLATE_ENABLED, the GCS and Azure connection string credentials, the proxy, Quack and on-demand ports and hosts, QOD_PG_EMBEDDED*, QOD_CONFIG_FILE), and any name containing PASSWORD, SECRET, TOKEN, PRIVATE, APIKEY, ACCESS_KEY, CONNECTION_STRING or JWT. Not for secrets: values land in Helm values."
   type        = map(string)
   default     = {}
+  nullable    = false
 
   validation {
     condition     = alltrue([for k in keys(var.manager_env) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", k))])
@@ -173,6 +174,11 @@ variable "manager_env" {
   validation {
     condition     = length(setintersection(keys(var.manager_env), concat(local.chart_env_names, local.module_env_names))) == 0
     error_message = "manager_env may not set a variable the chart or the module sets or relies on: ${join(", ", sort(setintersection(keys(var.manager_env), concat(local.chart_env_names, local.module_env_names))))}."
+  }
+
+  validation {
+    condition     = alltrue([for k in keys(var.manager_env) : !can(regex(local.secret_env_pattern, k))])
+    error_message = "manager_env is not for secrets: values land in Helm values, so names containing PASSWORD, SECRET, TOKEN, PRIVATE, API_KEY, ACCESS_KEY, CONNECTION_STRING or JWT are refused."
   }
 }
 
@@ -317,6 +323,7 @@ variable "object_store_cidrs" {
   description = "Ranges the query pods reach the object store in, on 443. Empty: 443 to every address. With azure, include Entra ID (login.microsoftonline.com) too: the query pods fetch their token there. The managers read no data file."
   type        = list(string)
   default     = []
+  nullable    = false
 
   validation {
     condition     = alltrue([for c in var.object_store_cidrs : can(cidrhost(c, 0))])
@@ -354,7 +361,7 @@ variable "telemetry_destination" {
 }
 
 variable "telemetry_namespace" {
-  description = "Namespace of the collector (and of Prometheus, Loki, Grafana with in_cluster). Empty: \"<namespace>-telemetry\"."
+  description = "Namespace of the collector (and of Prometheus, Loki, Grafana with in_cluster and ovh). Empty: \"<namespace>-telemetry\"."
   type        = string
   default     = ""
 }
@@ -478,25 +485,25 @@ variable "storage_class" {
 }
 
 variable "metrics_retention" {
-  description = "Prometheus retention, in_cluster only."
+  description = "Prometheus retention, in_cluster and ovh."
   type        = string
   default     = "15d"
 }
 
 variable "logs_retention" {
-  description = "Loki retention, in_cluster only."
+  description = "Loki retention, in_cluster and ovh."
   type        = string
   default     = "7d"
 }
 
 variable "prometheus_volume_size" {
-  description = "Prometheus volume size, in_cluster only."
+  description = "Prometheus volume size, in_cluster and ovh."
   type        = string
   default     = "20Gi"
 }
 
 variable "loki_volume_size" {
-  description = "Loki volume size, in_cluster only."
+  description = "Loki volume size, in_cluster and ovh."
   type        = string
   default     = "10Gi"
 }

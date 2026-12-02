@@ -78,7 +78,7 @@ for d in in_cluster otlp remote_write cloudwatch google_cloud azure_monitor ovh 
     | sed -e '1s/^<<EOT$//' -e '$s/^EOT$//' >"$WORK/$d.values.yaml"
   helm template qod-otel "${CHART[@]}" -n qod-telemetry -f "$WORK/$d.values.yaml" >"$WORK/$d.out.yaml"
   awk '/relay: \|/{f=1;next} f&&/^[^ ]/{f=0} f' "$WORK/$d.out.yaml" | sed 's/^    //' >"$WORK/$d.relay.yaml"
-  [ -z "${OUT:-}" ] || cp "$WORK/$d.relay.yaml" "$OUT/"
+  [ -z "${OUT:-}" ] || { mkdir -p "$OUT"; cp "$WORK/$d.relay.yaml" "$OUT/"; }
   sed -n '/^  pipelines:/,$p' "$WORK/$d.relay.yaml"
   [ "$(grep -c hostPort "$WORK/$d.out.yaml" || true)" = 0 ] || { echo "FAIL: $d opens a hostPort"; exit 1; }
   # The pod's environment, dummy values: the chart's, the telemetry Secret's

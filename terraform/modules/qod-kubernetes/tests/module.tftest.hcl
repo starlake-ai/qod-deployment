@@ -1084,6 +1084,107 @@ run "manager_env_refuses_run_as_user" {
   expect_failures = [var.manager_env]
 }
 
+run "manager_env_refuses_qod_k8s_service_type" {
+  command = plan
+  variables { manager_env = { QOD_K8S_SERVICE_TYPE = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_pod_template_enabled" {
+  command = plan
+  variables { manager_env = { QOD_POD_TEMPLATE_ENABLED = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_azure_connection_string" {
+  command = plan
+  variables { manager_env = { QOD_AZURE_CONNECTION_STRING = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_gcs_key_id" {
+  command = plan
+  variables { manager_env = { QOD_GCS_KEY_ID = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_gcs_secret" {
+  command = plan
+  variables { manager_env = { QOD_GCS_SECRET = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_proxy_port" {
+  command = plan
+  variables { manager_env = { PROXY_PORT = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_proxy_host" {
+  command = plan
+  variables { manager_env = { PROXY_HOST = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_quack_port" {
+  command = plan
+  variables { manager_env = { QOD_QUACK_PORT = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_quack_host" {
+  command = plan
+  variables { manager_env = { QOD_QUACK_HOST = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_on_demand_port" {
+  command = plan
+  variables { manager_env = { QOD_ON_DEMAND_PORT = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_on_demand_host" {
+  command = plan
+  variables { manager_env = { QOD_ON_DEMAND_HOST = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_pg_embedded" {
+  command = plan
+  variables { manager_env = { QOD_PG_EMBEDDED = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_pg_embedded_port" {
+  command = plan
+  variables { manager_env = { QOD_PG_EMBEDDED_PORT = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_pg_embedded_data_dir" {
+  command = plan
+  variables { manager_env = { QOD_PG_EMBEDDED_DATA_DIR = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_qod_config_file" {
+  command = plan
+  variables { manager_env = { QOD_CONFIG_FILE = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_a_secret_name" {
+  command = plan
+  variables { manager_env = { My_Db_PassWord = "x" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_allows_a_startup_timeout" {
+  command = plan
+  variables { manager_env = { QOD_K8S_STARTUP_TIMEOUT_SEC = "120", JAVA_OPTS = "-Xmx1g" } }
+}
+
 run "manager_env_refuses_a_bad_name" {
   command = plan
   variables { manager_env = { "PG-ADMIN-DB" = "defaultdb" } }
@@ -1153,7 +1254,6 @@ run "rejects_a_bad_object_store_cidr" {
   variables { object_store_cidrs = ["198.51.100.1"] }
   expect_failures = [var.object_store_cidrs]
 }
-
 
 # --- CIDRs unknown at plan --------------------------------------------------------
 
@@ -1225,7 +1325,6 @@ run "collector_identity_inputs" {
     error_message = "telemetry_pod_labels reach the collector pods"
   }
 }
-
 
 # The stacks bind identities to these service accounts and feed the results
 # back into the annotation inputs: the outputs must not wait for them.
