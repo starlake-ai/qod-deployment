@@ -58,12 +58,19 @@ resource "ovh_cloud_project_database" "pg" {
 # by the provider: it creates nothing, and resets the password (read from the
 # resource attribute, never set in code, SR-6) only when password_reset
 # changes. Without password_reset the password attribute stays empty and QoD
-# gets an empty password. Change the value to rotate the password.
+# gets an empty password. ignore_changes leaves states written before
+# password_reset alone: a reset there would replace the single-node VM (the
+# password is in its user_data) and leave fleet VMs (which ignore user_data)
+# with a stale one. A create always resets.
 resource "ovh_cloud_project_database_postgresql_user" "admin" {
   service_name   = var.service_name
   cluster_id     = ovh_cloud_project_database.pg.id
   name           = "avnadmin"
   password_reset = "initial"
+
+  lifecycle {
+    ignore_changes = [password_reset]
+  }
 }
 
 # The control-plane database QoD expects (QOD_PG_DBNAME=qod). Tenant
