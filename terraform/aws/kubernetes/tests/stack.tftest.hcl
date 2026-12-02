@@ -296,12 +296,6 @@ run "high_performance_storage" {
   }
 }
 
-override_resource {
-  target          = aws_cloudwatch_log_group.qod
-  override_during = plan
-  values          = { arn = "arn:aws:logs:eu-west-3:123456789012:log-group:/qod/qod" }
-}
-
 run "module_inputs" {
   command = plan
 
@@ -419,6 +413,20 @@ run "cloudwatch_telemetry_by_default" {
   assert {
     condition     = !contains(flatten([for s in jsondecode(aws_iam_role_policy.collector[0].policy).Statement : s.Action]), "logs:CreateLogGroup") && contains(flatten([for s in jsondecode(aws_iam_role_policy.collector[0].policy).Statement : s.Action]), "logs:PutLogEvents")
     error_message = "the collector writes to the stack's log groups and creates none"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.collector[0].policy).Statement == [{
+      Effect = "Allow"
+      Action = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Resource = [
+        "arn:aws:logs:eu-west-3:123456789012:log-group:/qod/qod",
+        "arn:aws:logs:eu-west-3:123456789012:log-group:/qod/qod:*",
+        "arn:aws:logs:eu-west-3:123456789012:log-group:/qod/qod/metrics",
+        "arn:aws:logs:eu-west-3:123456789012:log-group:/qod/qod/metrics:*",
+      ]
+    }]
+    error_message = "the collector's only grant: the two write actions on the two log groups and their streams"
   }
 }
 

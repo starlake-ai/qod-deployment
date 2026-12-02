@@ -5,6 +5,12 @@ locals {
   # retention, so destroy removes them and the collector needs no
   # logs:CreateLogGroup.
   log_groups = local.cloudwatch ? toset([local.log_group, "${local.log_group}/metrics"]) : toset([])
+  # Their ARNs, from the names (known at plan time): the groups themselves
+  # exist before the collector starts (module.qod depends on them).
+  log_group_arns = [
+    for g in sort(local.log_groups) :
+    "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:${g}"
+  ]
 }
 
 resource "aws_cloudwatch_log_group" "qod" {
@@ -16,7 +22,12 @@ resource "aws_cloudwatch_log_group" "qod" {
 
 # The collector's identity (telemetry namespace, its own service account):
 # CloudWatch Logs only. EMF metrics are log events, so no
-# cloudwatch:PutMetricData.
+# cloudwatch:PutMetricData. The exporters (awscloudwatchlogs, awsemf, through
+# internal/aws/cwlogs in collector-contrib 0.166.0) call CreateLogStream and
+# PutLogEvents, and CreateLogGroup or PutRetentionPolicy only for a missing
+# group or a retention setting; they call no Describe API. The groups exist
+# and the module sets no retention, so the two write actions are all they
+# need: on the two groups (CreateLogStream) and their streams (PutLogEvents).
 resource "aws_iam_role" "collector" {
   count = local.cloudwatch ? 1 : 0
 
@@ -32,18 +43,11 @@ resource "aws_iam_role_policy" "collector" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
-      {
-        Effect   = "Allow"
-        Action   = ["logs:CreateLogStream", "logs:PutLogEvents", "logs:DescribeLogStreams"]
-        Resource = flatten([for g in aws_cloudwatch_log_group.qod : [g.arn, "${g.arn}:*"]])
-      },
-      {
-        Effect   = "Allow"
-        Action   = ["logs:DescribeLogGroups"]
-        Resource = ["*"]
-      },
-    ]
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+      Resource = flatten([for a in local.log_group_arns : [a, "${a}:*"]])
+    }]
   })
 }
 

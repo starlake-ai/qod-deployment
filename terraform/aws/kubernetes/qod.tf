@@ -104,6 +104,7 @@ module "qod" {
     aws_eks_access_policy_association.admin,
     aws_iam_role_policy.qod,
     aws_iam_role_policy.collector,
+    aws_cloudwatch_log_group.qod,
     aws_vpc_endpoint.s3express,
     aws_ec2_tag.subnet,
   ]
