@@ -39,6 +39,16 @@ provider "aws" {
       var.extra_tags,
     )
   }
+
+  # network.tf tags the network module's subnets with aws_ec2_tag
+  # (kubernetes.io/role/elb, kubernetes.io/cluster/<name>). Without this,
+  # aws_subnet would strip those tags on the next apply and aws_ec2_tag would
+  # add them back on the one after: a diff on every plan. aws_ec2_tag does not
+  # honour ignore_tags, so it still owns them. EKS and the cloud provider also
+  # tag their own resources under kubernetes.io/.
+  ignore_tags {
+    key_prefixes = ["kubernetes.io/"]
+  }
 }
 
 # The kubernetes and helm providers reach the cluster this stack creates. The

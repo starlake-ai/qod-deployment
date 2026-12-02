@@ -189,6 +189,12 @@ grep -q 'undeclared variable' "$WORK/apply.log" && fail "a var file sets a varia
 VPC_ID="$("${TF[@]}" output -raw vpc_id)"
 BUCKET="$("${TF[@]}" output -raw bucket)"
 echo "run $NAME: VPC $VPC_ID, bucket $BUCKET"
+# A second plan right after the apply must be empty: a perpetual diff (the
+# subnet tags, for one) would also hit the allow-list re-apply mid-run.
+step "a second plan shows no changes"
+rc=0
+"${TF[@]}" plan -detailed-exitcode -input=false "${VARFILES[@]}" >"$WORK/plan2.log" 2>&1 || rc=$?
+[ "$rc" = 0 ] || { grep -E '^  # |Plan:|Error' "$WORK/plan2.log" | head -40; fail "the plan after apply is not empty (exit $rc)"; }
 eval "$("${TF[@]}" output -raw kubeconfig_command | sed "s#--kubeconfig ./[^ ]*#--kubeconfig $KUBECONFIG#")" >/dev/null
 [ -f "$KUBECONFIG" ] || fail "no kubeconfig written to $KUBECONFIG"
 smoke_require_kubeconfig      # a dedicated file, never ~/.kube/config
