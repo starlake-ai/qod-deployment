@@ -309,20 +309,23 @@ PG_IP="$(kubectl -n qod exec deploy/qod-quack-on-demand -- getent hosts "$PG_HOS
 [ -n "$PG_IP" ] || fail "a manager pod cannot resolve $PG_HOST (getent hosts)"
 DB_NODE_REGION="$(state_value module.postgres.ovh_cloud_project_database.pg '.nodes[0].region')"
 DB_CLUSTER_ID="$(state_value module.postgres.ovh_cloud_project_database.pg '.id')"
-# Exactly the subnet, applied: OVH reports each restriction's status, and
-# applies a new one a little after the cluster is READY.
-WANT_RESTRICTIONS="$SUBNET READY"
+# Exactly the subnet. Its status is printed, not required: on a private
+# cluster OVH leaves the restriction in CREATING for good (seen live: still
+# CREATING 40 minutes after the cluster was READY, while the managers in the
+# subnet connected).
 DB_RESTRICTIONS=""
+DB_RESTRICTION_STATUS=""
 for _ in $(seq 1 $((READY_TIMEOUT / 15))); do
-  DB_RESTRICTIONS="$(ovh_get "/cloud/project/$SERVICE_NAME/database/postgresql/$DB_CLUSTER_ID" \
-    | jq -r '[.ipRestrictions[]? | "\(.ip) \(.status)"] | join(", ")')" || DB_RESTRICTIONS=""
-  [ "$DB_RESTRICTIONS" = "$WANT_RESTRICTIONS" ] && break
+  DB_JSON="$(ovh_get "/cloud/project/$SERVICE_NAME/database/postgresql/$DB_CLUSTER_ID")" || DB_JSON='{}'
+  DB_RESTRICTIONS="$(printf '%s' "$DB_JSON" | jq -r '[.ipRestrictions[]? | .ip] | join(", ")')"
+  DB_RESTRICTION_STATUS="$(printf '%s' "$DB_JSON" | jq -r '[.ipRestrictions[]? | .status] | join(", ")')"
+  [ "$DB_RESTRICTIONS" = "$SUBNET" ] && break
   sleep 15
 done
-echo "database node region: $DB_NODE_REGION; $PG_HOST -> $PG_IP (from a manager); ip_restrictions: ${DB_RESTRICTIONS:-none listed}"
+echo "database node region: $DB_NODE_REGION; $PG_HOST -> $PG_IP (from a manager); ip_restrictions: ${DB_RESTRICTIONS:-none listed} (status ${DB_RESTRICTION_STATUS:-none})"
 in_cidr "$PG_IP" "$SUBNET" || fail "$PG_HOST resolves to $PG_IP in a manager pod, outside the private subnet $SUBNET"
-[ "$DB_RESTRICTIONS" = "$WANT_RESTRICTIONS" ] \
-  || fail "the database's ip_restrictions are \"${DB_RESTRICTIONS:-none}\", not exactly $SUBNET in READY (state: $(state_value module.postgres.ovh_cloud_project_database.pg '[.ip_restrictions[]? | "\(.ip) \(.status)"] | join(", ")'))"
+[ "$DB_RESTRICTIONS" = "$SUBNET" ] \
+  || fail "the database's ip_restrictions are \"${DB_RESTRICTIONS:-none}\", not exactly $SUBNET"
 
 step "OVH: the address pods see behind an Octavia load balancer (vRack)"
 # A throwaway echo Service, like QoD's client Service: LoadBalancer,
@@ -388,9 +391,12 @@ S3_AK="$(kubectl -n qod get secret qod-s3 -o jsonpath='{.data.accessKey}' | base
 S3_SK="$(kubectl -n qod get secret qod-s3 -o jsonpath='{.data.secretKey}' | base64 -d)"
 BUCKET="$("${TF[@]}" output -raw bucket)"
 IO="https://$BUCKET.s3.$S3_REGION.io.cloud.ovh.net"
-s3_curl "$IO/?list-type=2&prefix=qod/" >"$WORK/list.xml" || fail "cannot list s3://$BUCKET/qod/ through the io endpoint"
+# The whole bucket, which is this run's: QoD 0.16.1 writes a database's files
+# under <bucket>/<database>/ (acme_lake/main/t/...), not under data_path's
+# qod/ prefix.
+s3_curl "$IO/?list-type=2" >"$WORK/list.xml" || fail "cannot list s3://$BUCKET through the io endpoint"
 KEY="$(perl -ne 'while (/<Key>([^<]+\.parquet)<\/Key>/g) { print "$1\n" }' "$WORK/list.xml" | head -1)"
-[ -n "$KEY" ] || fail "no parquet file under s3://$BUCKET/qod/ after CREATE TABLE"
+[ -n "$KEY" ] || fail "no parquet file in s3://$BUCKET after CREATE TABLE"
 LISTED="$(perl -ne 'while (/<Contents>(.*?)<\/Contents>/g) { my $c = $1; print "$1\n" if $c =~ /\.parquet<\/Key>/ && $c =~ /<StorageClass>([^<]+)</ }' "$WORK/list.xml" | sort -u | tr '\n' ' ')"
 CLASS="$(s3_curl -I "$IO/$KEY" | tr -d '\r' | sed -n 's/^[Xx]-[Aa]mz-[Ss]torage-[Cc]lass: //p')"
 echo "s3://$BUCKET/$KEY: HEAD x-amz-storage-class ${CLASS:-absent (STANDARD)}; listing: $LISTED"
