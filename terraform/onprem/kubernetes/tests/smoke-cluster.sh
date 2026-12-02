@@ -206,10 +206,11 @@ explain_stuck_lbs() {
   done
   cat <<'EOF'
 This script removes no finalizer and deletes no cloud resource. By hand:
-  1. Delete each Service's cloud load balancer through your cloud's API or
-     console; the address, the uid and the events above identify it. A load
-     balancer stuck in ERROR (seen on OVH MKS) only goes that way: OVH
-     Control Panel, Public Cloud > Load Balancer, or the OVH API.
+  1. Delete each Service's cloud load balancer, and its floating IP if it
+     has one, through your cloud's API or console; the address, the uid and
+     the events above identify it. A load balancer stuck in PROVISIONING or
+     ERROR (seen on OVH MKS) only goes that way: OVH Control Panel, Public
+     Cloud > Load Balancer, or the OVH API.
   2. The cloud controller then finds it gone, releases the finalizer, and the
      Service goes: check with kubectl -n <namespace> get svc <name>.
 EOF

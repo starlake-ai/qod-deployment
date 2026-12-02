@@ -99,19 +99,31 @@ about 3.1 vCPU requested).
 
 - Canal enforces NetworkPolicy out of the box.
 - `storage_class = "csi-cinder-high-speed-gen2"`, the cluster's default.
+- Size the project's quota first: the default RAM quota of a region (44 GB
+  in GRA9) does not fit 3 x b3-16. The run used 2 x b3-16 and 1 x c3-8.
 - Octavia source-NATs every client through the cluster's gateway,
-  `k8s-cluster-<cluster id>`, so set `lb_snat_cidrs = ["<its external IP>/32"]`
-  (for example `["203.0.113.9/32"]`). Find that IP in the Control Panel
-  (Public Cloud, Gateway), with
-  `GET /cloud/project/{serviceName}/region/{region}/gateway`
-  (`externalInformation.ips`), or by curling an echo pod behind a
+  `k8s-cluster-<cluster id>`, so set `lb_snat_cidrs` to that gateway's
+  external IP, for example `["203.0.113.9/32"]`. Read it from
+  `GET /cloud/project/{serviceName}/region/{region}/gateway`: the entry named
+  `k8s-cluster-<cluster id>`, field `externalInformation.ips`. The Control
+  Panel (Public Cloud, Gateway) shows it too, and so does an echo pod behind a
   LoadBalancer Service. `loadBalancerSourceRanges` becomes the Octavia
   listener's allow-list and filters the clients.
 - The `loadbalancer.openstack.org/proxy-protocol` annotation carries the
   client IP, but QoD does not parse PROXY headers: do not set it.
-- A load balancer can get stuck in ERROR (an OVH-side conflict was seen), and
-  its Service then never goes. Delete the load balancer through the OVH API or
-  the Control Panel, then the Service goes and `terraform destroy` can finish.
+- A load balancer can get stuck in PROVISIONING or ERROR (an OVH-side
+  conflict with the gateway creation was seen), and its Service then never
+  goes: the cloud controller's finalizer cannot delete such a load balancer.
+  Delete the load balancer and its floating IP through the OVH API or the
+  Control Panel; the finalizer then clears by itself, and `terraform destroy`
+  can finish. Do not remove the finalizer by hand.
+- Deleting the MKS cluster leaves the gateway `k8s-cluster-<cluster id>`,
+  which keeps a public IP, and the private network of the same name (both
+  still active 11 minutes after the cluster was gone). Delete them after the
+  cluster: the gateway
+  (`DELETE /cloud/project/{serviceName}/region/{region}/gateway/{id}`), then
+  the network (`DELETE /cloud/project/{serviceName}/region/{region}/network/{id}`),
+  or in the Control Panel.
 
 ## Deploy
 
