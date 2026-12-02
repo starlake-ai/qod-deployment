@@ -15,3 +15,4 @@ crash.log
 # stack's own, so provider versions are pinned for everyone.
 !/single-node/.terraform.lock.hcl
 !/fleet/.terraform.lock.hcl
+!/kubernetes/.terraform.lock.hcl
