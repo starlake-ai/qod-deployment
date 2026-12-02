@@ -449,13 +449,33 @@ smoke_flightsql() {
   echo "$ADMIN_PASSWORD" | HOME="$WORK" qod login --url "http://127.0.0.1:$REST_PORT" --password-stdin
   # qod sql reads the Flight SQL password from stdin when it is not a terminal.
   # pool create returns before its query pod answers (image pull, volume): wait
-  # until a statement is routed to it.
+  # until statements are routed to it. Each manager probes the new node on its
+  # own, and the load balancer spreads connections over the managers, so one
+  # success proves only one manager is ready: require 6 in a row.
+  local ok=0
   for i in $(seq 1 $((READY_TIMEOUT / 5))); do
-    qsql "SELECT 1" >/dev/null 2>&1 && break
+    if qsql "SELECT 1" >/dev/null 2>&1; then
+      ok=$((ok + 1))
+      [ "$ok" -ge 6 ] && break
+      continue
+    fi
+    ok=0
     [ "$i" = $((READY_TIMEOUT / 5)) ] && fail "pool bi never served a statement"
     sleep 5
   done
-  qsql "CREATE TABLE t AS SELECT range AS id FROM range(1000)"
+  [ "$ok" -ge 6 ] || fail "pool bi never served 6 statements in a row"
+  # A manager that has not seen the node yet answers "no node with role ...":
+  # retry the write for up to 2 minutes, then fail with its error.
+  local out
+  for i in $(seq 1 24); do
+    if out="$(qsql "CREATE OR REPLACE TABLE t AS SELECT range AS id FROM range(1000)" 2>&1)"; then
+      break
+    fi
+    case "$out" in
+      *"no node with role"*) [ "$i" = 24 ] && fail "CREATE TABLE t: $out"; sleep 5 ;;
+      *) fail "CREATE TABLE t: $out" ;;
+    esac
+  done
   # The table prints one number, the count (qod's row footer goes to stderr).
   rows="$(qsql "SELECT count(*) AS n FROM t" | { grep -Eo '[0-9]+' || true; } | tr '\n' ' ')"
   [ "$rows" = "1000 " ] || fail "SELECT count(*) FROM t printed '${rows% }', not 1000"
