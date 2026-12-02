@@ -16,8 +16,9 @@
 #   TFVARS_EXTRA  optional. A tfvars file layered over the script's defaults:
 #                 distribution (required by the stack unless you set it here,
 #                 the default is "generic"), storage_class, lb_annotations,
-#                 postgres_pod_cidrs... It may not set kubeconfig_path or
-#                 flightsql_allowed_cidrs.
+#                 lb_snat_cidrs, postgres_pod_cidrs... It may not set
+#                 kubeconfig_path or flightsql_allowed_cidrs, and every key
+#                 must be a variable of the stack (Terraform only warns).
 #   LB_HOST       optional. Address to reach the client load balancer on
 #                 (ports 31338 and 9494). Default: the qod-client Service's
 #                 status (IP or hostname).
@@ -54,6 +55,19 @@ if [ -n "${TFVARS_EXTRA:-}" ]; then
   if grep -Eq '^[[:space:]]*(kubeconfig_path|flightsql_allowed_cidrs)[[:space:]]*=' "$EXTRA"; then
     fail "TFVARS_EXTRA may not set kubeconfig_path or flightsql_allowed_cidrs (the script owns them)"
   fi
+  # Terraform only warns about a value for an undeclared variable, so a typo
+  # (lb_annotation) would be dropped silently. Top-level keys only: nested
+  # blocks, strings, comments and heredocs are skipped.
+  DECLARED=" $(sed -n 's/^variable "\([^"]*\)".*/\1/p' "$REPO"/terraform/onprem/kubernetes/*.tf | tr '\n' ' ')"
+  for key in $(perl -ne '
+      if (defined $h) { undef $h if /^\s*\Q$h\E\s*$/; next }
+      print "$1\n" if $d == 0 && /^\s*([A-Za-z_][A-Za-z0-9_-]*)\s*=(?!=)/;
+      s/"(?:[^"\\]|\\.)*"//g; s/(?:#|\/\/).*//;
+      $h = $1 if /<<-?\s*([A-Za-z_]\w*)\s*$/;
+      $d += () = /[\{\[\(]/g; $d -= () = /[\}\]\)]/g;
+    ' "$EXTRA"); do
+    case "$DECLARED" in *" $key "*) ;; *) fail "TFVARS_EXTRA sets $key, which terraform/onprem/kubernetes does not declare" ;; esac
+  done
 fi
 kubectl version >/dev/null || fail "cannot reach the cluster of $KUBECONFIG"
 CONTEXT="$(kubectl config current-context)"
@@ -136,8 +150,15 @@ stop_forwards() {
   PIDS=()
 }
 
-# tcp_open HOST PORT: a TCP connection is accepted within 10 s.
-tcp_open() { with_timeout 10 bash -c 'exec 3<>"/dev/tcp/$0/$1"' "$1" "$2" 2>/dev/null; }
+# tcp_open HOST PORT: a TCP connection is accepted within 10 s. Not bash's
+# /dev/tcp: macOS /bin/bash 3.2 is killed (SIGKILL) resolving some host names
+# there (an EKS load balancer, github.com), so a hostname never counted as open.
+# shellcheck disable=SC2016 # perl code
+tcp_open() {
+  with_timeout 10 perl -MIO::Socket::INET -e \
+    'IO::Socket::INET->new(PeerAddr => $ARGV[0], PeerPort => $ARGV[1], Proto => "tcp", Timeout => 8) or exit 1' \
+    "$1" "$2" 2>/dev/null
+}
 # tls_ok HOST PORT: a TLS handshake completes within 20 s (any certificate).
 tls_ok() {
   with_timeout 20 openssl s_client -connect "$1:$2" </dev/null 2>/dev/null | grep -q 'BEGIN CERTIFICATE'
@@ -161,10 +182,45 @@ stack_leftovers() {
   } | tr '\n' ' '
 }
 
+# explain_stuck_lbs NAMESPACE/NAME...: for LoadBalancer Services that did not
+# go, what identifies their cloud load balancers, and the cleanup to do by
+# hand. Never strip the finalizer instead: the cloud load balancer, and its
+# cost, would stay with nothing left to delete it.
+explain_stuck_lbs() {
+  local s
+  echo "LoadBalancer Services that did not go:"
+  for s in "$@"; do
+    echo "  $s"
+    kubectl -n "${s%%/*}" get svc "${s#*/}" -o json 2>/dev/null | perl -MJSON::PP -e '
+      my $s = decode_json(join "", <STDIN>);
+      my ($m, $a) = ($s->{metadata}, $s->{metadata}{annotations} // {});
+      print "    uid: $m->{uid}\n";
+      print "    deleting since: ", $m->{deletionTimestamp} // "not deleting", "\n";
+      print "    finalizers: ", join(" ", @{ $m->{finalizers} // [] }) || "none", "\n";
+      print "    address: ", $_->{ip} // $_->{hostname}, "\n" for @{ $s->{status}{loadBalancer}{ingress} // [] };
+      print "    $_: $a->{$_}\n" for grep { /load-?balancer-(id|name)/i } sort keys %$a;
+    ' || true
+    kubectl -n "${s%%/*}" get events --field-selector "involvedObject.kind=Service,involvedObject.name=${s#*/}" \
+      --sort-by=.lastTimestamp -o custom-columns='REASON:.reason,MESSAGE:.message' --no-headers 2>/dev/null \
+      | tail -5 | sed 's/^/    event: /'
+  done
+  cat <<'EOF'
+This script removes no finalizer and deletes no cloud resource. By hand:
+  1. Delete each Service's cloud load balancer through your cloud's API or
+     console; the address, the uid and the events above identify it. A load
+     balancer stuck in ERROR (seen on OVH MKS) only goes that way: OVH
+     Control Panel, Public Cloud > Load Balancer, or the OVH API.
+  2. The cloud controller then finds it gone, releases the finalizer, and the
+     Service goes: check with kubectl -n <namespace> get svc <name>.
+EOF
+}
+
 # Destroy must succeed and remove every namespace, LoadBalancer Service, PVC
-# and PV of the stack; the run fails if it did not. The cluster stays.
+# and PV of the stack; the run fails if it did not. The cluster stays. Bounded:
+# the provider gives up on a Service its cloud never releases, and the wait
+# for leftovers stops after READY_TIMEOUT. A failed destroy keeps its state.
 teardown() {
-  local status=$? destroy_ok=1 left="" i
+  local status=$? destroy_ok=1 left="" stuck i
   set +e
   stop_forwards
   if [ "${KEEP:-0}" = 1 ]; then
@@ -177,16 +233,27 @@ teardown() {
     if ! "${TF[@]}" destroy -auto-approve -input=false "${VARFILES[@]}" >"$WORK/destroy.log" 2>&1; then
       destroy_ok=0
       tail -40 "$WORK/destroy.log"
-    fi
-    # Namespaces, load balancers and disks go after destroy returns.
-    for i in $(seq 1 $((READY_TIMEOUT / 5))); do
+      # The state still holds what is left: one look is enough.
       left="$(stack_leftovers)"
-      [ -z "$left" ] && break
-      sleep 5
-    done
+    else
+      # Namespaces, load balancers and disks go after destroy returns.
+      for i in $(seq 1 $((READY_TIMEOUT / 5))); do
+        left="$(stack_leftovers)"
+        [ -z "$left" ] && break
+        sleep 5
+      done
+    fi
+  fi
+  stuck="$(tr ' ' '\n' <<<"$left" | sed -n 's#^service/##p')"
+  # shellcheck disable=SC2086 # one Service per word
+  [ -n "$stuck" ] && explain_stuck_lbs $stuck
+  if [ "$destroy_ok" = 0 ]; then
+    # Without the state nothing could destroy the rest: keep it.
+    echo "FAIL: terraform destroy failed; its state stays in $WORK"
+    echo "  after the cleanup above, retry: ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
+    exit 1
   fi
   rm -rf "$WORK"
-  if [ "$destroy_ok" = 0 ]; then echo "FAIL: terraform destroy failed"; exit 1; fi
   if [ -n "$left" ]; then echo "FAIL: left after destroy: $left"; exit 1; fi
   echo "teardown: destroy succeeded; no namespace, LoadBalancer Service, PVC or PV of the stack left"
   exit "$status"
@@ -208,7 +275,11 @@ tar -C "$REPO" -cf - \
 step "apply (allowed: $CLIENT_CIDR)"
 write_vars "$CLIENT_CIDR"
 "${TF[@]}" init -input=false -lockfile=readonly >/dev/null
-"${TF[@]}" apply -auto-approve -input=false "${VARFILES[@]}"
+"${TF[@]}" apply -auto-approve -input=false "${VARFILES[@]}" 2>&1 | tee "$WORK/apply.log"
+# A backstop for the key check above.
+if grep -q 'undeclared variable' "$WORK/apply.log"; then
+  fail "a var file sets a variable the stack does not declare (see the warning above)"
+fi
 
 step "every manager ready (at least 2)"
 kubectl -n qod rollout status deploy/qod-quack-on-demand --timeout="${READY_TIMEOUT}s"
