@@ -70,25 +70,56 @@ stop_forwards() {
   PIDS=()
 }
 
+# Namespaces of the stack still present in the cluster; "?" when the cluster
+# cannot be listed (that never counts as gone).
+stack_namespaces() {
+  local all
+  all="$(kubectl get namespaces -o name 2>/dev/null)" || { echo "?"; return; }
+  printf '%s\n' "$all" | grep -E '^namespace/(qod|qod-data|qod-telemetry)$' | tr '\n' ' ' || true
+}
+
+# Destroy must succeed and remove every namespace of the stack; the cluster is
+# deleted either way, and the run fails if either check did not hold.
 teardown() {
+  local status=$? destroy_ok=1 left="" i
+  set +e
   stop_forwards
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: cluster $CLUSTER and its state kept in $WORK"
     echo "  clean up: ${TF[*]} destroy -auto-approve -var-file=$WORK/smoke.tfvars; k3d cluster delete $CLUSTER; rm -rf $WORK"
-    return
+    exit "$status"
   fi
   step "teardown"
-  [ -f "$WORK/smoke.tfvars" ] && { "${TF[@]}" destroy -auto-approve -var-file="$WORK/smoke.tfvars" >/dev/null || true; }
-  k3d cluster delete "$CLUSTER" >/dev/null || true
+  if [ -f "$WORK/smoke.tfvars" ]; then
+    if ! "${TF[@]}" destroy -auto-approve -input=false -var-file="$WORK/smoke.tfvars" >"$WORK/destroy.log" 2>&1; then
+      destroy_ok=0
+      tail -40 "$WORK/destroy.log"
+    fi
+    # Namespace deletion finishes after destroy returns: wait at most 5 minutes.
+    for i in $(seq 1 60); do
+      left="$(stack_namespaces)"
+      [ -z "$left" ] && break
+      sleep 5
+    done
+  fi
+  k3d cluster delete "$CLUSTER" >/dev/null 2>&1 || echo "WARN: k3d cluster delete $CLUSTER failed"
   rm -rf "$WORK"
+  if [ "$destroy_ok" = 0 ]; then echo "FAIL: terraform destroy failed"; exit 1; fi
+  if [ -n "$left" ]; then echo "FAIL: namespaces left after destroy: $left"; exit 1; fi
+  echo "teardown: destroy succeeded, namespaces qod, qod-data and qod-telemetry gone"
+  exit "$status"
 }
 trap teardown EXIT
 
 step "copy the stack and the module into $WORK/tree"
 mkdir -p "$WORK/tree"
+# The stack's .terraform.lock.hcl comes along: init then installs the pinned
+# providers (-lockfile=readonly fails rather than change them).
 tar -C "$REPO" -cf - \
-  --exclude .terraform --exclude '.terraform.lock.hcl' --exclude '*.tfstate*' --exclude '*.tfvars' \
+  --exclude .terraform --exclude 'terraform/modules/qod-kubernetes/.terraform.lock.hcl' \
+  --exclude '*.tfstate*' --exclude '*.tfvars' \
   terraform/modules/qod-kubernetes terraform/onprem/kubernetes | tar -C "$WORK/tree" -xf -
+[ -f "$STACK/.terraform.lock.hcl" ] || fail "the stack's .terraform.lock.hcl was not copied"
 
 step "k3d cluster with ports 31338 and 9494 on the host"
 k3d cluster create "$CLUSTER" --agents 1 --wait \
@@ -112,7 +143,7 @@ EOF
 
 step "apply (allowed: $SUBNET)"
 write_vars "$SUBNET"
-"${TF[@]}" init -input=false >/dev/null
+"${TF[@]}" init -input=false -lockfile=readonly >/dev/null
 "${TF[@]}" apply -auto-approve -input=false -var-file="$WORK/smoke.tfvars"
 
 step "both managers ready"
@@ -183,8 +214,8 @@ PL="${PIDS[${#PIDS[@]}-1]}"
 metrics=0 logs=0
 for i in $(seq 1 36); do
   alive "$PP"; alive "$PL"
-  [ "$metrics" = 1 ] || { curl -fsS "http://127.0.0.1:$PROM_PORT/api/v1/query?query=count(%7Bjob%3D%22quack-on-demand%22%7D)" | grep -q '"result":\[{' && metrics=1; } || true
-  [ "$logs" = 1 ] || { curl -fsS -G "http://127.0.0.1:$LOKI_PORT/loki/api/v1/query_range" \
+  [ "$metrics" = 1 ] || { curl -fsS --max-time 10 "http://127.0.0.1:$PROM_PORT/api/v1/query?query=count(%7Bjob%3D%22quack-on-demand%22%7D)" | grep -q '"result":\[{' && metrics=1; } || true
+  [ "$logs" = 1 ] || { curl -fsS --max-time 10 -G "http://127.0.0.1:$LOKI_PORT/loki/api/v1/query_range" \
     --data-urlencode 'query={k8s_namespace_name="qod"}' --data-urlencode 'limit=1' | grep -q '"values":\[\[' && logs=1; } || true
   [ "$metrics$logs" = 11 ] && break
   sleep 5
@@ -193,6 +224,51 @@ done
 [ "$logs" = 1 ] || fail "no qod namespace logs in Loki"
 echo "metrics and logs found after $(( (i - 1) * 5 )) s"
 stop_forwards
+
+step "Grafana reaches Prometheus and Loki through the telemetry NetworkPolicies"
+GRAFANA_PASSWORD="$(eval "$("${TF[@]}" output -raw grafana_password_command)")"
+port_forward GRAFANA_PORT qod-telemetry svc/qod-grafana 80
+PG="${PIDS[${#PIDS[@]}-1]}"
+for uid in prometheus-local loki-local; do
+  for i in $(seq 1 12); do
+    alive "$PG"
+    curl -fsS --max-time 10 -u "admin:$GRAFANA_PASSWORD" "http://127.0.0.1:$GRAFANA_PORT/api/datasources/uid/$uid/health" \
+      >"$WORK/ds.json" 2>/dev/null && grep -q '"status":"OK"' "$WORK/ds.json" && break
+    [ "$i" = 12 ] && { cat "$WORK/ds.json" 2>/dev/null; fail "Grafana data source $uid is not healthy"; }
+    sleep 5
+  done
+  echo "Grafana data source $uid: OK"
+done
+stop_forwards
+
+step "a pod that is neither the collector nor Grafana cannot reach Prometheus"
+# A plain pod in the qod namespace: no egress policy selects it, so only the
+# telemetry namespace's ingress policies can stop it. curl exit 28 (timeout)
+# or 7 (connection refused) counts; a DNS failure (6) or anything else does not.
+kubectl -n qod apply -f - >/dev/null <<'POD'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: telemetry-probe
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: curlimages/curl:8.11.1
+      command: [curl]
+      args: [-sS, -o, /dev/null, --connect-timeout, "10", --max-time, "10", "http://qod-prometheus-server.qod-telemetry.svc/-/ready"]
+      resources: { requests: { cpu: 10m, memory: 16Mi } }
+POD
+with_timeout 180 bash -c 'until [ -n "$(kubectl -n qod get pod telemetry-probe -o jsonpath="{.status.containerStatuses[0].state.terminated.exitCode}")" ]; do sleep 2; done' \
+  || fail "the probe pod never finished"
+PROBE_EXIT="$(kubectl -n qod get pod telemetry-probe -o jsonpath='{.status.containerStatuses[0].state.terminated.exitCode}')"
+kubectl -n qod logs telemetry-probe || true
+kubectl -n qod delete pod telemetry-probe --wait=false >/dev/null
+case "$PROBE_EXIT" in
+  28|7) echo "probe refused by policy (curl exit $PROBE_EXIT)" ;;
+  0) fail "a pod outside the collector and Grafana reached Prometheus 9090" ;;
+  *) fail "the probe failed with curl exit $PROBE_EXIT, not a timeout or refused connection" ;;
+esac
 
 ready_endpoints() {
   kubectl -n qod get endpointslices -l kubernetes.io/service-name=qod-client \
