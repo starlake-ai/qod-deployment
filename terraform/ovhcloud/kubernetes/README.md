@@ -305,3 +305,13 @@ the storage class of the files QoD writes, the private catalog and its
 internet, Logs Data Platform when configured), destroys everything and
 proves through the OVH API that nothing is left. It is billed (about 1 hour);
 its header lists the inputs.
+
+`tests/smoke.sh` passed on 2026-12-02 in GRA9 (Free plan, Kubernetes
+v1.36.6, 1 x c3-8 + 1 x c3-32), once per `object_storage_tier`, in about 30
+minutes each:
+
+- Pods saw the load balancer from the subnet.
+- The database node took region GRA.
+- Files written through `io` stayed in Standard, and files written through
+  `perf` read back as `EXPRESS_ONEZONE`.
+- The destroy left nothing in the project.
