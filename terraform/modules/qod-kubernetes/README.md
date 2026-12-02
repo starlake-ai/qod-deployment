@@ -47,9 +47,17 @@ module "qod" {
   (31338), Quack (9494) and the REST API and admin UI (20900). The collector
   is admitted on the same three ports; it scrapes 20900 only.
 - Load balancer and NodePort Services use `externalTrafficPolicy: Local`, so
-  the NetworkPolicy sees the real client IP. With `lb_service_type =
-  "NodePort"` a node port therefore answers only on the nodes running a
-  manager.
+  the NetworkPolicy sees the real client IP, as long as the load balancer
+  keeps it. With `lb_service_type = "NodePort"` a node port therefore answers
+  only on the nodes running a manager. `lb_annotations` go on both Services
+  (EKS needs the NLB: its default Classic LB hides the client IP).
+- A load balancer that source-NATs every client (OVH MKS Octavia, through the
+  cluster's gateway) needs `lb_snat_cidrs`: the client policy admits those
+  addresses on Flight SQL and Quack, and the admin policy on 20900 with
+  `rest_ui_public`. `loadBalancerSourceRanges` stays
+  `flightsql_allowed_cidrs` and `operator_cidr`, and becomes the only client
+  filter: the pods no longer tell clients apart, and every load balancer of
+  the cluster delivers from the same address.
 - `extra_egress` entries with no `cidrs` and no labels open their port to
   every IPv4 address except the instance metadata service (169.254.169.254).
   Any CIDR the module renders that holds that address (the default
@@ -57,10 +65,17 @@ module "qod" {
   `169.254.169.254/32` entry opens it. Such an entry also gets a second peer,
   every pod in every namespace, because Cilium does not match pods with CIDR
   rules.
-- On Cilium (not tested live), `kube_api.cidrs` is an ipBlock rule that does
-  not match node or host-network IPs: set `policy-cidr-match-mode: nodes`
-  (Cilium 1.15+), or allow the managers `toEntities: [kube-apiserver]` in a
-  CiliumNetworkPolicy.
+- `kube_api.cidrs` should hold both the `kubernetes` endpoint addresses and
+  its Service ClusterIP: most policy engines filter after kube-proxy's DNAT
+  and see the endpoints, the Amazon VPC CNI agent filters before it and sees
+  the ClusterIP (on 443). `terraform/onprem/kubernetes` reads both.
+- On Cilium where the API server runs on the cluster's own nodes or on host
+  network (kubeadm, k3s with Cilium), `kube_api.cidrs` is an ipBlock rule that
+  Cilium does not match against node or host-network IPs: set
+  `policy-cidr-match-mode: nodes` (Cilium 1.15+), or allow the managers
+  `toEntities: [kube-apiserver]` in a CiliumNetworkPolicy. Managed control
+  planes are not affected: on AKS and GKE (Cilium 1.19) the rule matched the
+  API server.
 
 ## TLS fingerprint
 
