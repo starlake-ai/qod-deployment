@@ -358,7 +358,8 @@ fi
 
 if [ "$TIER" = high_performance ]; then
   step "Anywhere Cache in $ZONE serves the query pods' XML API reads"
-  STATE="$(gcloud storage buckets anywhere-caches describe "$BUCKET/$ZONE" --format='value(state)')"
+  # gcloud prints the state in lower case (creating, running, disabled).
+  STATE="$(gcloud storage buckets anywhere-caches describe "$BUCKET/$ZONE" --format='value(state)' | tr '[:lower:]' '[:upper:]')"
   [ "$STATE" = RUNNING ] || fail "the Anywhere Cache is $STATE, not RUNNING"
   # Pool bi keeps DuckDB's own cache off: every read goes to GCS, so the 2nd
   # and 3rd can only be served by the Anywhere Cache.
