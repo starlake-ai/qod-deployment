@@ -153,6 +153,12 @@ run "api_cidrs_skip_a_missing_cluster_ip" {
   }
 }
 
+run "lb_snat_cidrs_must_be_cidrs" {
+  command = plan
+  variables { lb_snat_cidrs = ["192.0.2.9"] }
+  expect_failures = [var.lb_snat_cidrs]
+}
+
 run "generic_needs_a_storage_class" {
   command = plan
   variables { distribution = "generic" }

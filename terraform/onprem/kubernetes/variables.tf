@@ -238,6 +238,17 @@ variable "lb_annotations" {
   default     = {}
 }
 
+variable "lb_snat_cidrs" {
+  description = "Addresses a source-NATing load balancer delivers client traffic from (OVH MKS: the external IP of the cluster's k8s-cluster-<id> gateway). The client policy, and the admin one with rest_ui_public, admit them on their ports. The trade-off: the pods then no longer tell clients apart, loadBalancerSourceRanges at the load balancer is the only client filter, and the address is shared by every load balancer of the cluster. Leave empty where the load balancer keeps the client IP."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.lb_snat_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every lb_snat_cidrs entry must be a CIDR such as 203.0.113.9/32."
+  }
+}
+
 variable "lb_service_type" {
   description = "\"LoadBalancer\" (k3s ServiceLB, MetalLB, kube-vip) or \"NodePort\". Empty: LoadBalancer."
   type        = string
