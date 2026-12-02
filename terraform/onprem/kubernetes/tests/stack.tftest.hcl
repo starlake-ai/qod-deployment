@@ -31,6 +31,21 @@ run "k3s_defaults" {
   }
 
   assert {
+    condition     = yamldecode(helm_release.seaweedfs[0].values[0]).networkPolicy.enabled == true && yamldecode(helm_release.seaweedfs[0].values[0]).networkPolicy.extraIngress[0].ports[0].port == 8333 && yamldecode(helm_release.seaweedfs[0].values[0]).networkPolicy.extraIngress[0].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "qod"
+    error_message = "SeaweedFS admits the QoD namespace on the S3 port"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from[0].namespace_selector[0].match_labels["kubernetes.io/metadata.name"] == "qod" && kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].ports[0].port == "5432"
+    error_message = "the PostgreSQL policy admits the QoD namespace on 5432"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.postgres[0].spec[0].ingress[1].from[0].namespace_selector[0].match_labels["kubernetes.io/metadata.name"] == "cnpg-system" && length(kubernetes_network_policy_v1.postgres[0].spec[0].ingress[1].ports) == 1 && kubernetes_network_policy_v1.postgres[0].spec[0].ingress[1].ports[0].port == "8000"
+    error_message = "the operator namespace reaches port 8000 only"
+  }
+
+  assert {
     condition     = output.data_path == "s3://qod-ducklake/qod" && output.s3_endpoint == "http://qod-seaweedfs-s3.qod-data.svc:8333"
     error_message = "QoD writes to the bundled SeaweedFS bucket"
   }
@@ -54,13 +69,19 @@ run "k3s_defaults" {
 run "k3s_admits_servicelb" {
   command = plan
 
-  variables {
-    flightsql_allowed_cidrs = ["198.51.100.0/24"]
-  }
-
   assert {
     condition     = length(local.svclb_peers) == 1 && local.svclb_peers[0].pod_labels["svccontroller.k3s.cattle.io/svcnamespace"] == "qod"
     error_message = "k3s ServiceLB pods forward client traffic and must be admitted"
+  }
+}
+
+run "k3s_nodeport_has_no_servicelb_peer" {
+  command = plan
+  variables { lb_service_type = "NodePort" }
+
+  assert {
+    condition     = length(local.svclb_peers) == 0
+    error_message = "NodePort Services have no ServiceLB pods"
   }
 }
 
@@ -99,6 +120,11 @@ run "generic_defaults" {
   assert {
     condition     = yamldecode(helm_release.seaweedfs[0].values[0]).volume.replicas == 3 && yamldecode(helm_release.seaweedfs[0].values[0]).global.seaweedfs.enableReplication
     error_message = "generic replicates objects across 3 volume servers"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.seaweedfs[0].values[0]).master.replicas == 3
+    error_message = "generic runs 3 SeaweedFS masters"
   }
 
   assert {
@@ -159,5 +185,11 @@ run "external_services" {
 run "external_postgres_needs_coordinates" {
   command = plan
   variables { postgres_mode = "external" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "external_s3_needs_coordinates" {
+  command = plan
+  variables { object_store_mode = "external" }
   expect_failures = [terraform_data.inputs]
 }

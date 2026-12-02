@@ -113,12 +113,8 @@ resource "kubernetes_network_policy_v1" "postgres" {
       }
     }
 
-    # The operator (status port 8000) and replication between instances
+    # The operator only needs the instance status port
     ingress {
-      ports {
-        port     = "5432"
-        protocol = "TCP"
-      }
       ports {
         port     = "8000"
         protocol = "TCP"
@@ -127,6 +123,18 @@ resource "kubernetes_network_policy_v1" "postgres" {
         namespace_selector {
           match_labels = { "kubernetes.io/metadata.name" = "cnpg-system" }
         }
+      }
+    }
+
+    # Replication and peer status between the cluster's own instances
+    ingress {
+      ports {
+        port     = "5432"
+        protocol = "TCP"
+      }
+      ports {
+        port     = "8000"
+        protocol = "TCP"
       }
       from {
         pod_selector {

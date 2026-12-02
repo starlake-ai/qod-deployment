@@ -43,6 +43,28 @@ run "s3_keys_go_in_pairs" {
   expect_failures = [terraform_data.inputs]
 }
 
+run "static_credentials_with_keys" {
+  command = plan
+  variables { s3_static_credentials = true }
+
+  assert {
+    condition     = length(kubernetes_secret_v1.s3) == 1
+    error_message = "s3_static_credentials with keys creates the S3 Secret"
+  }
+}
+
+run "static_credentials_without_keys_is_rejected" {
+  command = plan
+
+  variables {
+    s3_static_credentials = true
+    s3_access_key         = ""
+    s3_secret_key         = ""
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
 run "otlp_needs_an_endpoint" {
   command = plan
   variables { telemetry_destination = "otlp" }

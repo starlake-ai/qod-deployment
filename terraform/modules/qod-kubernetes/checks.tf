@@ -16,6 +16,10 @@ resource "terraform_data" "inputs" {
       error_message = "Set both s3_access_key and s3_secret_key, or neither (pod identity)."
     }
     precondition {
+      condition     = var.s3_static_credentials == null || nonsensitive(var.s3_static_credentials == (var.s3_access_key != ""))
+      error_message = "s3_static_credentials must match whether s3_access_key is set."
+    }
+    precondition {
       condition     = var.telemetry_destination != "otlp" || var.telemetry_otlp != null
       error_message = "telemetry_destination = \"otlp\" needs telemetry_otlp = { endpoint = \"https://...\" }."
     }

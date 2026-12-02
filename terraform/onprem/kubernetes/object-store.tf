@@ -5,12 +5,12 @@ locals {
     url_style = "path"
     use_ssl   = false
     } : {
-    endpoint  = var.external_s3.endpoint
-    region    = var.external_s3.region
-    url_style = var.external_s3.url_style
-    use_ssl   = var.external_s3.use_ssl
+    endpoint  = try(var.external_s3.endpoint, "")
+    region    = try(var.external_s3.region, "us-east-1")
+    url_style = try(var.external_s3.url_style, "path")
+    use_ssl   = try(var.external_s3.use_ssl, true)
   }
-  bucket        = local.bundled_s3 ? var.bucket_name : var.external_s3.bucket
+  bucket        = local.bundled_s3 ? var.bucket_name : try(var.external_s3.bucket, "")
   data_path     = "s3://${local.bucket}/qod"
   s3_access_key = local.bundled_s3 ? random_password.s3_access_key[0].result : var.external_s3_access_key
   s3_secret_key = local.bundled_s3 ? random_password.s3_secret_key[0].result : var.external_s3_secret_key
@@ -18,7 +18,7 @@ locals {
   # The chart opens 443 to object stores; anything else needs a rule.
   external_s3_port = local.bundled_s3 ? 0 : try(
     tonumber(regex("^[a-z]+://[^/:]+:([0-9]+)", var.external_s3.endpoint)[0]),
-    var.external_s3.use_ssl ? 443 : 80,
+    try(var.external_s3.use_ssl, true) ? 443 : 80,
   )
 
   # concat of two conditionals: a single conditional between these two
