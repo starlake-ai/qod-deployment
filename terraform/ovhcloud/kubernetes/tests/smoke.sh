@@ -22,8 +22,8 @@
 #   TFVARS_EXTRA    optional. A tfvars file layered over the defaults: region,
 #                   plan, availability_zone, s3_region, system_pool, query_pool,
 #                   db_region, vlan_id... It may not set service_name,
-#                   flightsql_allowed_cidrs, object_storage_tier or
-#                   telemetry_ldp*.
+#                   db_deletion_protection, flightsql_allowed_cidrs,
+#                   object_storage_tier or telemetry_ldp*.
 #   LDP_HOST, LDP_TOKEN, LDP_STREAM_ID, LDP_SEARCH_AUTH
 #                   optional, all four or none. Ship the logs to that Logs Data
 #                   Platform stream (host like gra1.logs.ovh.com, the stream's
@@ -74,7 +74,8 @@ if [ -n "${TFVARS_EXTRA:-}" ]; then
   EXTRA="$TFVARS_EXTRA"
   # Every key a stack variable, none of those the script owns.
   smoke_check_tfvars "$EXTRA" terraform/ovhcloud/kubernetes \
-    service_name flightsql_allowed_cidrs object_storage_tier telemetry_ldp telemetry_ldp_token
+    service_name db_deletion_protection flightsql_allowed_cidrs object_storage_tier \
+    telemetry_ldp telemetry_ldp_token
 fi
 
 # Never a file: the project id and the LDP token reach Terraform through the
@@ -128,6 +129,7 @@ inventory() {
       ovh_list "$p/region/$REGION/floatingip" '.[] | "floatingip \(.id) \(.ip)"' &&
       ovh_list "$p/region/$REGION/gateway" '.[] | "gateway \(.id) \(.name)"' &&
       ovh_list "$p/network/private" '.[] | "network \(.id) \(.name)"' &&
+      ovh_list "$p/region/$REGION/network" '.[] | "regionnetwork \(.id) \(.name)"' &&
       ovh_list "$p/volume" '.[] | "volume \(.id) \(.name)"' &&
       ovh_list "$p/database/postgresql" '.[] | "database \(.)"' &&
       ovh_list "$p/user" '.[] | "user \(.id) \(.description)"' &&
@@ -139,6 +141,16 @@ inventory() {
 # it JSON-quoted). tf_var NAME: a string variable.
 tf_eval() { echo "$1" | "${TF[@]}" console "${VARFILES[@]}" | jq -r .; }
 tf_var() { tf_eval "var.$1"; }
+# write_kubeconfig: the cluster's kubeconfig from the state into $KUBECONFIG
+# (mode 600); fails, leaving no file, while the state holds none.
+write_kubeconfig() {
+  local kc
+  kc="$(state_value ovh_cloud_project_kube.this '.kubeconfig // empty')" && [ -n "$kc" ] || { rm -f "$WORK/kubeconfig"; return 1; }
+  (
+    umask 077
+    printf '%s\n' "$kc" >"$WORK/kubeconfig"
+  )
+}
 # state_value ADDRESS JQ: an attribute from the state (sensitive ones included).
 state_value() {
   "${TF[@]}" show -json | jq -r --arg a "$1" \
@@ -166,7 +178,14 @@ teardown() {
     exit "$status"
   fi
   step "teardown"
-  if [ -f "$WORK/kubeconfig" ] && kubectl get namespace "$ECHO_NS" >/dev/null 2>&1; then
+  # An apply that failed after the cluster was created never wrote the
+  # kubeconfig: write it now, so the checks below still reach the cluster.
+  # KUBECONFIG stays $WORK/kubeconfig, never ~/.kube/config.
+  if [ "$APPLIED" = 1 ] && [ ! -s "$WORK/kubeconfig" ] \
+    && "${TF[@]}" state list 2>/dev/null | grep -qx 'ovh_cloud_project_kube\.this'; then
+    write_kubeconfig || echo "WARN: the state holds no kubeconfig; the leftover check is skipped"
+  fi
+  if [ -s "$WORK/kubeconfig" ] && kubectl get namespace "$ECHO_NS" >/dev/null 2>&1; then
     kubectl delete namespace "$ECHO_NS" --timeout="${READY_TIMEOUT}s" >/dev/null 2>&1 \
       || echo "WARN: namespace $ECHO_NS did not go; destroy may then fail on the network"
   fi
@@ -180,7 +199,7 @@ teardown() {
         echo "  retry: TF_VAR_service_name=... ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
         exit 1
       fi
-      if [ -f "$WORK/kubeconfig" ] && ! smoke_wait_no_leftovers; then
+      if [ -s "$WORK/kubeconfig" ] && ! smoke_wait_no_leftovers; then
         stuck="$(tr ' ' '\n' <<<"$LEFT" | sed -n 's#^service/##p')"
         # shellcheck disable=SC2086 # one Service per word
         [ -n "$stuck" ] && explain_stuck_lbs $stuck
@@ -216,7 +235,7 @@ teardown() {
       echo "  logs and state stay in $WORK"
       exit 1
     fi
-    echo "teardown: destroy succeeded; the OVH API lists nothing this run created (clusters, instances, load balancers, floating IPs, gateways, networks, volumes, databases, users, buckets)"
+    echo "teardown: destroy succeeded; the OVH API lists nothing this run created (clusters, instances, load balancers, floating IPs, gateways, networks, regional networks, volumes, databases, users, buckets)"
   fi
   rm -rf "$WORK"
   exit "$status"
@@ -248,10 +267,7 @@ step "apply (network, MKS, PostgreSQL, bucket, QoD: about 30 minutes)"
 APPLIED=1
 APPLY_START="$(date +%s)"
 "${TF[@]}" apply -input=false "$WORK/tfplan" 2>&1 | tee "$WORK/apply.log"
-(
-  umask 077
-  state_value ovh_cloud_project_kube.this '.kubeconfig' >"$WORK/kubeconfig"
-)
+write_kubeconfig || fail "the state holds no kubeconfig for ovh_cloud_project_kube.this"
 kubectl version >/dev/null || fail "the kubeconfig from the state does not reach the cluster"
 
 smoke_managers_ready
@@ -282,14 +298,28 @@ fi
 
 smoke_api_egress endpoints
 
-step "OVH: the catalog is private (database node region, address in the subnet)"
+step "OVH: the catalog is private (address in the subnet, seen from a manager; ip_restrictions)"
 SUBNET="$("${TF[@]}" output -raw nodes_subnet_cidr)"
 PG_HOST="$("${TF[@]}" output -raw postgres_host)"
-PG_IP="$(python3 -I -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "$PG_HOST")"
+# Resolved where QoD resolves it: inside a manager pod.
+PG_IP="$(kubectl -n qod exec deploy/qod-quack-on-demand -- getent hosts "$PG_HOST" | awk 'NR == 1 { print $1 }')" || PG_IP=""
+[ -n "$PG_IP" ] || fail "a manager pod cannot resolve $PG_HOST (getent hosts)"
 DB_NODE_REGION="$(state_value module.postgres.ovh_cloud_project_database.pg '.nodes[0].region')"
-DB_RESTRICTIONS="$(state_value module.postgres.ovh_cloud_project_database.pg '[.ip_restrictions[] | "\(.ip) \(.status)"] | join(", ")')"
-echo "database node region: $DB_NODE_REGION; $PG_HOST -> $PG_IP; ip_restrictions: $DB_RESTRICTIONS"
-in_cidr "$PG_IP" "$SUBNET" || fail "$PG_HOST resolves to $PG_IP, outside the private subnet $SUBNET"
+DB_CLUSTER_ID="$(state_value module.postgres.ovh_cloud_project_database.pg '.id')"
+# Exactly the subnet, applied: OVH reports each restriction's status, and
+# applies a new one a little after the cluster is READY.
+WANT_RESTRICTIONS="$SUBNET READY"
+DB_RESTRICTIONS=""
+for _ in $(seq 1 $((READY_TIMEOUT / 15))); do
+  DB_RESTRICTIONS="$(ovh_get "/cloud/project/$SERVICE_NAME/database/postgresql/$DB_CLUSTER_ID" \
+    | jq -r '[.ipRestrictions[]? | "\(.ip) \(.status)"] | join(", ")')" || DB_RESTRICTIONS=""
+  [ "$DB_RESTRICTIONS" = "$WANT_RESTRICTIONS" ] && break
+  sleep 15
+done
+echo "database node region: $DB_NODE_REGION; $PG_HOST -> $PG_IP (from a manager); ip_restrictions: ${DB_RESTRICTIONS:-none listed}"
+in_cidr "$PG_IP" "$SUBNET" || fail "$PG_HOST resolves to $PG_IP in a manager pod, outside the private subnet $SUBNET"
+[ "$DB_RESTRICTIONS" = "$WANT_RESTRICTIONS" ] \
+  || fail "the database's ip_restrictions are \"${DB_RESTRICTIONS:-none}\", not exactly $SUBNET in READY (state: $(state_value module.postgres.ovh_cloud_project_database.pg '[.ip_restrictions[]? | "\(.ip) \(.status)"] | join(", ")'))"
 
 step "OVH: the address pods see behind an Octavia load balancer (vRack)"
 # A throwaway echo Service, like QoD's client Service: LoadBalancer,
@@ -389,5 +419,35 @@ fi
 smoke_failover
 smoke_pod_security
 smoke_allow_list
+
+step "OVH: the client NodePorts refuse this runner on the nodes' public IPs"
+# lb_snat_cidrs admits the whole subnet. externalTrafficPolicy Local keeps an
+# internet client's own address on a NodePort, so the client policy must
+# still refuse this runner, outside flightsql_allowed_cidrs since the
+# allow-list step: the subnet default opens no NodePort to the internet.
+NODE_PORTS="$(kubectl -n qod get svc qod-client -o jsonpath='{.spec.ports[*].nodePort}')"
+[ -n "$NODE_PORTS" ] || fail "qod-client has no node ports"
+PUBLIC_IPS="$(kubectl get nodes -o jsonpath='{range .items[*].status.addresses[*]}{.address}{"\n"}{end}' | python3 -I -c '
+import ipaddress, sys
+seen = []
+for line in sys.stdin:
+    try:
+        a = ipaddress.ip_address(line.strip())
+    except ValueError:
+        continue
+    if a.version == 4 and a.is_global and str(a) not in seen:
+        seen.append(str(a))
+print(" ".join(seen))')"
+if [ -z "$PUBLIC_IPS" ]; then
+  [ "$PLAN" = free ] && fail "no node lists a public IPv4 address, although Free-plan nodes have one"
+  echo "no node lists a public IP (plan $PLAN): nothing to probe"
+else
+  for ip in $PUBLIC_IPS; do
+    for port in $NODE_PORTS; do
+      tcp_open "$ip" "$port" && fail "node $ip accepts this runner on NodePort $port (outside flightsql_allowed_cidrs)"
+    done
+  done
+  echo "NodePorts $NODE_PORTS refused or dropped on $PUBLIC_IPS"
+fi
 
 step "PASS"
