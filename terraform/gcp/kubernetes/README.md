@@ -178,8 +178,11 @@ bucket. Before choosing it:
   ```
 
 - **The bucket cannot be deleted while it has a cache**, and a deleted cache
-  lingers, disabled, for Google's 1-hour grace period (65.5 minutes in the
-  live run). `terraform destroy` therefore waits 75 minutes between the cache
+  lingers, disabled, for Google's 1-hour grace period, which ran longer
+  when measured live in europe-west1-b: one cache still blocked the bucket's
+  delete 61m52s after it was disabled and freed it by 65m02s; another still
+  blocked it at 65m00s and was gone between 65m34s and 65m50s.
+  `terraform destroy` therefore waits 75 minutes (4500 s) between the cache
   and the bucket. If the bucket delete still fails with "Error trying to
   delete bucket ... without `force_destroy` set to true" on an empty bucket,
   the cache is still there: check with
