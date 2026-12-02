@@ -1,9 +1,9 @@
 # --- Azure --------------------------------------------------------------------
 
 variable "location" {
-  description = "Azure region of every resource (for example francecentral, westeurope)."
+  description = "Azure region of every resource. The default, francecentral, is where AKS was validated live for QoD; any region with AKS, Flexible Server and Azure Monitor workspaces works."
   type        = string
-  default     = "westeurope"
+  default     = "francecentral"
 }
 
 variable "name_prefix" {

@@ -16,7 +16,8 @@
 #   CLIENT_CIDR         required. This machine's public address as /32
 #                       (example 203.0.113.7/32). Becomes operator_cidr (the
 #                       API server allow-list) and flightsql_allowed_cidrs.
-#   LOCATION            optional. Azure region (default westeurope).
+#   LOCATION            optional. Azure region (default francecentral, where AKS
+#                       was validated live for QoD).
 #   NAME_PREFIX         optional. Resource name prefix (default qodsmoke).
 #   TFVARS_EXTRA        optional. A tfvars file layered over the script's
 #                       defaults (sizes, object_storage_tier...). It may not
@@ -34,7 +35,7 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
 READY_TIMEOUT="${READY_TIMEOUT:-1800}"
-LOCATION="${LOCATION:-westeurope}"
+LOCATION="${LOCATION:-francecentral}"
 NAME_PREFIX="${NAME_PREFIX:-qodsmoke}"
 export DUCKDB="${DUCKDB:-duckdb}"
 # az monitor log-analytics comes from an extension on some CLI versions:
@@ -62,15 +63,9 @@ fi
 RG="$NAME_PREFIX-rg"
 [ "$(az group exists --name "$RG")" = false ] || fail "resource group $RG already exists: pick another NAME_PREFIX"
 
-step "preflight: resource providers and quota in $LOCATION"
+step "preflight: resource providers"
 [ "$(az provider show --namespace Microsoft.Monitor --query registrationState -o tsv)" = Registered ] \
   || fail "Microsoft.Monitor is not registered: az provider register --namespace Microsoft.Monitor --wait"
-az vm list-usage --location "$LOCATION" \
-  --query "[?name.value=='cores' || name.value=='standardEDSv4Family'].{name:name.value, used:currentValue, limit:limit}" -o tsv \
-  | while read -r name used limit; do
-      echo "quota $name: $used used of $limit"
-      [ $((limit - used)) -ge 10 ] || fail "$name has $((limit - used)) vCPU free; the defaults need 10 (8 plus an upgrade surge node)"
-    done
 
 # The signed-in principal reads the workspace's Prometheus endpoint.
 if [ "$(az account show --query user.type -o tsv)" = servicePrincipal ]; then
@@ -102,6 +97,55 @@ operator_cidr           = "$CLIENT_CIDR"
 flightsql_allowed_cidrs = ["$1"]
 EOF
 }
+
+# Until the teardown trap below takes over, only $WORK exists.
+trap 'stop_forwards; rm -rf "$WORK"' EXIT
+
+step "copy the stack and its modules into $WORK/tree"
+# No .terraform, state or tfvars; the stack's lock file must be there.
+smoke_copy_tree terraform/azure/kubernetes terraform/azure/modules terraform/modules/qod-kubernetes
+write_vars "$CLIENT_CIDR"
+"${TF[@]}" init -input=false -lockfile=readonly >/dev/null
+
+# The vCPU the configured pools need, per quota family and in total, from
+# the sizes and counts the var files set (TFVARS_EXTRA may change them).
+step "preflight: vCPU quota in $LOCATION for the configured pools"
+tfvar() { echo "var.$1" | "${TF[@]}" console "${VARFILES[@]}" | tr -d '"'; }
+# sku_info SIZE: prints the quota family, then the vCPUs, of a VM size in
+# $LOCATION, one per line (az -o tsv prints a list one item per line).
+sku_info() {
+  az vm list-skus --location "$LOCATION" --resource-type virtualMachines --size "$1" \
+    --query "[?name=='$1'] | [0].[family, capabilities[?name=='vCPUs'] | [0].value]" -o tsv
+}
+# check_quota NAME NEED WHAT: fails unless quota row NAME exists in
+# $LOCATION and has NEED vCPU free.
+check_quota() {
+  local row used limit
+  row="$(az vm list-usage --location "$LOCATION" --query "[?name.value=='$1'] | [0].[currentValue, limit]" -o tsv)"
+  [ -n "$row" ] || fail "az vm list-usage lists no $1 quota in $LOCATION: cannot check the $2 vCPU $3 needs"
+  { read -r used; read -r limit || true; } <<<"$row"
+  echo "quota $1: $used used of $limit, $2 needed ($3)"
+  [ $((limit - used)) -ge "$2" ] || fail "$1 has $((limit - used)) vCPU free; $3 needs $2"
+}
+SYS_SIZE="$(tfvar system_vm_size)"
+SYS_COUNT="$(tfvar system_node_count)"
+Q_SIZE="$(tfvar query_vm_size)"
+Q_COUNT="$(tfvar query_node_count)"
+{ read -r SYS_FAMILY; read -r SYS_VCPU || true; } <<<"$(sku_info "$SYS_SIZE")"
+[ -n "${SYS_VCPU:-}" ] || fail "$SYS_SIZE is not offered in $LOCATION (az vm list-skus)"
+{ read -r Q_FAMILY; read -r Q_VCPU || true; } <<<"$(sku_info "$Q_SIZE")"
+[ -n "${Q_VCPU:-}" ] || fail "$Q_SIZE is not offered in $LOCATION (az vm list-skus)"
+# The system pool counts one surge node (max_surge = 1), as during an upgrade;
+# the query pool upgrades without one.
+SYS_NEED=$((SYS_VCPU * (SYS_COUNT + 1)))
+Q_NEED=$((Q_VCPU * Q_COUNT))
+if [ "$SYS_FAMILY" = "$Q_FAMILY" ]; then
+  check_quota "$SYS_FAMILY" $((SYS_NEED + Q_NEED)) "both pools"
+else
+  check_quota "$SYS_FAMILY" "$SYS_NEED" "the system pool, $SYS_COUNT x $SYS_SIZE plus a surge node"
+  check_quota "$Q_FAMILY" "$Q_NEED" "the query pool, $Q_COUNT x $Q_SIZE"
+fi
+check_quota cores $((SYS_NEED + Q_NEED)) "the regional total"
 
 # Azure resources of the stack left after destroy: its resource groups (the
 # stack's, AKS's node group, the Azure Monitor workspace's managed group).
@@ -163,13 +207,7 @@ trap teardown EXIT
 
 # --- apply ------------------------------------------------------------------------
 
-step "copy the stack and its modules into $WORK/tree"
-# No .terraform, state or tfvars; the stack's lock file must be there.
-smoke_copy_tree terraform/azure/kubernetes terraform/azure/modules terraform/modules/qod-kubernetes
-
 step "apply in $LOCATION (allowed: $CLIENT_CIDR)"
-write_vars "$CLIENT_CIDR"
-"${TF[@]}" init -input=false -lockfile=readonly >/dev/null
 "${TF[@]}" apply -auto-approve -input=false "${VARFILES[@]}" 2>&1 | tee "$WORK/apply.log"
 grep -q 'undeclared variable' "$WORK/apply.log" && fail "a var file sets a variable the stack does not declare"
 eval "$("${TF[@]}" output -raw kubeconfig_command | sed "s#--file kubeconfig#--file $KUBECONFIG#")"
@@ -257,7 +295,7 @@ PF="${PIDS[${#PIDS[@]}-1]}"
 echo "$ADMIN_PASSWORD" | HOME="$WORK" qod login --url "http://127.0.0.1:$REST_PORT" --password-stdin
 for i in $(seq 1 $((READY_TIMEOUT / 10))); do
   alive "$PF"
-  echo "$ADMIN_PASSWORD" | HOME="$WORK" QOD_HOST="$LB" QOD_PORT=31338 qod sql --tenant acme --pool q --superuser "SELECT count(*) AS n FROM t" 2>"$WORK/q.err" | grep -q 1000 && break
+  echo "$ADMIN_PASSWORD" | HOME="$WORK" QOD_HOST="$LB" QOD_PORT=31338 qod sql --tenant acme --pool q --superuser "SELECT count(*) AS n FROM t" 2>"$WORK/q.err" | grep -qw 1000 && break
   [ "$i" = $((READY_TIMEOUT / 10)) ] && { cat "$WORK/q.err"; fail "pool q on the query node never read t"; }
   sleep 10
 done

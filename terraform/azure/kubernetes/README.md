@@ -51,8 +51,9 @@ Identity.
   az provider register --namespace Microsoft.Monitor --wait
   ```
 
-- **Quota.** The defaults need 8 vCPU (10 while the system pool upgrades)
-  of the Standard EDSv4 family. Check before applying:
+- **Quota.** The defaults need 8 vCPU of the Standard EDSv4 family, 10
+  while the system pool upgrades, and about 12 while a pool is rotated (see
+  Sizing). Check before applying:
 
   ```bash
   az vm list-usage --location francecentral \
@@ -79,7 +80,8 @@ export KUBECONFIG=$PWD/kubeconfig
 kubectl -n qod get pods
 ```
 
-Create about 20 minutes: the cluster, then the Flexible Server, then QoD.
+Create about 20 minutes: the cluster and the Flexible Server in parallel,
+then QoD.
 
 Admin UI: `$(terraform output -raw admin_ui_command)`, then
 http://127.0.0.1:20900/ui/ (user `admin`, password from
@@ -95,9 +97,15 @@ module README, "TLS fingerprint").
 | system | 2 x `Standard_E2ds_v4` (2 vCPU, 16 GiB) | AKS add-ons, 2 managers, the collector | 2 or 3 x `Standard_E4ds_v5` or `_v6` |
 | query | 1 x `Standard_E4ds_v4` (4 vCPU, 32 GiB), ephemeral OS disk | query pods | `Standard_E8ds_v6` or `Standard_L8s_v3` and up |
 
-- The defaults fit a 10 vCPU regional quota: 2 x 2 + 4 = 8 vCPU, plus one
-  surge node of 2 vCPU while the system pool upgrades. The query pool
-  upgrades one node at a time, with no surge node.
+- The defaults fit a 10 vCPU regional quota for creation and Kubernetes
+  version upgrades: 2 x 2 + 4 = 8 vCPU, plus one surge node of 2 vCPU while
+  the system pool upgrades. The query pool upgrades one node at a time, with
+  no surge node.
+- Changing a property that recreates a pool's nodes (its VM size, OS disk,
+  `query_kubelet_disk_type`) rotates the pool through a temporary pool
+  (`temporary_name_for_rotation`) of the same node count: about 12 vCPU with
+  the defaults (8 plus 2 x 2 for the system pool, or 8 plus 4 for the query
+  pool), over a 10 vCPU quota. Raise the quota first.
 - **Query nodes and local disks.** The query pool uses an ephemeral OS disk,
   so kubelet, and with it the query pods' spill directory (an emptyDir), sits
   on the VM's local cache or temp disk instead of a remote managed disk. On
@@ -212,8 +220,10 @@ About USD 575 a month, or USD 0.80 an hour: destroy test stacks when done.
 - No storage key, no telemetry key: Workload Identity for QoD and the
   collector, each with its own identity and narrowly scoped roles.
 - PostgreSQL has no public endpoint.
-- Terraform state holds the PostgreSQL password and the TLS key: keep it in
-  an encrypted remote backend for team use.
+- Terraform state holds the PostgreSQL password, the TLS key and the
+  cluster's `kube_config` (a cluster-admin client certificate and key): keep
+  it in an encrypted remote backend for team use. The `kubeconfig` file
+  written by `kubeconfig_command` holds the same credentials; git ignores it.
 
 ## Destroy
 
@@ -229,7 +239,11 @@ Application Insights Smart Detection action group).
 ## Troubleshooting
 
 - `Operation could not be completed as it results in exceeding approved ...
-  Core quota`: see Quota under Prerequisites.
+  Core quota`: see Quota under Prerequisites. Rotating a pool needs about 12
+  vCPU with the defaults (Sizing).
+- The first apply fails creating the cluster with a permission error on the
+  node subnet: the control plane's Network Contributor role had not
+  propagated yet. Run `terraform apply` again.
 - Terraform hangs or times out on `kubernetes_*` or `helm_release`: your
   address is not in `operator_cidr` / `api_server_extra_cidrs`.
 - `MissingSubscriptionRegistration` for `Microsoft.Monitor`: register it
