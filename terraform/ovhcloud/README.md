@@ -241,8 +241,18 @@ reaches QoD as follows:
 
 `terraform validate` and `terraform test` (11 runs against mock providers,
 covering the setup options and the input guards) pass. A real-account
-`terraform apply` against OVHcloud has not been run yet: the volume device
+`terraform apply` of this stack has not been run yet. The volume device
 discovery, the private-mode gateway and config drive, the Docker daemon
-settings, the `avnadmin` password reset and the creation of the `postgres`
-database are only proven by one. Treat this stack as ready for a first real
-apply, not as a validated production deployment.
+settings and the creation of the `postgres` database are only proven by one.
+Treat this stack as ready for a first real apply, not as a validated
+production deployment.
+
+The shared modules it uses are proven live by the MKS stack
+([kubernetes](kubernetes/README.md#tests), 2026-12-02): the subnet on the
+network's OpenStack UUID, the bucket in the upper-case region, and the
+`avnadmin` password reset at creation.
+
+Follow-up, not verified: this stack and the fleet pass their OpenStack region
+(`GRA11`) as the database node's region. The API lists PostgreSQL only per
+datacenter (`GRA`, `SBG`...), and the MKS stack maps its region to the
+datacenter for that reason. These two stacks may need the same mapping.
