@@ -25,6 +25,10 @@ resource "ovh_cloud_project_database_database" "postgres" {
   engine       = "postgresql"
   cluster_id   = module.postgres.cluster_id
   name         = "postgres"
+
+  # After the module's qod database and avnadmin user: the OVH API refuses
+  # (409) a change to a cluster while another one is in progress.
+  depends_on = [module.postgres]
 }
 
 locals {
