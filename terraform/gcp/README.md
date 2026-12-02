@@ -24,12 +24,63 @@ Quack), see [`cloud-run/`](cloud-run/).
 
 ## Architecture
 
+Clients reach the manager VM on 31338 through the VPC firewall, from
+`flightsql_allowed_cidrs` only. The operator uses SSH from `operator_cidr`
+and tunnels 20900, unless `rest_ui_public` opens it. The catalog is in Cloud
+SQL through Private Service Access, and the data in a GCS bucket reached
+with an HMAC key. Labels that name a mode are options: `local` uses the VM's
+disk, and `private` swaps the external IP for Cloud NAT.
+
+```mermaid
+flowchart LR
+  client(["Clients<br/>flightsql_allowed_cidrs"])
+  operator(["Operator<br/>operator_cidr"])
+  subgraph proj["Google Cloud project"]
+    eip["Static external IP<br/>(network_mode = public)"]
+    subgraph vpc["VPC qod-vpc"]
+      fw["Firewall rules<br/>tag qod-manager"]
+      nat["Cloud NAT, internet egress<br/>(network_mode = private)"]
+      subgraph subnet["Subnet 10.42.0.0/24, Private Google Access"]
+        subgraph vm["Manager VM e2-standard-4, no service account"]
+          mgr["quack-on-demand.service<br/>manager + local DuckDB nodes"]
+          lpg[("Local PostgreSQL container<br/>127.0.0.1 (postgres_mode = local)")]
+          ssd["Local NVMe SSD<br/>DuckDB spill (local_ssd_count)"]
+          disk[("Persistent data disk<br/>/srv/qod-data (local modes)")]
+          logs["journald<br/>container logs"]
+        end
+      end
+    end
+    psa["Private Service Access peering"]
+    pg[("Cloud SQL PostgreSQL 16<br/>private IP, TLS required")]
+    gcs[("GCS bucket<br/>DuckLake data, S3 XML API")]
+    sa["Bucket service account<br/>roles/storage.objectAdmin"]
+    hmac["HMAC key"]
+  end
+  client -->|"31338 Flight SQL (TLS)"| eip
+  operator -->|"22 SSH, tunnel to 20900"| eip
+  operator -->|"20900 REST/UI only if rest_ui_public"| eip
+  eip --> fw
+  fw --> mgr
+  mgr -->|"5432 TLS (postgres_mode = managed)"| psa
+  psa --> pg
+  mgr -->|"5432"| lpg
+  lpg --> disk
+  mgr -->|"ducklake_storage = local"| disk
+  mgr -->|"spill"| ssd
+  mgr -->|"S3 XML API (ducklake_storage = s3)"| gcs
+  mgr -->|"image pulls"| nat
+  sa -.->|"objectAdmin"| gcs
+  sa -.-> hmac
+  hmac -.->|"in /etc/quack-on-demand.env"| mgr
+  mgr -.->|"logs"| logs
+```
+
 The default setup (`s3`, `managed`, `public`):
 
 ```
                                Internet
                                   |
-             allowed CIDRs --+-- operator_cidr (SSH only)
+             allowed CIDRs --+-- operator_cidr (SSH; 20900 too with rest_ui_public)
                                  |               |
                                  v               v
 +------------------------------------------------------------+

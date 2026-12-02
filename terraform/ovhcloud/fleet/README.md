@@ -7,6 +7,57 @@ PostgreSQL). Everything runs as Docker containers under systemd on the host
 network. The catalog lives in OVH managed PostgreSQL and the DuckLake data in
 OVH Object Storage; the VMs hold no durable state.
 
+## Architecture
+
+Clients reach the Octavia load balancer on 31338 and 9494, from
+`flightsql_allowed_cidrs` only. SSH to manager 0, and 20900 with
+`rest_ui_public`, admit `operator_cidr` only. Every VM runs a worker that
+heartbeats to the managers through a local HAProxy. The VMs have no public
+IP and leave through the Public Cloud Gateway, S3 traffic included.
+
+```mermaid
+flowchart LR
+  clients(["Clients<br/>flightsql_allowed_cidrs"])
+  operator(["Operator<br/>operator_cidr"])
+  subgraph ovh["OVHcloud Public Cloud project"]
+    fip["Floating IP, Ext-Net<br/>(network_mode = public)"]
+    subgraph vrack["Private network, vRack VLAN 143, 10.43.0.0/24"]
+      lb["Octavia load balancer, VIP .5<br/>TCP listeners, allowed_cidrs"]
+      subgraph mvms["Manager VMs .10, .11 (manager_count)"]
+        mgr["qod-manager<br/>HA, leader via PostgreSQL"]
+        mwk["qod-worker + qod-haproxy"]
+      end
+      subgraph wvms["Other VMs .12 and up (worker_count)"]
+        hap["qod-haproxy<br/>127.0.0.1:20990"]
+        wk["qod-worker<br/>one query node"]
+      end
+      pg[("OVH managed PostgreSQL 16<br/>catalog, no public endpoint")]
+      gw["Public Cloud Gateway<br/>only egress, router of the floating IP"]
+    end
+    s3[("Object Storage bucket<br/>DuckLake data")]
+    s3user["S3 user + static keys<br/>policy: this bucket only"]
+  end
+  disk["DuckDB spill on each VM<br/>local NVMe (i1) or root disk"]
+  journal["journald on each VM<br/>container logs"]
+
+  clients -->|"31338 Flight SQL<br/>9494 Quack TLS"| fip
+  operator -->|"22 SSH to manager 0<br/>20900 if rest_ui_public"| fip
+  fip --> lb
+  lb -->|"31338, 9494, 20900, 22"| mgr
+  wk -->|"heartbeat"| hap
+  hap -->|"20900 REST, every manager"| mgr
+  mwk -->|"heartbeat"| mgr
+  mgr -->|"21900 node assignments"| wk
+  mgr -->|"catalog, TLS"| pg
+  wk -->|"catalog, TLS"| pg
+  wk -->|"S3 HTTPS"| gw
+  mgr --> gw
+  gw --> s3
+  wk --> disk
+  s3user -.->|"keys in manager env,<br/>sent in node assignments"| mgr
+  wk -.->|"logs"| journal
+```
+
 ## Topology
 
 ```

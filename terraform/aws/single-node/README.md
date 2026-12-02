@@ -14,6 +14,56 @@ Every container (manager, one-shot TPC loaders, local PostgreSQL) uses the
 host network, so ports, `127.0.0.1` and paths mean the same thing on the host
 and inside the containers. Nothing is built on the box.
 
+## Architecture
+
+Clients reach the manager on 31338 from `flightsql_allowed_cidrs` only. The
+operator uses SSH from `operator_cidr` and tunnels 20900, unless
+`rest_ui_public` opens it. The manager runs its quack nodes as child
+processes, with the catalog in RDS or a local container and the data in S3
+or on the EBS volume. In private mode the instance has no public IP and
+leaves through the NAT gateway.
+
+```mermaid
+flowchart LR
+  client(["Clients"])
+  operator(["Operator"])
+  vpn(["VPN or peered hosts<br/>network_mode = private"])
+  subgraph vpc["VPC 10.42.0.0/16"]
+    igw["Internet gateway"]
+    eip["Elastic IP<br/>network_mode = public"]
+    nat["NAT gateway<br/>network_mode = private"]
+    s3ep["S3 gateway endpoint"]
+    subgraph sn["Public subnet, or private subnet when network_mode = private"]
+      subgraph ec2["EC2 t3.large, Ubuntu 22.04"]
+        mgr["qod-manager container<br/>systemd, host network"]
+        qn["Quack nodes<br/>child processes"]
+        lpg[("PostgreSQL container<br/>127.0.0.1, postgres_mode = local")]
+        logs["journald<br/>container logs"]
+      end
+      ebs[("EBS gp3 data volume<br/>/srv/qod-data, local modes")]
+      rds[("RDS PostgreSQL 16<br/>postgres_mode = managed")]
+    end
+  end
+  s3[("S3 bucket, DuckLake data<br/>ducklake_storage = s3")]
+  key["IAM user access key<br/>scoped to the bucket"]
+
+  client -->|"31338 Flight SQL<br/>flightsql_allowed_cidrs"| eip
+  operator -->|"22 SSH, operator_cidr<br/>20900 tunnel, or rest_ui_public"| eip
+  vpn -->|"22, 20900, 31338<br/>vpc_cidr + private_access_cidrs"| mgr
+  eip --> mgr
+  mgr --> qn
+  mgr -->|"5432 catalog"| rds
+  mgr -->|"catalog"| lpg
+  lpg --> ebs
+  qn -->|"parquet, ducklake_storage = local"| ebs
+  qn -->|"S3 API"| s3ep
+  s3ep --> s3
+  key -.->|"static key in env file"| qn
+  mgr -.->|"logs"| logs
+  mgr -->|"egress, private mode"| nat
+  nat --> igw
+```
+
 ## What gets created
 
 | Module | Resources |
@@ -21,7 +71,7 @@ and inside the containers. Nothing is built on the box.
 | `network` | VPC `10.42.0.0/16`, 2 public subnets (2 AZs: RDS needs ≥2), internet gateway, route table, S3 gateway endpoint. `private`: plus 2 private subnets and a NAT gateway |
 | `security` | EC2 SG + RDS SG (5432 from the EC2 SG only). `public`: 22 from `operator_cidr`, 31338 from `flightsql_allowed_cidrs` (none by default), 20900 from `operator_cidr` only with `rest_ui_public = true`. `private`: all three from the VPC CIDR plus `private_access_cidrs` |
 | `rds` | `managed` only: RDS PostgreSQL 16 (`db.t3.medium`), database `qod`, private, generated master password |
-| `s3` | `s3` only: DuckLake bucket (public access blocked, encrypted) + scoped IAM user + access key |
+| `s3` | `s3` only: DuckLake bucket (public access blocked, encrypted) + scoped IAM user + access key. With `s3_access_logging = true` (off by default): a second bucket that receives the DuckLake bucket's server access logs under `access/` |
 | `data-volume` | either local mode: encrypted gp3 EBS volume (`data_volume_size_gb`, default 100), separate from the instance so it survives replacement |
 | `instance` | EC2 (`t3.large`, Ubuntu 22.04) + cloud-init bootstrap; `public`: Elastic IP |
 
@@ -209,6 +259,7 @@ terraform output -json | jq -r '.rest_ui_url.value'
 | `ducklake_storage` | `s3` or `local` |
 | `ducklake_bucket` | S3 bucket (null when `local`) |
 | `data_volume_id` | EBS data volume (null when neither local mode is used) |
+| `s3_logs_bucket` | S3 server access log bucket; empty unless `ducklake_storage = "s3"` and `s3_access_logging = true` |
 | `admin_password` | sensitive: the tfvars value, echoed for scripts |
 
 ## Endpoints — which address do clients point at?

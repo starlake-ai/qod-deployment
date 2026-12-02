@@ -90,7 +90,7 @@ variable "ssh_public_key" {
 # --- Managed PostgreSQL ------------------------------------------------------
 
 variable "db_sku" {
-  description = "Flexible Server SKU. Default B_Standard_B2s (2 vCores, 4 GB) allows about 429 connections, enough for the managers' pools plus every fleet node's catalog connections; move to a General Purpose SKU (GP_Standard_D2ds_v5) for sustained load."
+  description = "Flexible Server SKU. Default B_Standard_B2s (2 vCores, 4 GB) allows 429 connections, 414 of them for users (Azure reserves 15), enough for the managers' pools plus every fleet node's catalog connections; move to a General Purpose SKU (GP_Standard_D2ds_v5) for sustained load."
   type        = string
   default     = "B_Standard_B2s"
 }

@@ -8,6 +8,72 @@ bucket) for the DuckLake files, and CloudWatch for metrics and logs. QoD and
 the collector reach S3 and CloudWatch through EKS Pod Identity: no access key
 exists anywhere.
 
+## Architecture
+
+Clients reach the managers through the `qod-client` NLB on 31338 and 9494,
+from `flightsql_allowed_cidrs` only. The operator uses the EKS API from
+`operator_cidr` and port-forwards 20900, unless `rest_ui_public` adds a
+second NLB. Query pods run on the tainted NVMe nodes and read S3, or S3
+Express One Zone with `high_performance`, through Pod Identity. The
+collector ships metrics and logs to CloudWatch with its own Pod Identity
+role.
+
+```mermaid
+flowchart LR
+  client(["Clients"])
+  operator(["Operator"])
+  subgraph vpc["VPC 10.42.0.0/16"]
+    subgraph pub["Public subnets, 2 AZs"]
+      nlb["NLB qod-client<br/>when flightsql_allowed_cidrs is set"]
+      nlbadmin["NLB qod-admin-ui<br/>rest_ui_public only"]
+      nat["NAT gateway"]
+    end
+    s3ep["S3 gateway endpoint"]
+    s3xep["S3 Express gateway endpoint<br/>high_performance only"]
+    subgraph priv["Private subnets, 2 AZs"]
+      subgraph eks["EKS 1.35"]
+        api["EKS API endpoint<br/>public for operator_cidr only"]
+        subgraph sys["System node group, 2 x m6i.xlarge"]
+          mgr["QoD managers x2, HA"]
+        end
+        subgraph qng["Query node group, 2 x r5d.2xlarge<br/>tainted, instance-store NVMe RAID0"]
+          qp["Query pods<br/>spill on NVMe"]
+        end
+        col["OTel Collector<br/>DaemonSet, every node"]
+        pia["Pod Identity agent<br/>every node"]
+      end
+      rds[("RDS PostgreSQL 16")]
+    end
+  end
+  s3[("S3 bucket<br/>object_storage_tier = standard")]
+  s3x[("S3 Express One Zone<br/>directory bucket, one AZ")]
+  iamqod["IAM role qod-s3"]
+  iamcol["IAM role qod-collector"]
+  cw["CloudWatch Logs + EMF metrics<br/>/qod/name_prefix"]
+
+  client -->|"31338 Flight SQL, 9494 Quack TLS<br/>flightsql_allowed_cidrs"| nlb
+  nlb --> mgr
+  operator -->|"443 kubectl, port-forward 20900<br/>operator_cidr"| api
+  operator -->|"20900<br/>operator_cidr"| nlbadmin
+  nlbadmin --> mgr
+  api --> mgr
+  mgr -->|"8080"| qp
+  mgr -->|"5432"| rds
+  qp -->|"5432"| rds
+  qp -->|"S3 API"| s3ep
+  s3ep --> s3
+  qp -->|"zonal endpoint"| s3xep
+  s3xep --> s3x
+  iamqod -.->|"Pod Identity"| pia
+  iamcol -.->|"Pod Identity"| pia
+  pia -.->|"credentials"| qp
+  pia -.->|"credentials"| col
+  mgr -.->|"metrics, logs"| col
+  qp -.->|"logs"| col
+  col -.->|"telemetry_destination = cloudwatch"| cw
+  eks -->|"egress"| nat
+```
+
 ```
    clients (flightsql_allowed_cidrs)                 you (operator_cidr)
           | 31338 Flight SQL, 9494 quack:  (NLB)       | EKS API, kubectl
@@ -92,12 +158,12 @@ new values.
 | `cluster_admin_arns` | `[]` | More cluster admins, besides the identity running Terraform |
 | `tls_mode` | `self-signed` | `provided` with `tls_cert_pem` / `tls_key_pem` |
 
-Outputs: `kubeconfig_command`, `lb_address` (an NLB hostname, null until
-`flightsql_allowed_cidrs` is set), `admin_ui_command`,
+Outputs: `cluster_name`, `kubeconfig_command`, `namespace`, `lb_address` (an
+NLB hostname, null until `flightsql_allowed_cidrs` is set), `admin_ui_command`,
 `admin_password_command`, `tls_cert_pem`, `telemetry_console_url` (CloudWatch
-console), `grafana_command` (with `in_cluster`), `query_pool_placement`,
-`postgres_host`, `postgres_password_command`, `bucket`, `s3_endpoint`,
-`data_path`. Secrets are never outputs: the commands read them from the
+console), `grafana_command` and `grafana_password_command` (with
+`in_cluster`), `query_pool_placement`, `postgres_host`,
+`postgres_password_command`, `bucket`, `s3_endpoint`, `data_path`, `vpc_id`. Secrets are never outputs: the commands read them from the
 cluster.
 
 ## Costs
@@ -119,9 +185,10 @@ ingestion per GB and every metric and dimension set as a custom metric. The
 module bounds them with `metric_declarations` on its two EMF exporters
 (QoD's series per manager, tenant and pool; the QoD pods' CPU and memory) and
 drops unselected series in the collector, so they are not ingested as log
-events either: see the module README, "Telemetry" (that section lands with
-the module's cloud hooks, PR 2). Widening the bound is a change to the module. Query nodes are the bulk of
-the bill: size `query_node_count` to your pools.
+events either: see the
+[module README, "Telemetry"](../../modules/qod-kubernetes/README.md#telemetry).
+Widening the bound is a change to the module. Query nodes are the bulk of the
+bill: size `query_node_count` to your pools.
 
 ## First use
 
