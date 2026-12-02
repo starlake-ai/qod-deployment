@@ -11,7 +11,13 @@ crash.log
 *.pem
 *.key
 
+# Kubeconfigs (kubeconfig_command writes ./kubeconfig: a cluster-admin
+# client certificate and key)
+kubeconfig
+*.kubeconfig
+
 # The repo root .gitignore ignores lock files globally; re-include only the
 # stack's own, so provider versions are pinned for everyone.
 !/single-node/.terraform.lock.hcl
 !/fleet/.terraform.lock.hcl
+!/kubernetes/.terraform.lock.hcl

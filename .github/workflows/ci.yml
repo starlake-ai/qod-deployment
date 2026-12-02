@@ -39,6 +39,7 @@ jobs:
           - terraform/gcp/kubernetes
           - terraform/azure/single-node
           - terraform/azure/fleet
+          - terraform/azure/kubernetes
           - terraform/ovhcloud/single-node
           - terraform/ovhcloud/fleet
           - terraform/modules/qod-kubernetes

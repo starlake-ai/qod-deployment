@@ -1,0 +1,49 @@
+# --- Required -------------------------------------------------------------------
+
+# Your range. The AKS API server accepts it (Terraform and kubectl run from it).
+operator_cidr = "203.0.113.4/32"
+
+# Who may reach Flight SQL (31338) and DuckDB quack: (9494). Empty = nobody.
+flightsql_allowed_cidrs = ["198.51.100.0/24"]
+
+# --- Azure ----------------------------------------------------------------------
+
+location = "francecentral"
+# name_prefix            = "qodaks"          # resource group <prefix>-rg
+# vnet_cidr              = "10.42.0.0/16"
+# api_server_extra_cidrs = ["198.51.100.7/32"]   # a CI runner, a bastion
+
+# --- Cluster (defaults fit a 10 vCPU regional quota) ----------------------------
+
+# kubernetes_version      = null                 # the region's default
+# aks_sku_tier            = "Free"               # "Standard" for the API server SLA
+# system_vm_size          = "Standard_E2ds_v4"
+# system_node_count       = 2
+# query_vm_size           = "Standard_E4ds_v4"   # production: Standard_E8ds_v6, Standard_L8s_v3
+# query_node_count        = 1
+# query_os_disk_size_gb   = 100                  # must fit the VM's cache or temp disk
+# query_kubelet_disk_type = "OS"                 # or "Temporary"
+
+# --- Catalog and data -----------------------------------------------------------
+
+# db_sku                   = "B_Standard_B2s"    # GP_Standard_D2ds_v5 for sustained load
+# db_storage_mb            = 32768
+# db_version               = "16"
+# object_storage_tier      = "standard"          # "high_performance": Premium block blob
+# storage_replication_type = "LRS"               # or "ZRS"
+
+# --- QoD ------------------------------------------------------------------------
+
+# admin_password       = "change-me-to-a-real-passphrase"   # empty: generated
+# manager_replicas     = 2
+# qod_version          = "0.16.1"
+# query_default_cpu    = "1"
+# query_default_memory = "4Gi"
+# rest_ui_public       = false
+# tls_mode             = "self-signed"
+
+# --- Telemetry ------------------------------------------------------------------
+
+# telemetry_destination = "azure_monitor"   # "in_cluster", "otlp", "remote_write" or "none"
+# log_retention_days    = 30
+# monitoring_reader_ids = ["00000000-0000-0000-0000-000000000000"]   # Entra object ids
