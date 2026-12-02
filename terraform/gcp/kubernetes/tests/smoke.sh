@@ -334,7 +334,8 @@ echo "pool gke: $QPOD on query node $QNODE, reads t from GCS"
 
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 # cache_entries POOL: rows of DuckDB's external file cache on that pool's node.
-cache_entries() { gqsql "$1" "SELECT 'entries=' || count(*) FROM duckdb_external_file_cache()" | grep -o 'entries=[0-9]*' | cut -d= -f2; }
+# The column header holds "entries=" too: only a match with digits counts.
+cache_entries() { gqsql "$1" "SELECT 'entries=' || count(*) AS e FROM duckdb_external_file_cache()" | grep -o 'entries=[0-9][0-9]*' | cut -d= -f2 | tail -1; }
 if [ "$WARM_CACHE_CHECK" = 1 ] || [ "$TIER" = high_performance ]; then
   gqsql gke "CREATE TABLE w AS SELECT range AS id, md5(range::VARCHAR) AS s FROM range(3000000)" >/dev/null
 fi
