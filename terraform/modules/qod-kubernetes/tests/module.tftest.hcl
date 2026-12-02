@@ -121,6 +121,11 @@ run "release_defaults" {
   }
 
   assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.from == 8080 && yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.to == 8080
+    error_message = "managers reach query pods on 8080, the port the Kubernetes backend gives them"
+  }
+
+  assert {
     condition     = length(yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom) == 1
     error_message = "without telemetry, the chart's ingress admits only pods labelled as QoD clients (never an empty list, which means everyone)"
   }

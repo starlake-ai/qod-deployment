@@ -87,6 +87,10 @@ locals {
       ingressFrom = local.in_cluster_peers
       postgres    = { port = var.postgres.port }
       extraEgress = local.extra_egress_raw
+      # The chart opens 21900-22500 between managers and query pods, but its
+      # Kubernetes backend starts query pods on 8080 (QOD_K8S_QUACK_PORT
+      # default), so the manager could never reach them.
+      nodePortRange = { from = local.query_pod_port, to = local.query_pod_port }
     }
 
     metrics = { sink = "prometheus" }

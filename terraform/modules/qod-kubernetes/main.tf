@@ -9,6 +9,8 @@ locals {
   }
   # QoD labels every query pod it spawns with this (QOD_K8S_POD_LABEL default).
   query_pod_labels = { "managed-by" = "quack-on-demand" }
+  # Port QoD's Kubernetes backend gives every query pod (QOD_K8S_QUACK_PORT default).
+  query_pod_port = 8080
   # In-cluster clients (a notebook, a BI pod) carry this label to reach the managers.
   client_label = "qod.starlake.ai/client"
 
