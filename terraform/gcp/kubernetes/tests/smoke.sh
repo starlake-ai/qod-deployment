@@ -271,12 +271,17 @@ echo "collector: $PRINCIPAL"
 step "QoD metrics in Cloud Monitoring, QoD logs in Cloud Logging"
 # Role bindings and the first export take a few minutes: poll for 10.
 metrics=0 logs=0
+# The stack's own metrics_query output: Managed Service for Prometheus refuses
+# a selector without an exact metric name ({job=...} alone is bad_data).
+METRICS_QUERY="$("${TF[@]}" output -raw metrics_query)"
+echo "PromQL: count($METRICS_QUERY)"
 for i in $(seq 1 40); do
   if [ "$metrics" = 0 ]; then
-    curl -fsS --max-time 20 -G -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+    curl -sS --max-time 20 -G -H "Authorization: Bearer $(gcloud auth print-access-token)" \
       "https://monitoring.googleapis.com/v1/projects/$PROJECT/location/global/prometheus/api/v1/query" \
-      --data-urlencode "query=count({job=\"quack-on-demand\",cluster=\"$CLUSTER\"})" 2>/dev/null \
-      | perl -MJSON::PP -e 'exit(@{ decode_json(join "", <STDIN>)->{data}{result} // [] } ? 0 : 1)' && metrics=1 || true
+      --data-urlencode "query=count($METRICS_QUERY)" >"$WORK/metrics.json" 2>&1 || true
+    perl -MJSON::PP -e 'my $j = eval { decode_json(join "", <STDIN>) } // {}; exit(@{ $j->{data}{result} // [] } ? 0 : 1)' \
+      <"$WORK/metrics.json" && metrics=1 || true
   fi
   if [ "$logs" = 0 ]; then
     # The collector's log only: GKE's SYSTEM_COMPONENTS logging also ships
@@ -287,7 +292,7 @@ for i in $(seq 1 40); do
   [ "$metrics$logs" = 11 ] && break
   sleep 15
 done
-[ "$metrics" = 1 ] || fail "no quack-on-demand series of $CLUSTER in Managed Service for Prometheus"
+[ "$metrics" = 1 ] || { head -c 500 "$WORK/metrics.json"; echo; fail "no quack-on-demand series of $CLUSTER in Managed Service for Prometheus"; }
 [ "$logs" = 1 ] || fail "no log of the collector (logs/qod, k8s_container) for $CLUSTER/qod in Cloud Logging"
 echo "metrics and logs found after about $(( (i - 1) * 15 )) s"
 

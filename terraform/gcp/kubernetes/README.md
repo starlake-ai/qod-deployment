@@ -187,7 +187,11 @@ bucket. Before choosing it:
 With `google_cloud`:
 
 - **Metrics:** Cloud Monitoring, Metrics Explorer, PromQL, starting from the
-  selector `terraform output -raw metrics_query` prints.
+  query `terraform output -raw metrics_query` prints. Managed Service for
+  Prometheus refuses a selector without an exact metric name (`{job="quack-on-demand"}`
+  alone fails with "series selector must specify an exact metric name"):
+  replace `process_uptime_seconds` by the series you want, for example
+  `pool_nodes`, `node_in_flight` or `flightsql_sessions_active`.
 - **Logs:** `eval "$(terraform output -raw logs_command)"`, or Logs Explorer
   with `logName="projects/<project>/logs/qod" AND resource.labels.namespace_name="qod"`.
   The collector writes to the log `qod`; GKE's own events for the namespace
