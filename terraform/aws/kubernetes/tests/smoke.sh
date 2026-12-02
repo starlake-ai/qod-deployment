@@ -109,25 +109,38 @@ apply_allowed() {
 # deleted VPC proves no load balancer, ENI or NAT gateway of the run remains
 # in it. Empty output: nothing left.
 aws_leftovers() {
-  local out=""
+  local out="" vpcs v
   aws "${AWSP[@]}" eks describe-cluster --name "$NAME" >/dev/null 2>&1 && out+=" eks-cluster/$NAME"
-  if [ -n "${VPC_ID:-}" ] && aws "${AWSP[@]}" ec2 describe-vpcs --vpc-ids "$VPC_ID" >/dev/null 2>&1; then out+=" vpc/$VPC_ID"; fi
+  # By the smoke_run tag (default_tags), so a VPC is found even when the apply
+  # failed before VPC_ID was read.
+  vpcs="$(aws "${AWSP[@]}" ec2 describe-vpcs --filters "Name=tag:smoke_run,Values=$NAME" --query 'Vpcs[].VpcId' --output text)"
+  if [ -n "${VPC_ID:-}" ] && aws "${AWSP[@]}" ec2 describe-vpcs --vpc-ids "$VPC_ID" >/dev/null 2>&1; then vpcs+=" $VPC_ID"; fi
+  for v in $(tr -s '[:space:]' '\n' <<<"$vpcs" | sort -u); do out+=" vpc/$v"; done
   aws "${AWSP[@]}" rds describe-db-instances --db-instance-identifier "$NAME-pg" >/dev/null 2>&1 && out+=" rds/$NAME-pg"
   if [ -n "${BUCKET:-}" ] && aws "${AWSP[@]}" s3api head-bucket --bucket "$BUCKET" >/dev/null 2>&1; then out+=" bucket/$BUCKET"; fi
   out+="$(aws "${AWSP[@]}" logs describe-log-groups --log-group-name-prefix "/qod/$NAME" --query 'logGroups[].logGroupName' --output text | sed 's#^\(.\)# log-group/\1#;s#\t# log-group/#g')"
   out+="$(aws "${AWSP[@]}" iam list-roles --query "Roles[?starts_with(RoleName, '$NAME-')].RoleName" --output text | sed 's#^\(.\)# iam-role/\1#;s#\t# iam-role/#g')"
   out+="$(aws "${AWSP[@]}" ec2 describe-launch-templates --filters "Name=launch-template-name,Values=$NAME-*" --query 'LaunchTemplates[].LaunchTemplateName' --output text | sed 's#^\(.\)# launch-template/\1#;s#\t# launch-template/#g')"
-  out+="$(aws "${AWSP[@]}" ec2 describe-volumes --filters "Name=tag-key,Values=kubernetes.io/cluster/$NAME" --query 'Volumes[].VolumeId' --output text | sed 's#^\(.\)# volume/\1#;s#\t# volume/#g')"
+  # EBS CSI volumes carry ebs.csi.aws.com/cluster=true and CSIVolumeName (the
+  # PV name), not the cluster's name: look them up by the PVs the run saw.
+  if [ -n "${PV_NAMES// /}" ]; then
+    out+="$(aws "${AWSP[@]}" ec2 describe-volumes --filters "Name=tag-key,Values=ebs.csi.aws.com/cluster" "Name=tag:CSIVolumeName,Values=$(tr -s ' ' '\n' <<<"$PV_NAMES" | sed '/^$/d' | sort -u | paste -sd, -)" \
+      --query 'Volumes[].VolumeId' --output text | sed 's#^\(.\)# volume/\1#;s#\t# volume/#g')"
+  fi
   out+="$(aws "${AWSP[@]}" ec2 describe-addresses --filters "Name=tag:smoke_run,Values=$NAME" --query 'Addresses[].AllocationId' --output text | sed 's#^\(.\)# eip/\1#;s#\t# eip/#g')"
   echo "$out"
 }
 
 teardown() {
-  local status=$? left="" i stuck
+  local status=$? left="" i stuck qod_state
   set +e
   stop_forwards
-  kubectl delete pod -n default "qod-smoke-raid" --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl delete pod -n default qod-smoke-raid qod-smoke-ebs --ignore-not-found --wait=false >/dev/null 2>&1
+  kubectl delete pvc -n default qod-smoke-ebs --ignore-not-found --wait=false >/dev/null 2>&1
+  # Every PV of this cluster is the run's: remember them for the volume proof.
+  PV_NAMES+=" $(kubectl get pv -o jsonpath='{.items[*].metadata.name}' 2>/dev/null)"
   if [ "${KEEP:-0}" = 1 ]; then
+    [ "$status" = 0 ] && [ "$PASSED" = 1 ] && echo "checks passed; KEEP=1, so no teardown and no proof"
     echo "KEEP=1: the stack $NAME stays in $ACCOUNT/$REGION, its state in $WORK"
     echo "  clean up: ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
     exit "$status"
@@ -136,7 +149,9 @@ teardown() {
     # 1. QoD alone, while the cluster still runs: its LoadBalancer Services
     #    take the NLBs (and their security group rules) with them.
     step "teardown: destroy module.qod, then wait for its load balancers and volumes"
-    if "${TF[@]}" state list 2>/dev/null | grep -q '^module\.qod\.'; then
+    # Captured first: grep -q closing the pipe early would fail it under pipefail.
+    qod_state="$("${TF[@]}" state list 2>/dev/null)"
+    if grep -q '^module\.qod\.' <<<"$qod_state"; then
       if ! "${TF[@]}" destroy -auto-approve -input=false -target=module.qod "${VARFILES[@]}" >"$WORK/destroy-qod.log" 2>&1; then
         tail -40 "$WORK/destroy-qod.log"
         echo "FAIL: destroying module.qod failed; its state stays in $WORK"
@@ -170,8 +185,12 @@ teardown() {
   if [ -n "$left" ]; then echo "FAIL: left after destroy:$left"; exit 1; fi
   rm -rf "$WORK"
   echo "teardown: destroy succeeded; no cluster, VPC, RDS, bucket, log group, IAM role, launch template, volume or EIP of $NAME left"
+  # PASS only once every check passed and the teardown is proven.
+  [ "$status" = 0 ] && [ "$PASSED" = 1 ] && step "PASS"
   exit "$status"
 }
+PASSED=0
+PV_NAMES=""
 trap teardown EXIT
 
 # --- apply ------------------------------------------------------------------------
@@ -243,7 +262,7 @@ with_timeout 300 bash -c 'until [ -n "$(kubectl -n default get pod qod-smoke-rai
 RAID="$(kubectl -n default logs qod-smoke-raid)"
 kubectl -n default delete pod qod-smoke-raid --wait=false >/dev/null
 echo "$RAID"
-echo "$RAID" | head -1 | grep -q '^/dev/md' || fail "/var/lib/kubelet on $QNODE is not on the md RAID: $RAID"
+case "$(head -1 <<<"$RAID")" in /dev/md*) ;; *) fail "/var/lib/kubelet on $QNODE is not on the md RAID: $RAID" ;; esac
 
 if [ "$TIER" = high_performance ]; then
   step "query nodes in the directory bucket's AZ"
@@ -269,7 +288,9 @@ echo "query pods: $QPODS"
 step "a DuckLake write lands in the bucket (keyless S3, through Pod Identity)"
 # Two million rows: far over any inlining limit, so DuckLake writes parquet.
 smoke_sql "CREATE TABLE big AS SELECT range AS id FROM range(2000000)"
-smoke_sql "SELECT count(*) AS n FROM big" | grep -q 2000000 || fail "big does not hold 2000000 rows"
+# Captured first: grep -q closing the pipe early would fail it under pipefail.
+BIG="$(smoke_sql "SELECT count(*) AS n FROM big")"
+grep -q 2000000 <<<"$BIG" || fail "big does not hold 2000000 rows: $BIG"
 N_OBJ="$(aws "${AWSP[@]}" s3api list-objects-v2 --bucket "$BUCKET" --prefix qod/ --query 'length(Contents)' --output text)"
 [ "${N_OBJ:-0}" != None ] && [ "${N_OBJ:-0}" -ge 1 ] || fail "no object under s3://$BUCKET/qod/"
 echo "objects under s3://$BUCKET/qod/: $N_OBJ"
@@ -293,4 +314,4 @@ smoke_failover                # lose a manager: queries still succeed
 smoke_pod_security            # would the namespace pass restricted? (report only)
 smoke_allow_list              # apply_allowed 192.0.2.0/24: the NLB refuses us
 
-step "PASS"
+PASSED=1                      # PASS is printed by the teardown, after its proof
