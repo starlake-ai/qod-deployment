@@ -153,9 +153,11 @@ write_kubeconfig() {
   )
 }
 # state_value ADDRESS JQ: an attribute from the state (sensitive ones included).
+# It walks the modules only: resource values can hold a "resources" key of
+# their own (null in QoD's Helm releases), which a recursive search trips on.
 state_value() {
   "${TF[@]}" show -json | jq -r --arg a "$1" \
-    "[.values.root_module | .. | objects | select(has(\"resources\")) | .resources[] | select(.address == \$a)][0].values | $2"
+    "[.values.root_module | recurse(.child_modules[]?) | .resources[]? | select(.address == \$a)][0].values | $2"
 }
 in_cidr() {
   python3 -I -c 'import ipaddress, sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]) in ipaddress.ip_network(sys.argv[2]) else 1)' "$1" "$2"
