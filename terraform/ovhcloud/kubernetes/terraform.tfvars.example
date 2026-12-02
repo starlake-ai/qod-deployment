@@ -1,0 +1,52 @@
+# Copy to terraform.tfvars (gitignored). The project id is best kept out of
+# files: export TF_VAR_service_name=<32-character project id>.
+
+# --- Exposure ---------------------------------------------------------------------
+
+# Who may reach Flight SQL (31338) and DuckDB Quack (9494). Empty = nobody.
+flightsql_allowed_cidrs = ["198.51.100.0/24"]
+
+# rest_ui_public = false
+# operator_cidr  = "203.0.113.4/32"
+# lb_snat_cidrs  = null    # null: the nodes subnet (Octavia delivers from there)
+# tls_mode       = "self-signed"
+
+# --- Cluster ----------------------------------------------------------------------
+
+# region             = "GRA9"
+# plan               = "free"      # "standard" in RBX-A, EU-WEST-PAR, EU-SOUTH-MIL, AP-SOUTH-MUM-1
+# availability_zone  = ""          # eu-west-par-a in a 3-AZ region
+# kubernetes_version = ""          # empty: the latest
+# network_cidr       = "192.168.144.0/24"
+# vlan_id            = 144
+# gateway_model      = "s"
+# system_pool        = { flavor = "c3-8", nodes = 1 }    # nodes = 2 once the RAM quota allows
+# query_pool         = { flavor = "c3-32", nodes = 1 }   # never -flex: 50 GB root disk
+
+# --- Catalog ----------------------------------------------------------------------
+
+# db_flavor              = "db1-15"
+# db_version             = "16"
+# db_region              = ""      # "GRA" if the API refuses GRA9 for the database
+# db_deletion_protection = true    # set false before terraform destroy
+
+# --- Object storage ---------------------------------------------------------------
+
+# s3_region           = "gra"
+# object_storage_tier = "standard"   # "high_performance": the perf endpoint, 1-AZ regions
+
+# --- QoD --------------------------------------------------------------------------
+
+# admin_password       = "change-me-to-a-real-passphrase"   # empty: generated
+# manager_replicas     = 2
+# qod_version          = "0.16.1"
+# query_default_cpu    = "2"
+# query_default_memory = "8Gi"
+
+# --- Telemetry --------------------------------------------------------------------
+
+# telemetry_destination = "ovh"    # Prometheus and Grafana here; logs to LDP or Loki
+# telemetry_ldp         = { host = "gra1.logs.ovh.com" }   # and TF_VAR_telemetry_ldp_token
+# storage_class         = "csi-cinder-high-speed"
+# metrics_retention     = "15d"
+# logs_retention        = "7d"

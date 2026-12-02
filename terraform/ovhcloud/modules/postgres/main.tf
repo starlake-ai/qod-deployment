@@ -1,7 +1,8 @@
 terraform {
   required_providers {
     ovh = {
-      source = "ovh/ovh"
+      source  = "ovh/ovh"
+      version = "~> 2.0"
     }
   }
 }
@@ -24,6 +25,17 @@ resource "ovh_cloud_project_database" "pg" {
     region     = var.region
     network_id = var.network_openstack_id
     subnet_id  = var.subnet_id
+  }
+
+  # Who may connect. OVH's vRack guide authorises the whole private network:
+  # the MKS stack passes its nodes' subnet. Empty: the cluster's list is left
+  # as it is (the fleet and single-node stacks).
+  dynamic "ip_restrictions" {
+    for_each = var.ip_restrictions
+    content {
+      ip          = ip_restrictions.value
+      description = "${var.name} private subnet"
+    }
   }
 
   # DuckLake catalog access relies on session-scoped Postgres state

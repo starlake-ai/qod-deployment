@@ -18,7 +18,8 @@ The diagram below is the default (`s3`, `managed`, `public`).
 
 Layout: [`single-node/`](single-node/) is the single-VM stack described
 here, [`fleet/`](fleet/) a multi-VM fleet (2+ managers, N workers, behind a
-load balancer), and [`modules/`](modules/) the provider modules both use.
+load balancer), [`kubernetes/`](kubernetes/) QoD on Managed Kubernetes (MKS),
+and [`modules/`](modules/) the provider modules they use.
 
 ## Architecture
 

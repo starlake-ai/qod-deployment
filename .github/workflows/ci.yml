@@ -42,6 +42,9 @@ jobs:
           - terraform/azure/kubernetes
           - terraform/ovhcloud/single-node
           - terraform/ovhcloud/fleet
+          - terraform/ovhcloud/modules/network
+          - terraform/ovhcloud/modules/postgres
+          - terraform/ovhcloud/kubernetes
           - terraform/modules/qod-kubernetes
           - terraform/onprem/kubernetes
     defaults:
