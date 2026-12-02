@@ -17,60 +17,7 @@ live manager through its local HAProxy, and operators SSH in through IAP.
 Managers and nodes use Cloud SQL through Private Service Access and the GCS
 bucket with the HMAC key.
 
-```mermaid
-flowchart LR
-  client(["Clients<br/>flightsql_allowed_cidrs"])
-  operator(["Operator<br/>operator_cidr"])
-  hub["Docker Hub<br/>QoD and HAProxy images"]
-  subgraph proj["Google Cloud project"]
-    lb["Passthrough NLB, managers only<br/>external IP, or internal host .5 (private)<br/>health check /health on 20900"]
-    iap["IAP TCP forwarding<br/>the only SSH source"]
-    subgraph vpc["VPC qod-vpc"]
-      fw["VM firewall<br/>allow-lists, health checkers"]
-      nat["Cloud NAT"]
-      subgraph subnet["Subnet 10.42.0.0/24, no external IPs, Private Google Access"]
-        subgraph mvm["Manager VMs w0 .. w(manager_count-1), 10.42.0.10+"]
-          mgr["qod-manager, HA<br/>31338, 9494 TLS, 20900, 20901"]
-          mwk["qod-worker<br/>quack node 21900"]
-          mhap["qod-haproxy<br/>127.0.0.1:20990"]
-        end
-        subgraph wvm["Worker-only VMs, up to worker_count"]
-          wk["qod-worker<br/>quack node 21900"]
-          hap["qod-haproxy<br/>127.0.0.1:20990"]
-        end
-      end
-    end
-    psa["Private Service Access peering"]
-    pg[("Cloud SQL PostgreSQL 16<br/>private IP, TLS required")]
-    gcs[("GCS bucket<br/>DuckLake data, S3 XML API")]
-    sa["Bucket service account<br/>roles/storage.objectAdmin"]
-    hmac["HMAC key"]
-    logs["journald on each VM"]
-  end
-  client -->|"31338 Flight SQL, 9494 Quack"| lb
-  operator -->|"20900 only if rest_ui_public"| lb
-  lb --> fw
-  fw --> mgr
-  operator -->|"22 SSH, tunnel to 20900"| iap
-  iap -->|"22"| fw
-  mwk -->|"heartbeats"| mhap
-  wk -->|"heartbeats"| hap
-  mhap -->|"20900"| mgr
-  hap -->|"20900"| mgr
-  mgr -->|"assignments, queries 21900"| wk
-  mgr -->|"21900"| mwk
-  mgr -->|"5432 TLS"| psa
-  wk -->|"5432 TLS"| psa
-  psa --> pg
-  mgr -->|"S3 XML API"| gcs
-  wk -->|"S3 XML API"| gcs
-  subnet -->|"image pulls"| nat
-  nat --> hub
-  sa -.->|"objectAdmin"| gcs
-  sa -.-> hmac
-  hmac -.->|"manager env file, then node assignments"| mgr
-  mgr -.->|"logs"| logs
-```
+![QoD fleet on Compute Engine: clients reach the HA managers through a passthrough load balancer on 31338 and 9494, operators SSH in through IAP, every VM runs qod-worker and qod-haproxy that heartbeat to the managers on 20900, managers assign work on 21900, and managers and workers use Cloud SQL through Private Service Access and the GCS bucket with an HMAC key](architecture.svg)
 
 ## Topology
 

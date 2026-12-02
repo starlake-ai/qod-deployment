@@ -13,47 +13,7 @@ sidecar, which routes them to Flight SQL, Quack or the REST/UI. QoD reaches
 Cloud SQL through Direct VPC egress and the GCS bucket with the HMAC key.
 Secrets come from Secret Manager, and logs go to Cloud Logging.
 
-```mermaid
-flowchart LR
-  client(["Clients and operators<br/>browser, qod CLI, ADBC/JDBC, DuckDB"])
-  subgraph proj["Google Cloud project"]
-    front["Cloud Run front end<br/>Google-managed TLS<br/>ingress = all, internal, ..."]
-    subgraph run["Cloud Run service, one gen2 instance (min = max = 1)"]
-      edge["edge: HAProxy :8080 h2c"]
-      qod["qod: manager + local DuckDB nodes"]
-      tmp["/duckdb-tmp<br/>ephemeral disk, spill only"]
-    end
-    runsa["Service account qod-run"]
-    sm["Secret Manager<br/>5 secrets"]
-    subgraph vpc["VPC qod-vpc"]
-      subnet["Subnet 10.42.0.0/24<br/>Direct VPC egress, private ranges only"]
-    end
-    psa["Private Service Access peering"]
-    pg[("Cloud SQL PostgreSQL 16<br/>private IP, TLS required")]
-    gcs[("GCS bucket<br/>DuckLake data, S3 XML API")]
-    sa["Bucket service account<br/>roles/storage.objectAdmin"]
-    hmac["HMAC key"]
-    logs["Cloud Logging<br/>one stream per container"]
-  end
-  client -->|"443 HTTPS, Flight SQL, Quack, REST/UI"| front
-  front -->|"h2c 8080"| edge
-  edge -->|"gRPC: 31338 Flight SQL"| qod
-  edge -->|"/quack: 9494 Quack"| qod
-  edge -->|"else: 20900 REST + UI"| qod
-  qod -->|"spill"| tmp
-  qod -->|"5432 TLS"| subnet
-  subnet --> psa
-  psa --> pg
-  qod -->|"S3 XML API, internet egress"| gcs
-  runsa -.->|"secretAccessor"| sm
-  sm -.->|"secret env vars"| qod
-  sm -.->|"haproxy.cfg"| edge
-  sa -.->|"objectAdmin"| gcs
-  sa -.-> hmac
-  hmac -.->|"secret stored in"| sm
-  qod -.->|"logs"| logs
-  edge -.->|"logs"| logs
-```
+![QoD on Cloud Run: clients and operators use one HTTPS URL, the front end passes h2c on 8080 to the HAProxy edge sidecar that routes to Flight SQL, Quack and the REST UI on the qod container, which reaches Cloud SQL through Direct VPC egress and Private Service Access and the GCS bucket with an HMAC key; secrets come from Secret Manager and logs go to Cloud Logging](architecture.svg)
 
 ```
   clients: browser, qod CLI, ADBC/JDBC, BI tools, DuckDB

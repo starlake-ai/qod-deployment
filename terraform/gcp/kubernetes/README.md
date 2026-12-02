@@ -14,60 +14,7 @@ through Anywhere Cache with `high_performance`. Only the collector has a
 Google identity (Workload Identity): it ships to Cloud Monitoring and Cloud
 Logging.
 
-```mermaid
-flowchart LR
-  client(["Clients<br/>flightsql_allowed_cidrs"])
-  operator(["Operator, Terraform<br/>operator_cidr, api_authorized_cidrs"])
-  subgraph proj["Google Cloud project"]
-    cp["GKE control plane<br/>public endpoint, authorized networks"]
-    lb["Passthrough NLB<br/>Service qod-client"]
-    alb["Passthrough NLB<br/>Service qod-admin-ui<br/>only if rest_ui_public"]
-    subgraph vpc["VPC qod-vpc"]
-      nat["Cloud NAT<br/>image pulls"]
-      subgraph gke["GKE Standard, zonal, private nodes, Dataplane V2, Workload Identity"]
-        subgraph sys["system pool, 2 x e2-standard-4"]
-          mgr["QoD managers x2, HA<br/>31338, 9494 TLS, 20900"]
-        end
-        subgraph qp["query pool, c3-standard-4-lssd, tainted"]
-          qpod["Query pods<br/>spill on local SSD"]
-        end
-        otel["OTel Collector<br/>DaemonSet"]
-      end
-    end
-    psa["Private Service Access peering"]
-    pg[("Cloud SQL PostgreSQL 16<br/>private IP, TLS required")]
-    cache["Anywhere Cache, query zone<br/>(high_performance)"]
-    gcs[("GCS bucket<br/>DuckLake data, S3 XML API")]
-    sa["Bucket service account<br/>roles/storage.objectAdmin"]
-    hmac["HMAC key<br/>Secret qod-s3"]
-    wi["Workload Identity principal<br/>collector KSA: metricWriter, logWriter"]
-    mon["Cloud Monitoring<br/>Managed Prometheus"]
-    logs["Cloud Logging<br/>log qod"]
-  end
-  client -->|"31338 Flight SQL, 9494 Quack"| lb
-  lb --> mgr
-  operator -->|"443 API, port-forward 20900"| cp
-  operator -->|"20900"| alb
-  alb --> mgr
-  mgr -->|"443 create query pods"| cp
-  mgr -->|"8080 Quack"| qpod
-  mgr -->|"5432 TLS"| psa
-  qpod -->|"5432 TLS"| psa
-  psa --> pg
-  qpod -->|"S3 XML API"| gcs
-  qpod -->|"reads"| cache
-  cache --> gcs
-  gke -->|"ghcr.io, Docker Hub"| nat
-  sa -.->|"objectAdmin"| gcs
-  sa -.-> hmac
-  hmac -.-> mgr
-  hmac -.-> qpod
-  mgr -.->|"metrics, logs"| otel
-  qpod -.->|"logs"| otel
-  wi -.-> otel
-  otel -.->|"metrics"| mon
-  otel -.->|"logs"| logs
-```
+![QoD on GKE: clients reach the managers through the qod-client passthrough load balancer on 31338 and 9494, the operator uses the GKE API from api_authorized_cidrs, managers create query pods and call them on 8080, query pods on the local SSD pool read GCS through the S3 XML API and optional Anywhere Cache, both use Cloud SQL through Private Service Access, and the OTel Collector ships to Cloud Monitoring and Cloud Logging with Workload Identity](architecture.svg)
 
 ```
    clients (flightsql_allowed_cidrs)                  you (operator_cidr)
