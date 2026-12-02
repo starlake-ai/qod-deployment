@@ -498,6 +498,27 @@ run "extra_peers" {
   }
 }
 
+run "lb_annotations_reach_both_services" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    rest_ui_public          = true
+    operator_cidr           = "203.0.113.4/32"
+    lb_annotations          = { "service.beta.kubernetes.io/aws-load-balancer-type" = "nlb" }
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].metadata[0].annotations["service.beta.kubernetes.io/aws-load-balancer-type"] == "nlb"
+    error_message = "lb_annotations reach the client Service"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.admin_ui[0].metadata[0].annotations["service.beta.kubernetes.io/aws-load-balancer-type"] == "nlb"
+    error_message = "lb_annotations reach the admin Service"
+  }
+}
+
 run "telemetry_none_installs_nothing" {
   command = plan
 

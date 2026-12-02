@@ -232,6 +232,12 @@ variable "operator_cidr" {
   default     = ""
 }
 
+variable "lb_annotations" {
+  description = "Annotations of the client and admin Services, for the cloud load balancer. EKS: { \"service.beta.kubernetes.io/aws-load-balancer-type\" = \"nlb\" }, since the default Classic LB hides the client IP from the NetworkPolicy."
+  type        = map(string)
+  default     = {}
+}
+
 variable "lb_service_type" {
   description = "\"LoadBalancer\" (k3s ServiceLB, MetalLB, kube-vip) or \"NodePort\". Empty: LoadBalancer."
   type        = string

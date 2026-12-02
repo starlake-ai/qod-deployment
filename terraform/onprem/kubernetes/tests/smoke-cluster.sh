@@ -238,6 +238,19 @@ case " $API_PORTS " in *" 443 "* | *" 6443 "*) ;; *) fail "neither 443 nor 6443 
 ADMIN_PASSWORD="$(eval "$("${TF[@]}" output -raw admin_password_command)")"
 FPR="$("${TF[@]}" output -raw tls_cert_pem | openssl x509 -noout -fingerprint -sha256 | cut -d= -f2)"
 
+step "lb_annotations on the client Service"
+# What the var files set, as Terraform reads them: the console prints the JSON
+# as a quoted string.
+WANT_ANN="$(echo 'jsonencode(var.lb_annotations)' | "${TF[@]}" console "${VARFILES[@]}")"
+kubectl -n qod get svc qod-client -o json | perl -MJSON::PP -e '
+  my $want = decode_json(JSON::PP->new->allow_nonref->decode($ARGV[0]));
+  my $got = decode_json(join "", <STDIN>)->{metadata}{annotations} // {};
+  my @bad = grep { !defined $got->{$_} || $got->{$_} ne $want->{$_} } sort keys %$want;
+  print "missing or different on qod-client: @bad\n" if @bad;
+  print "annotations: ", (join(" ", map { "$_=$want->{$_}" } sort keys %$want) || "none set"), "\n" unless @bad;
+  exit(@bad ? 1 : 0);
+' "$WANT_ANN" || fail "lb_annotations do not reach the client Service"
+
 step "client load balancer address"
 if [ -n "${LB_HOST:-}" ]; then
   LB="$LB_HOST"

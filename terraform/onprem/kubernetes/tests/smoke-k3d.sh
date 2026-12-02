@@ -37,9 +37,12 @@ k3d cluster create "$CLUSTER" --agents 1 --wait \
   -p "31338:31338@loadbalancer" -p "9494:9494@loadbalancer" >/dev/null
 k3d kubeconfig get "$CLUSTER" > "$K3D_WORK/kubeconfig"
 
-# k3s defaults; sizes and request defaults come from smoke-cluster.sh.
+# k3s defaults; sizes and request defaults come from smoke-cluster.sh. The
+# annotation means nothing to ServiceLB: smoke-cluster.sh checks that it
+# reaches the client Service.
 cat > "$K3D_WORK/k3s.tfvars" <<'EOF'
-distribution = "k3s"
+distribution   = "k3s"
+lb_annotations = { "qod.starlake.ai/smoke" = "k3d" }
 EOF
 
 # The host reaches ServiceLB through k3d's port mapping on 127.0.0.1, and the
