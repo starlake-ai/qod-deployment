@@ -311,3 +311,60 @@ run "high_performance_uses_the_perf_endpoint" {
     error_message = "high_performance writes through the perf endpoint, whose default class is High Performance"
   }
 }
+
+# --- The QoD module call -----------------------------------------------------------------
+
+run "qod_inputs_defaults" {
+  command = plan
+
+  assert {
+    condition     = join(",", local.lb_snat_cidrs) == "192.168.144.0/24"
+    error_message = "with vRack the load balancer reaches the nodes from the subnet, which the client policies admit"
+  }
+
+  assert {
+    condition     = join(",", var.kube_api.cidrs) == "10.3.0.1/32" && join(",", var.kube_api.ports) == "443,6443"
+    error_message = "the managers reach the MKS API proxy at 10.3.0.1, on 443 and 6443"
+  }
+
+  assert {
+    condition     = var.storage_class == "csi-cinder-high-speed" && var.telemetry_destination == "ovh" && var.telemetry_ldp == null
+    error_message = "the validated storage class, and OVH telemetry without LDP (Loki in the cluster) by default"
+  }
+
+  assert {
+    condition     = output.query_pool_placement == yamlencode({ nodeSelector = { "qod.starlake.ai/pool" = "query" }, tolerations = [{ key = "qod.starlake.ai/query", operator = "Equal", value = "true", effect = "NoSchedule" }] })
+    error_message = "query_pool_placement echoes the query pool's label and taint"
+  }
+
+  assert {
+    condition     = output.nodes_subnet_cidr == "192.168.144.0/24" && startswith(output.kubeconfig_command, "(umask 077; terraform show -json")
+    error_message = "the subnet and a kubeconfig command (no secret output)"
+  }
+}
+
+run "lb_snat_cidrs_opt_out" {
+  command = plan
+
+  variables {
+    lb_snat_cidrs = []
+  }
+
+  assert {
+    condition     = length(local.lb_snat_cidrs) == 0
+    error_message = "[] admits no load balancer address"
+  }
+}
+
+run "lb_snat_cidrs_override" {
+  command = plan
+
+  variables {
+    lb_snat_cidrs = ["203.0.113.9/32"]
+  }
+
+  assert {
+    condition     = join(",", local.lb_snat_cidrs) == "203.0.113.9/32"
+    error_message = "an explicit list replaces the subnet"
+  }
+}
