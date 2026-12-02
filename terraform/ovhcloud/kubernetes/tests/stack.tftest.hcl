@@ -341,6 +341,52 @@ run "qod_inputs_defaults" {
     condition     = output.nodes_subnet_cidr == "192.168.144.0/24" && startswith(output.kubeconfig_command, "(umask 077; terraform show -json")
     error_message = "the subnet and a kubeconfig command (no secret output)"
   }
+
+  assert {
+    condition     = output.lb_address == null
+    error_message = "no client load balancer while flightsql_allowed_cidrs is empty (the module's own output)"
+  }
+
+  assert {
+    condition     = output.telemetry_namespace == "qod-telemetry" && output.grafana_command != null && output.grafana_password_command != null
+    error_message = "telemetry_destination = ovh reaches the module: its telemetry namespace and Grafana commands are set"
+  }
+}
+
+run "network_cidr_reaches_every_consumer" {
+  command = plan
+
+  variables {
+    network_cidr = "172.16.20.0/24"
+  }
+
+  assert {
+    condition     = module.network.cidr == "172.16.20.0/24" && output.nodes_subnet_cidr == "172.16.20.0/24"
+    error_message = "the subnet is network_cidr"
+  }
+
+  assert {
+    condition     = local.postgres.cidr == "172.16.20.0/24"
+    error_message = "the postgres object the module call takes narrows the pods' PostgreSQL egress to network_cidr"
+  }
+
+  assert {
+    condition     = join(",", local.lb_snat_cidrs) == "172.16.20.0/24"
+    error_message = "lb_snat_cidrs follows network_cidr"
+  }
+}
+
+run "telemetry_none_reaches_the_module" {
+  command = plan
+
+  variables {
+    telemetry_destination = "none"
+  }
+
+  assert {
+    condition     = output.telemetry_namespace == null && output.grafana_command == null && output.grafana_password_command == null
+    error_message = "telemetry_destination reaches the module: none installs no collector and no Grafana"
+  }
 }
 
 run "lb_snat_cidrs_opt_out" {
