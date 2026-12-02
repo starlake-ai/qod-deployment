@@ -32,6 +32,7 @@ jobs:
         stack:
           - terraform/aws/single-node
           - terraform/aws/fleet
+          - terraform/aws/kubernetes
           - terraform/gcp/single-node
           - terraform/gcp/fleet
           - terraform/gcp/cloud-run

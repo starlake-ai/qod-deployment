@@ -14,6 +14,7 @@
 | --- | --- | --- |
 | **AWS** | [`terraform/aws/single-node`](terraform/aws/single-node/) | One EC2 instance, RDS PostgreSQL, S3 |
 | | [`terraform/aws/fleet`](terraform/aws/fleet/) | 2+ active-active managers and N workers behind a Network Load Balancer |
+| | [`terraform/aws/kubernetes`](terraform/aws/kubernetes/) | Amazon EKS with NVMe query nodes, RDS, S3 or S3 Express One Zone, CloudWatch; no static keys |
 | **Google Cloud** | [`terraform/gcp/single-node`](terraform/gcp/) | One Compute Engine VM, Cloud SQL, GCS |
 | | [`terraform/gcp/fleet`](terraform/gcp/fleet/) | 2+ active-active managers and N workers behind a load balancer |
 | | [`terraform/gcp/cloud-run`](terraform/gcp/cloud-run/) | A Cloud Run service: no VM, no SSH, one HTTPS URL for REST, Flight SQL and DuckDB Quack |
@@ -71,7 +72,7 @@ Terraform state holds those generated secrets. The `.gitignore` keeps `*.tfstate
 
 ```
 terraform/
-  aws/        single-node/  fleet/              modules/
+  aws/        single-node/  fleet/  kubernetes/ modules/
   gcp/        single-node/  fleet/  cloud-run/  modules/
   azure/      single-node/  fleet/              modules/
   ovhcloud/   single-node/  fleet/              modules/
