@@ -109,6 +109,12 @@ variable "s3_access_key" {
   sensitive   = true
 }
 
+variable "s3_static_credentials" {
+  description = "Whether s3_access_key and s3_secret_key are set. Null: derived from s3_access_key being non-empty. Set it when the keys are generated in the same apply (unknown at plan time)."
+  type        = bool
+  default     = null
+}
+
 variable "s3_secret_key" {
   description = "S3 secret access key."
   type        = string

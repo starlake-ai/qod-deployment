@@ -21,7 +21,9 @@ locals {
   }
 
   admin_password = var.admin_password != "" ? var.admin_password : random_password.admin.result
-  s3_keys        = nonsensitive(var.s3_access_key != "")
+  # A caller that passes generated keys (unknown at plan) sets s3_static_credentials,
+  # because count cannot depend on an unknown value.
+  s3_keys = var.s3_static_credentials != null ? var.s3_static_credentials : nonsensitive(var.s3_access_key != "")
 
   self_signed  = var.tls_mode == "self-signed"
   tls_cert_pem = local.self_signed ? tls_self_signed_cert.qod[0].cert_pem : var.tls_cert_pem

@@ -1,0 +1,163 @@
+mock_provider "kubernetes" {}
+mock_provider "helm" {}
+mock_provider "random" {}
+mock_provider "tls" {}
+
+variables {
+  distribution = "k3s"
+}
+
+run "k3s_defaults" {
+  command = plan
+
+  assert {
+    condition     = length(helm_release.cnpg_operator) == 1 && length(helm_release.postgres) == 1 && length(helm_release.seaweedfs) == 1
+    error_message = "bundled PostgreSQL and SeaweedFS by default"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.postgres[0].values[0]).cluster.instances == 1
+    error_message = "k3s runs one PostgreSQL instance"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.postgres[0].values[0]).cluster.storage.storageClass == "local-path"
+    error_message = "k3s uses its local-path storage class"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.seaweedfs[0].values[0]).volume.dataDirs[0].storageClass == "local-path"
+    error_message = "standard tier: SeaweedFS volumes on the default class"
+  }
+
+  assert {
+    condition     = output.data_path == "s3://qod-ducklake/qod" && output.s3_endpoint == "http://qod-seaweedfs-s3.qod-data.svc:8333"
+    error_message = "QoD writes to the bundled SeaweedFS bucket"
+  }
+
+  assert {
+    condition     = output.postgres_host == "qod-pg-cluster-rw.qod-data.svc"
+    error_message = "QoD uses the CloudNativePG read-write Service"
+  }
+
+  assert {
+    condition     = output.namespace == "qod"
+    error_message = "QoD goes to the qod namespace"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.postgres[0].values[0]).cluster.roles[0].passwordSecret.name == "qod-postgres-owner"
+    error_message = "the PostgreSQL password reaches CloudNativePG through a Secret"
+  }
+}
+
+run "k3s_admits_servicelb" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = length(local.svclb_peers) == 1 && local.svclb_peers[0].pod_labels["svccontroller.k3s.cattle.io/svcnamespace"] == "qod"
+    error_message = "k3s ServiceLB pods forward client traffic and must be admitted"
+  }
+}
+
+# The endpoints data source declares "subset" as a nested block, which neither
+# override_data nor mock_data can populate, so a mocked plan always sees no
+# endpoints. The narrowing to endpoint addresses is exercised by the k3d smoke
+# test; here the fallback is pinned: a valid CIDR and the k3s API port.
+run "api_without_endpoints_falls_back" {
+  command = plan
+
+  assert {
+    condition     = join(",", local.kube_api.cidrs) == "0.0.0.0/0" && contains(local.kube_api.ports, 6443) && contains(local.kube_api.ports, 443)
+    error_message = "without endpoints, managers keep API egress on 443 and 6443"
+  }
+}
+
+run "generic_needs_a_storage_class" {
+  command = plan
+  variables { distribution = "generic" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "generic_defaults" {
+  command = plan
+
+  variables {
+    distribution  = "generic"
+    storage_class = "ceph-rbd"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.postgres[0].values[0]).cluster.instances == 2
+    error_message = "generic runs a primary and a standby"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.seaweedfs[0].values[0]).volume.replicas == 3 && yamldecode(helm_release.seaweedfs[0].values[0]).global.seaweedfs.enableReplication
+    error_message = "generic replicates objects across 3 volume servers"
+  }
+
+  assert {
+    condition     = length(local.svclb_peers) == 0
+    error_message = "no ServiceLB peer outside k3s"
+  }
+}
+
+run "high_performance_needs_a_fast_class" {
+  command = plan
+  variables { object_storage_tier = "high_performance" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "high_performance_uses_the_fast_class" {
+  command = plan
+
+  variables {
+    object_storage_tier = "high_performance"
+    fast_storage_class  = "nvme-local"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.seaweedfs[0].values[0]).volume.dataDirs[0].storageClass == "nvme-local"
+    error_message = "high_performance puts SeaweedFS volumes on fast_storage_class"
+  }
+}
+
+run "external_services" {
+  command = plan
+
+  variables {
+    postgres_mode              = "external"
+    external_postgres          = { host = "pg.example.internal", user = "qod" }
+    external_postgres_password = "pg-password-for-tests"
+    object_store_mode          = "external"
+    external_s3                = { endpoint = "https://s3.example.internal:9000", bucket = "lake" }
+    external_s3_access_key     = "AKIATEST"
+    external_s3_secret_key     = "secret-for-tests"
+  }
+
+  assert {
+    condition     = length(helm_release.cnpg_operator) == 0 && length(helm_release.postgres) == 0 && length(helm_release.seaweedfs) == 0
+    error_message = "external mode installs neither CloudNativePG nor SeaweedFS"
+  }
+
+  assert {
+    condition     = output.data_path == "s3://lake/qod" && output.postgres_host == "pg.example.internal"
+    error_message = "external coordinates reach the module"
+  }
+
+  assert {
+    condition     = local.extra_egress[0].port == 9000
+    error_message = "the external S3 port is opened to QoD pods"
+  }
+}
+
+run "external_postgres_needs_coordinates" {
+  command = plan
+  variables { postgres_mode = "external" }
+  expect_failures = [terraform_data.inputs]
+}
