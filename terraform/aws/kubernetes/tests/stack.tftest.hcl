@@ -206,3 +206,87 @@ run "rejects_unknown_tier" {
 
   expect_failures = [var.object_storage_tier]
 }
+
+override_resource {
+  target          = random_id.bucket_suffix
+  override_during = plan
+  values          = { hex = "0a1b2c3d" }
+}
+
+override_resource {
+  target          = aws_s3_bucket.ducklake
+  override_during = plan
+  values          = { arn = "arn:aws:s3:::qod-ducklake-0a1b2c3d", bucket = "qod-ducklake-0a1b2c3d" }
+}
+
+override_resource {
+  target          = aws_s3_directory_bucket.ducklake
+  override_during = plan
+  values          = { arn = "arn:aws:s3express:eu-west-3:123456789012:bucket/qod-ducklake-0a1b2c3d--euw3-az1--x-s3", bucket = "qod-ducklake-0a1b2c3d--euw3-az1--x-s3" }
+}
+
+run "catalog" {
+  command = plan
+
+  assert {
+    condition     = one(aws_security_group.rds.ingress).from_port == 5432 && one(aws_security_group.rds.ingress).to_port == 5432 && try(length(one(aws_security_group.rds.ingress).cidr_blocks), 0) == 0
+    error_message = "RDS admits 5432 from the cluster security group only"
+  }
+}
+
+run "standard_storage" {
+  command = plan
+
+  assert {
+    condition     = length(aws_s3_bucket.ducklake) == 1 && length(aws_s3_directory_bucket.ducklake) == 0 && length(aws_vpc_endpoint.s3express) == 0
+    error_message = "standard: one general purpose bucket"
+  }
+
+  assert {
+    condition     = local.data_path == "s3://qod-ducklake-0a1b2c3d/qod" && local.s3.endpoint == "https://s3.eu-west-3.amazonaws.com" && local.s3.url_style == "vhost" && local.s3.region == "eu-west-3"
+    error_message = "QoD writes to the bucket through the regional endpoint"
+  }
+
+  assert {
+    condition     = aws_s3_bucket.ducklake[0].force_destroy == false
+    error_message = "destroy keeps a bucket that holds data by default"
+  }
+}
+
+run "high_performance_storage" {
+  command = plan
+
+  variables {
+    object_storage_tier = "high_performance"
+  }
+
+  assert {
+    condition     = length(aws_s3_bucket.ducklake) == 0 && aws_s3_directory_bucket.ducklake[0].location[0].name == "euw3-az1" && aws_s3_directory_bucket.ducklake[0].location[0].type == "AvailabilityZone"
+    error_message = "high_performance: a directory bucket in the first private subnet's AZ"
+  }
+
+  assert {
+    condition     = endswith(aws_s3_directory_bucket.ducklake[0].bucket, "--euw3-az1--x-s3")
+    error_message = "directory bucket names end in --<az-id>--x-s3"
+  }
+
+  assert {
+    condition     = local.s3.endpoint == "https://s3express-euw3-az1.eu-west-3.amazonaws.com" && local.s3.url_style == "vhost"
+    error_message = "the zonal endpoint, virtual-host style"
+  }
+
+  assert {
+    condition     = local.data_path == "s3://qod-ducklake-0a1b2c3d--euw3-az1--x-s3/qod/"
+    error_message = "the DATA_PATH ends in /"
+  }
+
+  assert {
+    condition     = length(local.query_subnet_ids) == 1
+    error_message = "the query nodes are pinned to the bucket's subnet"
+  }
+
+  assert {
+    condition     = aws_vpc_endpoint.s3express[0].service_name == "com.amazonaws.eu-west-3.s3express" && aws_vpc_endpoint.s3express[0].vpc_endpoint_type == "Gateway"
+    error_message = "zonal traffic goes through the S3 Express gateway endpoint"
+  }
+}
