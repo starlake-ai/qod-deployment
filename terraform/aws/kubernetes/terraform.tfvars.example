@@ -1,0 +1,27 @@
+# Copy to terraform.tfvars (gitignored) and adjust. Addresses below are
+# documentation ranges (RFC 5737): use your own.
+
+region      = "eu-west-3"
+name_prefix = "qod"
+
+# Your address: the only public range that reaches the EKS API (Terraform,
+# kubectl), and 20900 with rest_ui_public.
+operator_cidr = "203.0.113.4/32"
+
+# Who reaches Flight SQL (31338) and Quack (9494) through the NLB. Empty: no
+# load balancer at all.
+flightsql_allowed_cidrs = ["198.51.100.0/24"]
+
+# Query nodes: an instance-store ("d") type, NVMe RAID0 under the kubelet.
+query_instance_type = "r5d.2xlarge"
+query_node_count    = 2
+
+# "high_performance": an S3 Express One Zone directory bucket, query nodes
+# pinned to its AZ (express_subnet_index picks which private subnet).
+object_storage_tier = "standard"
+
+# CloudWatch metrics (EMF) and logs, signed with the collector's Pod Identity.
+telemetry_destination = "cloudwatch"
+
+# Other admins of the cluster, besides the identity running Terraform.
+# cluster_admin_arns = ["arn:aws:iam::111122223333:role/platform-admin"]
