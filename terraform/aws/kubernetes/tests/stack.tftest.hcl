@@ -113,6 +113,11 @@ run "node_groups" {
   }
 
   assert {
+    condition     = aws_eks_node_group.system.version == "1.35" && aws_eks_node_group.query.version == "1.35"
+    error_message = "both node groups follow the control plane's version"
+  }
+
+  assert {
     condition     = one(aws_eks_node_group.query.instance_types) == "r5d.2xlarge" && aws_eks_node_group.query.labels["qod.starlake.ai/pool"] == "query" && length(aws_eks_node_group.query.labels) == 1
     error_message = "query nodes on an instance-store type, labelled"
   }

@@ -114,10 +114,12 @@ resource "aws_launch_template" "query" {
 resource "aws_eks_node_group" "system" {
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "${local.name}-system"
-  node_role_arn   = aws_iam_role.node.arn
-  subnet_ids      = module.network.private_subnet_ids
-  ami_type        = "AL2023_x86_64_STANDARD"
-  instance_types  = [var.system_instance_type]
+  # Follows the control plane: a kubernetes_version bump upgrades the nodes too.
+  version        = aws_eks_cluster.this.version
+  node_role_arn  = aws_iam_role.node.arn
+  subnet_ids     = module.network.private_subnet_ids
+  ami_type       = "AL2023_x86_64_STANDARD"
+  instance_types = [var.system_instance_type]
 
   scaling_config {
     desired_size = var.system_node_count
@@ -142,10 +144,12 @@ resource "aws_eks_node_group" "system" {
 resource "aws_eks_node_group" "query" {
   cluster_name    = aws_eks_cluster.this.name
   node_group_name = "${local.name}-query"
-  node_role_arn   = aws_iam_role.node.arn
-  subnet_ids      = local.query_subnet_ids
-  ami_type        = "AL2023_x86_64_STANDARD"
-  instance_types  = [var.query_instance_type]
+  # Follows the control plane: a kubernetes_version bump upgrades the nodes too.
+  version        = aws_eks_cluster.this.version
+  node_role_arn  = aws_iam_role.node.arn
+  subnet_ids     = local.query_subnet_ids
+  ami_type       = "AL2023_x86_64_STANDARD"
+  instance_types = [var.query_instance_type]
 
   scaling_config {
     desired_size = var.query_node_count
