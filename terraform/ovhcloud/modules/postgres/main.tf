@@ -55,12 +55,15 @@ resource "ovh_cloud_project_database" "pg" {
 # through the OVH API get no CREATEDB and the API cannot grant it (privileges
 # are SQL-only), while avnadmin has CREATEDB and CREATEROLE. A
 # postgresql_user resource named "avnadmin" is mapped onto the existing admin
-# by the provider: it creates nothing and resets its password, which is read
-# from the resource attribute (never set in code, SR-6).
+# by the provider: it creates nothing, and resets the password (read from the
+# resource attribute, never set in code, SR-6) only when password_reset
+# changes. Without password_reset the password attribute stays empty and QoD
+# gets an empty password. Change the value to rotate the password.
 resource "ovh_cloud_project_database_postgresql_user" "admin" {
-  service_name = var.service_name
-  cluster_id   = ovh_cloud_project_database.pg.id
-  name         = "avnadmin"
+  service_name   = var.service_name
+  cluster_id     = ovh_cloud_project_database.pg.id
+  name           = "avnadmin"
+  password_reset = "initial"
 }
 
 # The control-plane database QoD expects (QOD_PG_DBNAME=qod). Tenant
