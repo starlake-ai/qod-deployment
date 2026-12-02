@@ -239,7 +239,7 @@ variable "lb_annotations" {
 }
 
 variable "lb_snat_cidrs" {
-  description = "Addresses a source-NATing load balancer delivers client traffic from (OVH MKS: the external IP of the cluster's k8s-cluster-<id> gateway). The client policy, and the admin one with rest_ui_public, admit them on their ports. The trade-off: the pods then no longer tell clients apart, loadBalancerSourceRanges at the load balancer is the only client filter, and the address is shared by every load balancer of the cluster. Leave empty where the load balancer keeps the client IP."
+  description = "Addresses a source-NATing load balancer delivers client traffic from (OVH MKS: the external IP of the cluster's k8s-cluster-<id> gateway). With lb_service_type = LoadBalancer only, the client policy admits them on Flight SQL and Quack, and the admin one on 20900 with rest_ui_public; loadBalancerSourceRanges is unchanged. The trade-off: the pods then no longer tell clients apart, loadBalancerSourceRanges at the load balancer is the only client filter, and the address is shared by every load balancer of the cluster. Leave empty where the load balancer keeps the client IP."
   type        = list(string)
   default     = []
 

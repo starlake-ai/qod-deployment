@@ -47,7 +47,9 @@ cluster, or to your backend.
 
 `tests/smoke-cluster.sh` passed on each of these on 2026-12-02, on a fresh
 cluster with `distribution = "generic"` and the settings below in
-`TFVARS_EXTRA`. The whole stack fits on 3 nodes of 2 vCPU and 16 GB (AKS:
+`TFVARS_EXTRA`. AKS and GKE passed as is; EKS and OVH MKS passed with the
+fixes now on this branch (`lb_annotations`, the API Service address in the
+managers' egress, `lb_snat_cidrs`), proven on patched copies. The whole stack fits on 3 nodes of 2 vCPU and 16 GB (AKS:
 about 3.1 vCPU requested).
 
 | Cloud | Kubernetes | Policy engine | `storage_class` | Load balancer |
@@ -55,7 +57,7 @@ about 3.1 vCPU requested).
 | AKS | 1.36 | Azure CNI powered by Cilium 1.19 | `managed-csi` | IP, keeps the client IP |
 | EKS | 1.35 | Amazon VPC CNI 1.23, network policy agent 1.5 | `gp3` (create it) | NLB hostname, keeps the client IP |
 | GKE | 1.36 | Dataplane V2 (Cilium 1.19) | `standard-rwo` | IP, keeps the client IP |
-| OVH MKS | 1.36 | Canal (Calico 3.33, Flannel 0.24) | `csi-cinder-high-speed-gen2` | IP, source-NATs (`lb_snat_cidrs`) |
+| OVH MKS | 1.36 | Canal (Calico 3.33, Flannel 0.24) | `csi-cinder-high-speed` | IP, source-NATs (`lb_snat_cidrs`) |
 
 **AKS**
 
@@ -98,7 +100,8 @@ about 3.1 vCPU requested).
 **OVH MKS**
 
 - Canal enforces NetworkPolicy out of the box.
-- `storage_class = "csi-cinder-high-speed-gen2"`, the cluster's default.
+- `storage_class = "csi-cinder-high-speed"` was validated. The cluster's
+  default, `csi-cinder-high-speed-gen2`, should work too.
 - Size the project's quota first: the default RAM quota of a region (44 GB
   in GRA9) does not fit 3 x b3-16. The run used 2 x b3-16 and 1 x c3-8.
 - Octavia source-NATs every client through the cluster's gateway,
