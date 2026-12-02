@@ -184,8 +184,8 @@ volume is destroyed with no snapshot.
 ## Upgrading an existing state
 
 In December 2026 the OVH API stopped accepting two values the modules used to
-send. New applies are not affected. A state written before this needs a
-one-time migration, for this stack, the fleet and the MKS stack alike:
+send. New applies are not affected. A state written before this must be
+migrated once, for this stack, the fleet and the MKS stack alike:
 
 - The private subnet now takes the regional OpenStack UUID of its network as
   `network_id`, not the `pn-<n>_<vlan>` id. The API answers 404 for an
@@ -194,23 +194,23 @@ one-time migration, for this stack, the fleet and the MKS stack alike:
 - The bucket's region now goes to the API in upper case (`GRA`). The API
   refuses `gra` with 400 `Invalid region parameter`, so the refresh fails.
 
-Both attributes force replacement. The modules ignore later changes to them,
-so a plan never destroys the subnet or the bucket over this, but the refresh
-still fails. Rewrite the state **before the first plan** with the new
-modules:
+Both attributes force replacement, so a plan run before the migration may
+propose replacing the subnet, the bucket and everything that depends on the
+subnet (database nodes, gateway, VMs or the MKS cluster). **Migrate first,
+and never apply or "fix" such a plan.** The migration rewrites the state, and
+it is the only supported path:
 
 ```bash
 terraform state pull > before.tfstate          # keep it as a backup
-jq -f ../modules/state-migration.jq before.tfstate > migrated.tfstate
-terraform state push migrated.tfstate
+jq -f ../modules/state-migration.jq before.tfstate > migrated.tfstate \
+  && terraform state push migrated.tfstate
 terraform plan                                   # expect no change to the subnet or bucket
 ```
 
 The fleet and MKS stacks use `../modules/state-migration.jq` from their
-directory too. The postgres module now sets `password_reset` on `avnadmin`,
-so that a new database gets a password at all. On an existing state it ignores
-the change: the password, the single-node VM's `user_data` and the fleet VMs
-stay as they are.
+directory too. jq stops with an error, and nothing is pushed, when a subnet's
+network or region has no OpenStack id in the state or a bucket id is
+malformed.
 
 Do not use `terraform state rm` plus `terraform import` for the subnet: the
 provider's read does not restore its `name`, which then forces a
