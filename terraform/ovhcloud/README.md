@@ -148,12 +148,78 @@ default (`db_deletion_protection = true`), so `terraform destroy` refuses it.
 Set it to `false`, `terraform apply`, then `terraform destroy`. The data
 volume is destroyed with no snapshot.
 
+## Upgrading an existing state
+
+In December 2026 the OVH API stopped accepting two values the modules used to
+send. New applies are not affected. A state written before this must be
+migrated once, for this stack, the fleet and the MKS stack alike:
+
+- The private subnet now takes the regional OpenStack UUID of its network as
+  `network_id`, not the `pn-<n>_<vlan>` id. The API answers 404 for an
+  existing subnet read through the `pn-` id. A refresh then drops the subnet
+  from the state silently, and the plan offers to create a second one.
+- The bucket's region now goes to the API in upper case (`GRA`). The API
+  refuses `gra` with 400 `Invalid region parameter`, so the refresh fails.
+
+Both attributes force replacement, so a plan run before the migration may
+propose replacing the subnet, the bucket and everything that depends on the
+subnet (database nodes, gateway, VMs or the MKS cluster). **Migrate first,
+and never apply or "fix" such a plan.** The migration rewrites the state, and
+it is the only supported path:
+
+```bash
+terraform state pull > before.tfstate          # keep it as a backup
+jq -f ../modules/state-migration.jq before.tfstate > migrated.tfstate \
+  && terraform state push migrated.tfstate
+terraform plan                                   # expect no change to the subnet or bucket
+```
+
+The fleet and MKS stacks use `../modules/state-migration.jq` from their
+directory too. jq stops with an error, and nothing is pushed, when a subnet's
+network or region has no OpenStack id in the state or a bucket id is
+malformed.
+
+Do not use `terraform state rm` plus `terraform import` for the subnet: the
+provider's read does not restore its `name`, which then forces a
+replacement.
+
+**The `avnadmin` password.** Before December 2026 the postgres module never
+asked the provider to reset `avnadmin`'s password, so a state written then
+may hold an **empty** password. Check it, then recover:
+
+```bash
+terraform state show 'module.postgres.ovh_cloud_project_database_postgresql_user.admin' | grep password
+# single-node: 'module.postgres[0].ovh_cloud_project_database_postgresql_user.admin'
+terraform apply -replace='module.postgres.ovh_cloud_project_database_postgresql_user.admin'
+```
+
+The provider's delete of `avnadmin` only removes it from the state (no API
+call), and the create adopts the existing admin and resets its password,
+because `password_reset` is set. Changing the `password_reset` value instead
+does nothing: the module ignores later changes to it. The new password then
+reaches QoD as follows:
+- single-node: the VM is replaced, because the password is in its `user_data`;
+- fleet: the VMs ignore `user_data` changes, so replace them too
+  (`-replace='module.vms.openstack_compute_instance_v2.vm[0]'`, one per VM);
+- MKS: the `qod-postgres` Secret is updated; restart the managers so they
+  read it (`kubectl -n qod rollout restart deployment/qod-quack-on-demand`).
+
 ## Status
 
 `terraform validate` and `terraform test` (11 runs against mock providers,
 covering the setup options and the input guards) pass. A real-account
-`terraform apply` against OVHcloud has not been run yet: the volume device
+`terraform apply` of this stack has not been run yet. The volume device
 discovery, the private-mode gateway and config drive, the Docker daemon
-settings, the `avnadmin` password reset and the creation of the `postgres`
-database are only proven by one. Treat this stack as ready for a first real
-apply, not as a validated production deployment.
+settings and the creation of the `postgres` database are only proven by one.
+Treat this stack as ready for a first real apply, not as a validated
+production deployment.
+
+The shared modules it uses are proven live by the MKS stack
+([kubernetes](kubernetes/README.md#tests), 2026-12-02): the subnet on the
+network's OpenStack UUID, the bucket in the upper-case region, and the
+`avnadmin` password reset at creation.
+
+Follow-up, not verified: this stack and the fleet pass their OpenStack region
+(`GRA11`) as the database node's region. The API lists PostgreSQL only per
+datacenter (`GRA`, `SBG`...), and the MKS stack maps its region to the
+datacenter for that reason. These two stacks may need the same mapping.

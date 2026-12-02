@@ -195,6 +195,9 @@ runs a pool's query pods on the query node pool.
 
 - The database has no public endpoint. It accepts the subnet only
   (`ip_restrictions`), and the pods' PostgreSQL egress is narrowed to it.
+  The OVH API keeps listing that restriction as `CREATING` on a private
+  cluster, long after the cluster is `READY`; the nodes in the subnet connect
+  all the same.
 - The S3 keys belong to a user whose policy covers this bucket only; they
   live in a Kubernetes Secret.
 - Terraform state holds secrets (database password, S3 keys, kubeconfig):
@@ -202,9 +205,13 @@ runs a pool's query pods on the query node pool.
 
 ## Troubleshooting
 
+- A state written before December 2026 fails to refresh the subnet or the
+  bucket: see [Upgrading an existing state](../README.md#upgrading-an-existing-state).
 - `412 InsufficientRAMQuota` on a node pool: see Quotas.
-- The database creation refuses the region: set `db_region = "GRA"` (the
-  datacenter of GRA9).
+- The database creation refuses the region: the stack passes the datacenter
+  of `region` (GRA for GRA9). Set `db_region` to one that
+  `GET /cloud/project/{serviceName}/database/availability` lists for
+  PostgreSQL.
 - The OVH API refuses the `postgres` database (a reserved name): QoD can use
   the cluster's `defaultdb` as its maintenance database instead. In
   `postgres.tf`, delete the `ovh_cloud_project_database_database "postgres"`
@@ -252,3 +259,13 @@ the storage class of the files QoD writes, the private catalog and its
 internet, Logs Data Platform when configured), destroys everything and
 proves through the OVH API that nothing is left. It is billed (about 1 hour);
 its header lists the inputs.
+
+`tests/smoke.sh` passed on 2026-12-02 in GRA9 (Free plan, Kubernetes
+v1.36.6, 1 x c3-8 + 1 x c3-32), once per `object_storage_tier`, in about 30
+minutes each:
+
+- Pods saw the load balancer from the subnet.
+- The database node took region GRA.
+- Files written through `io` stayed in Standard, and files written through
+  `perf` read back as `EXPRESS_ONEZONE`.
+- The destroy left nothing in the project.

@@ -272,8 +272,39 @@ run "catalog_defaults" {
   }
 
   assert {
-    condition     = local.db_region == "GRA9"
-    error_message = "the database node sits in the cluster's region by default"
+    condition     = local.db_region == "GRA"
+    error_message = "the database node takes the datacenter of the cluster's region (the API lists GRA, not GRA9)"
+  }
+}
+
+run "db_region_follows_the_cluster_region" {
+  command = plan
+
+  variables {
+    region    = "RBX-A"
+    plan      = "standard"
+    s3_region = "rbx"
+  }
+
+  assert {
+    condition     = local.db_region == "RBX"
+    error_message = "RBX-A's database datacenter is RBX"
+  }
+}
+
+run "db_region_passes_3az_regions_through" {
+  command = plan
+
+  variables {
+    region            = "EU-WEST-PAR"
+    plan              = "standard"
+    availability_zone = "eu-west-par-a"
+    s3_region         = "eu-west-par"
+  }
+
+  assert {
+    condition     = local.db_region == "EU-WEST-PAR"
+    error_message = "3-AZ regions are database regions as they are"
   }
 }
 
@@ -281,12 +312,12 @@ run "db_region_override" {
   command = plan
 
   variables {
-    db_region = "GRA"
+    db_region = "SBG"
   }
 
   assert {
-    condition     = local.db_region == "GRA"
-    error_message = "db_region replaces the MKS region for the database node"
+    condition     = local.db_region == "SBG"
+    error_message = "db_region replaces the default database region"
   }
 }
 
@@ -296,6 +327,20 @@ run "storage_defaults" {
   assert {
     condition     = local.s3.endpoint == "https://s3.gra.io.cloud.ovh.net" && local.s3.region == "gra" && local.s3.url_style == "vhost" && local.s3.use_ssl
     error_message = "standard tier: the io endpoint, vhost style, region gra"
+  }
+
+  assert {
+    condition     = module.s3.region == "gra" && module.s3.endpoint == "https://s3.gra.io.cloud.ovh.net"
+    error_message = "the S3 region and endpoint stay in lower case"
+  }
+}
+
+run "bucket_region_upper_case" {
+  command = plan
+
+  assert {
+    condition     = module.s3.bucket_region == "GRA"
+    error_message = "the storage API takes the bucket's region in upper case (it refuses gra)"
   }
 }
 

@@ -27,7 +27,7 @@ flightsql_allowed_cidrs = ["198.51.100.0/24"]
 
 # db_flavor              = "db1-15"
 # db_version             = "16"
-# db_region              = ""      # "GRA" if the API refuses GRA9 for the database
+# db_region              = ""      # empty: the datacenter of region (GRA for GRA9)
 # db_deletion_protection = true    # set false before terraform destroy
 
 # --- Object storage ---------------------------------------------------------------

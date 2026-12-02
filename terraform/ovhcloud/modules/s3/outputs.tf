@@ -11,6 +11,11 @@ output "region" {
   value = var.s3_region
 }
 
+output "bucket_region" {
+  description = "The bucket's region as the OVH storage API takes it (upper case, e.g. GRA)"
+  value       = ovh_cloud_project_storage.ducklake.region_name
+}
+
 output "access_key_id" {
   value     = ovh_cloud_project_user_s3_credential.s3.access_key_id
   sensitive = true

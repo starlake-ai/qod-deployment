@@ -32,9 +32,15 @@ resource "ovh_cloud_project_database_database" "postgres" {
 }
 
 locals {
-  # The fleet passes its OpenStack region (GRA11) with a private network; the
-  # API may want the datacenter (GRA) instead: db_region overrides.
-  db_region = var.db_region != "" ? var.db_region : var.region
+  # Managed databases live in datacenters (GET .../database/availability lists
+  # GRA, SBG, DE...), not in OpenStack regions (GRA9): the provider's private
+  # network examples pass the datacenter with the regional network. Unlisted
+  # regions pass through; db_region overrides.
+  db_regions = {
+    GRA9  = "GRA", SBG5 = "SBG", DE1 = "DE", UK1 = "UK", WAW1 = "WAW", BHS5 = "BHS",
+    RBX-A = "RBX", AP-SOUTH-MUM-1 = "AP-SOUTH-MUM",
+  }
+  db_region = var.db_region != "" ? var.db_region : lookup(local.db_regions, var.region, var.region)
 
   postgres = {
     host     = module.postgres.host

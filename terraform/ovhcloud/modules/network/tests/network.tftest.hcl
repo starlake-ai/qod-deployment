@@ -38,3 +38,10 @@ run "gateway_egress_ip" {
     error_message = "the gateway's external IP is an output"
   }
 }
+
+run "subnet_on_the_regional_openstack_network" {
+  assert {
+    condition     = ovh_cloud_project_network_private_subnet_v2.subnet.network_id == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    error_message = "the subnet takes the network's regional OpenStack UUID, not its pn- id (the API refuses it)"
+  }
+}

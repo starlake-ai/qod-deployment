@@ -55,12 +55,26 @@ resource "ovh_cloud_project_database" "pg" {
 # through the OVH API get no CREATEDB and the API cannot grant it (privileges
 # are SQL-only), while avnadmin has CREATEDB and CREATEROLE. A
 # postgresql_user resource named "avnadmin" is mapped onto the existing admin
-# by the provider: it creates nothing and resets its password, which is read
-# from the resource attribute (never set in code, SR-6).
+# by the provider: it creates nothing, and resets the password (read from the
+# resource attribute, never set in code, SR-6) only when password_reset
+# changes. Without password_reset the password attribute stays empty and QoD
+# gets an empty password. A create always resets (password_reset is new).
+# ignore_changes keeps later edits of the value from resetting a live
+# password behind the VMs' back. A state written before password_reset holds
+# an EMPTY password: recover it with
+#   terraform apply -replace=<this resource's address>
+# (the provider's delete of avnadmin only forgets it; the create adopts the
+# admin again and resets). See "Upgrading an existing state" in
+# terraform/ovhcloud/README.md.
 resource "ovh_cloud_project_database_postgresql_user" "admin" {
-  service_name = var.service_name
-  cluster_id   = ovh_cloud_project_database.pg.id
-  name         = "avnadmin"
+  service_name   = var.service_name
+  cluster_id     = ovh_cloud_project_database.pg.id
+  name           = "avnadmin"
+  password_reset = "initial"
+
+  lifecycle {
+    ignore_changes = [password_reset]
+  }
 }
 
 # The control-plane database QoD expects (QOD_PG_DBNAME=qod). Tenant

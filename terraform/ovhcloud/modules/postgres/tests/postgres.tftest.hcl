@@ -44,3 +44,12 @@ run "ip_restrictions_must_be_cidrs" {
 
   expect_failures = [var.ip_restrictions]
 }
+
+run "admin_password_is_reset_at_creation" {
+  command = plan
+
+  assert {
+    condition     = ovh_cloud_project_database_postgresql_user.admin.name == "avnadmin" && ovh_cloud_project_database_postgresql_user.admin.password_reset != null && ovh_cloud_project_database_postgresql_user.admin.password_reset != ""
+    error_message = "the provider sets avnadmin's password only when password_reset changes: without it the password output is empty"
+  }
+}

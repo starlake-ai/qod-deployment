@@ -22,9 +22,13 @@ resource "ovh_cloud_project_network_private" "net" {
 # internet and the VM's public NIC is its only egress (FR-2). Private mode:
 # the subnet gets a gateway IP that the Public Cloud Gateway below takes, so
 # DHCP hands the VM a default route through it (SNAT egress, no inbound).
+# network_id is the regional OpenStack UUID: the API refuses the pn-<n>_<vlan>
+# id of the private network ("invalid uuid"). A state written before this
+# holds the pn- id: run modules/state-migration.jq on it before any plan (see
+# "Upgrading an existing state" in terraform/ovhcloud/README.md).
 resource "ovh_cloud_project_network_private_subnet_v2" "subnet" {
   service_name      = var.service_name
-  network_id        = ovh_cloud_project_network_private.net.id
+  network_id        = ovh_cloud_project_network_private.net.regions_openstack_ids[var.region]
   region            = var.region
   name              = "${var.name}-subnet"
   cidr              = var.cidr
