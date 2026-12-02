@@ -398,6 +398,18 @@ variable "telemetry_loki_password" {
   sensitive   = true
 }
 
+variable "telemetry_service_account_annotations" {
+  description = "Extra annotations of the collector's service account (collector_service_account), for example iam.gke.io/gcp-service-account on GKE."
+  type        = map(string)
+  default     = {}
+}
+
+variable "telemetry_pod_labels" {
+  description = "Extra labels of the collector pods, for example azure.workload.identity/use = \"true\"."
+  type        = map(string)
+  default     = {}
+}
+
 variable "storage_class" {
   description = "Storage class of the Prometheus and Loki volumes. Empty: the cluster default."
   type        = string

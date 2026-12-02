@@ -1122,3 +1122,71 @@ run "plans_with_unknown_cidrs" {
     error_message = "the module plans with unknown CIDRs"
   }
 }
+
+# --- Service accounts -------------------------------------------------------------
+
+run "service_accounts" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition     = output.service_account == { namespace = "qod", name = "qod-quack-on-demand" }
+    error_message = "the managers' service account, which query pods share, is the chart's fullname"
+  }
+
+  assert {
+    condition     = output.collector_service_account == { namespace = "qod-telemetry", name = "qod-otel-opentelemetry-collector" }
+    error_message = "the collector's service account is the collector chart's fullname in the telemetry namespace"
+  }
+}
+
+run "no_collector_service_account_without_telemetry" {
+  command = plan
+
+  assert {
+    condition     = output.collector_service_account == null
+    error_message = "telemetry_destination = none installs no collector"
+  }
+}
+
+run "collector_identity_inputs" {
+  command = plan
+
+  variables {
+    telemetry_destination                 = "in_cluster"
+    telemetry_service_account_annotations = { "iam.gke.io/gcp-service-account" = "qod-otel@qod-test.iam.gserviceaccount.com" }
+    telemetry_pod_labels                  = { "example.com/team" = "data" }
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).serviceAccount.annotations == { "iam.gke.io/gcp-service-account" = "qod-otel@qod-test.iam.gserviceaccount.com" }
+    error_message = "telemetry_service_account_annotations reach the collector's service account"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).podLabels == { "example.com/team" = "data" }
+    error_message = "telemetry_pod_labels reach the collector pods"
+  }
+}
+
+
+# The stacks bind identities to these service accounts and feed the results
+# back into the annotation inputs: the outputs must not wait for them.
+run "service_accounts_known_at_plan" {
+  command = plan
+
+  module {
+    source = "./tests/unknown-annotations"
+  }
+
+  assert {
+    condition = (
+      output.service_account == { namespace = "qod", name = "qod-quack-on-demand" } &&
+      output.collector_service_account == { namespace = "qod-telemetry", name = "qod-otel-opentelemetry-collector" }
+    )
+    error_message = "both service account outputs are known at plan, whatever the annotations"
+  }
+}

@@ -50,3 +50,13 @@ output "grafana_password_command" {
   description = "Prints the Grafana admin password. in_cluster only."
   value       = local.in_cluster ? "kubectl -n ${local.tns} get secret qod-grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d" : null
 }
+
+output "service_account" {
+  description = "Service account of the managers, which the query pods share: bind the object store identity to it (EKS Pod Identity association, Azure federated credential). Known at plan time."
+  value       = { namespace = var.namespace, name = local.fullname }
+}
+
+output "collector_service_account" {
+  description = "Service account of the OpenTelemetry Collector: bind the telemetry destination's identity to it. Null with telemetry_destination = none. Known at plan time."
+  value       = local.telemetry_enabled ? { namespace = local.tns, name = local.collector_service_account } : null
+}

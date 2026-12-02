@@ -6,6 +6,9 @@ locals {
     grafana    = "10.5.15"
   }
   collector_image_tag = "0.166.0"
+  # The collector chart's fullname for release "qod-otel", which names its
+  # service account.
+  collector_service_account = "qod-otel-opentelemetry-collector"
 
   dest       = var.telemetry_destination
   in_cluster = local.dest == "in_cluster"
@@ -143,6 +146,9 @@ locals {
       create = true
       rules  = [{ apiGroups = [""], resources = ["pods"], verbs = ["get", "list", "watch"] }]
     }
+    # Cloud destinations sign with this service account's identity.
+    serviceAccount  = { create = true, annotations = var.telemetry_service_account_annotations }
+    podLabels       = var.telemetry_pod_labels
     alternateConfig = local.collector_config
     extraEnvsFrom   = local.telemetry_secret ? [{ secretRef = { name = "qod-telemetry-auth" } }] : []
     # Query pods may run on tainted nodes; their logs must still be collected.
