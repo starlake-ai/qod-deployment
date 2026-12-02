@@ -193,7 +193,9 @@ bucket. Before choosing it:
   bandwidth and latency, not egress. Check current prices on the
   [Cloud Storage pricing](https://cloud.google.com/storage/pricing) page.
 - Google documents the cache as transparent to applications but does not name
-  the XML API or HMAC keys. See Status for what was measured.
+  the XML API or HMAC keys. Measured live: QoD's reads through the XML API,
+  signed with the HMAC key, are served by the cache (`anywhere_cache_hit=true`
+  on `ReadObject`; see Status).
 - Rapid Bucket (zonal buckets) is not offered: it refuses HMAC keys and XML
   multipart uploads, which DuckDB needs.
 
@@ -320,10 +322,13 @@ about 25 minutes from apply to the end of teardown.
 | Warm reads | see Warm queries on GCS |
 | Failover, allow-list, teardown | queries served with one manager left; a range without the runner refused TLS at once; nothing left after destroy |
 
-`high_performance` was applied once: the Anywhere Cache was created in 15
-minutes and QoD came up, but the run stopped before the cache check on a
-race in the shared smoke library (a write reached a manager that had not
-yet probed the new query pod), so whether XML API
-reads signed with an HMAC key hit the cache is not measured yet. Its destroy
-measured the grace period that sets the 75-minute wait (see
-"`high_performance`: Anywhere Cache").
+`high_performance` was applied twice. The Anywhere Cache was created in 15
+and 6 minutes, and the cluster checks passed as in the standard run up to the
+warm reads. The cache then served QoD's reads in europe-west1-b:
+`storage.googleapis.com/anywhere_cache/request_count` for the bucket counted
+150 `ReadObject` hits and 25 misses. Those were XML API requests signed with
+the HMAC key (the same series shows `CreateMultipartUpload` and `UploadPart`).
+The smoke test then stopped on its own state check (gcloud prints `running` in
+lower case; fixed since), so DuckLake maintenance, failover and the allow-list
+ran in the standard run only. The destroys measured the grace period that sets
+the 75-minute wait (see "`high_performance`: Anywhere Cache").
