@@ -286,3 +286,22 @@ run "sizes_are_variables" {
     error_message = "query pool size, count and disks follow the variables"
   }
 }
+
+run "catalog_and_data" {
+  command = plan
+
+  assert {
+    condition     = local.data_path == "az://ducklake/qod/"
+    error_message = "QoD writes to az://ducklake/qod/ (Blob API, both tiers)"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.qod_blob.role_definition_name == "Storage Blob Data Contributor"
+    error_message = "QoD's identity holds Storage Blob Data Contributor"
+  }
+
+  assert {
+    condition     = module.postgres.port == 5432 && module.storage.container == "ducklake"
+    error_message = "Flexible Server on 5432, container ducklake"
+  }
+}
