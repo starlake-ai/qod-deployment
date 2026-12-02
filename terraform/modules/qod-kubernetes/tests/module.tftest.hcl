@@ -406,6 +406,30 @@ run "telemetry_in_cluster" {
     condition     = length(yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom) == 2
     error_message = "the collector is admitted to scrape the managers"
   }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.processors["filter/qod_pods"].metrics.metric == ["resource.attributes[\"k8s.namespace.name\"] != \"qod\""]
+    error_message = "kubelet stats outside the QoD namespace are dropped"
+  }
+
+  assert {
+    condition = (
+      contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.metrics.processors, "filter/qod_pods") &&
+      !contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].processors, "filter/qod_pods") &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].receivers == ["prometheus"]
+    )
+    error_message = "the namespace filter applies to kubelet stats only, never to QoD's own metrics"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.receivers.prometheus.config.scrape_configs[0].kubernetes_sd_configs[0].selectors[0].field == "spec.nodeName=$${env:K8S_NODE_NAME}"
+    error_message = "each agent scrapes the managers on its own node only"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "qod-telemetry" && yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom[1].podSelector.matchLabels["app.kubernetes.io/name"] == "opentelemetry-collector"
+    error_message = "the second chart ingress peer is the collector in the telemetry namespace"
+  }
 }
 
 run "telemetry_otlp" {
@@ -459,5 +483,10 @@ run "telemetry_remote_write" {
       !strcontains(helm_release.otel[0].values[0], "loki-password-for-tests")
     )
     error_message = "passwords never appear in Helm values"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.extensions["basic_auth/metrics"].client_auth.password == "$${env:RW_PASSWORD}" && contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.extensions, "basic_auth/logs")
+    error_message = "basic auth reads its passwords from the environment and both authenticators are enabled"
   }
 }

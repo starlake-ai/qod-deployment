@@ -172,6 +172,7 @@ locals {
       "kubernetes-service-endpoints", "kubernetes-service-endpoints-slow", "prometheus-pushgateway",
       "kubernetes-services", "kubernetes-pods", "kubernetes-pods-slow",
     ] : j => { enabled = false } }
+    # No scraping, so no Kubernetes API access: enable rbac before adding any scrape job.
     rbac                       = { create = false }
     alertmanager               = { enabled = false }
     "kube-state-metrics"       = { enabled = false }
