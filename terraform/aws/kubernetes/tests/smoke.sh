@@ -264,6 +264,46 @@ kubectl -n default delete pod qod-smoke-raid --wait=false >/dev/null
 echo "$RAID"
 case "$(head -1 <<<"$RAID")" in /dev/md*) ;; *) fail "/var/lib/kubelet on $QNODE is not on the md RAID: $RAID" ;; esac
 
+step "EBS CSI: a gp3 volume binds and takes a write (IMDS hop limit 1)"
+kubectl apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: qod-smoke-ebs
+  namespace: default
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: gp3
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: qod-smoke-ebs
+  namespace: default
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: public.ecr.aws/docker/library/busybox:1.37
+      command: [sh, -c, "echo qod-smoke > /data/probe && sync && cat /data/probe"]
+      volumeMounts: [{ name: data, mountPath: /data }]
+  volumes: [{ name: data, persistentVolumeClaim: { claimName: qod-smoke-ebs } }]
+EOF
+# shellcheck disable=SC2016 # expanded by the inner shell
+with_timeout 300 bash -c 'until [ -n "$(kubectl -n default get pod qod-smoke-ebs -o jsonpath="{.status.containerStatuses[0].state.terminated.exitCode}")" ]; do sleep 2; done' \
+  || { kubectl -n default describe pvc qod-smoke-ebs | tail -15; fail "the gp3 probe pod never finished"; }
+EBS_PV="$(kubectl -n default get pvc qod-smoke-ebs -o jsonpath='{.spec.volumeName}')"
+PV_NAMES+=" $EBS_PV"
+[ "$(kubectl -n default logs qod-smoke-ebs)" = qod-smoke ] || fail "the gp3 volume $EBS_PV did not take the write"
+kubectl -n default delete pod qod-smoke-ebs --wait=true >/dev/null
+kubectl -n default delete pvc qod-smoke-ebs --wait=true >/dev/null
+# Reclaim policy Delete: the driver deletes the EBS volume while the cluster runs.
+# shellcheck disable=SC2016 # expanded by the inner shell
+with_timeout 300 bash -c 'until ! kubectl get pv "$0" >/dev/null 2>&1; do sleep 2; done' "$EBS_PV" \
+  || fail "PV $EBS_PV (and its EBS volume) was not deleted"
+echo "gp3 volume $EBS_PV bound, written and deleted"
+
 if [ "$TIER" = high_performance ]; then
   step "query nodes in the directory bucket's AZ"
   AZ_ID="$(echo "$BUCKET" | sed -n 's/.*--\([a-z0-9-]*\)--x-s3$/\1/p')"
