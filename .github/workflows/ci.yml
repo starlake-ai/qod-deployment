@@ -36,6 +36,7 @@ jobs:
           - terraform/gcp/single-node
           - terraform/gcp/fleet
           - terraform/gcp/cloud-run
+          - terraform/gcp/kubernetes
           - terraform/azure/single-node
           - terraform/azure/fleet
           - terraform/ovhcloud/single-node

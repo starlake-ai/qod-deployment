@@ -16,3 +16,4 @@ crash.log
 !/single-node/.terraform.lock.hcl
 !/fleet/.terraform.lock.hcl
 !/cloud-run/.terraform.lock.hcl
+!/kubernetes/.terraform.lock.hcl

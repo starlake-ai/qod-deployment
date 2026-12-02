@@ -345,3 +345,45 @@ run "kube_api_holds_the_private_endpoint" {
     error_message = "the managers reach the control plane's private endpoint (what the kubernetes endpoints hold) and the ClusterIP"
   }
 }
+
+run "nothing_is_exposed_by_default" {
+  command = plan
+
+  assert {
+    condition     = output.lb_address == null
+    error_message = "no load balancer while flightsql_allowed_cidrs is empty"
+  }
+}
+
+run "outputs_for_operators" {
+  command = plan
+
+  variables {
+    bucket_name = "qod-test-bucket"
+  }
+
+  assert {
+    condition     = yamldecode(output.query_pool_placement).nodeSelector["qod.starlake.ai/pool"] == "query" && yamldecode(output.query_pool_placement).tolerations[0].effect == "NoSchedule"
+    error_message = "the placement block to paste under a pool's cohorts"
+  }
+
+  assert {
+    condition     = output.kubeconfig_command == "KUBECONFIG=$PWD/kubeconfig gcloud container clusters get-credentials qod-gke --zone europe-west1-b --project test-project"
+    error_message = "credentials go to a kubeconfig of their own, never ~/.kube/config"
+  }
+
+  assert {
+    condition     = output.empty_bucket_command == "gcloud storage rm -r 'gs://qod-test-bucket/**'" && output.data_path == "s3://qod-test-bucket/qod/"
+    error_message = "the bucket is named in the outputs"
+  }
+
+  assert {
+    condition     = strcontains(output.logs_command, "resource.labels.namespace_name=\"qod\"") && output.metrics_query == "{job=\"quack-on-demand\", cluster=\"qod-gke\"}"
+    error_message = "where to find QoD's logs and metrics with google_cloud"
+  }
+
+  assert {
+    condition     = output.anywhere_cache_zone == null && output.collector_principal != null
+    error_message = "no cache on the standard tier; the collector principal is shown"
+  }
+}
