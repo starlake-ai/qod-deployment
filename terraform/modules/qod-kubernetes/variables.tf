@@ -170,7 +170,7 @@ variable "lb_annotations" {
 }
 
 variable "client_extra_peers" {
-  description = "In-cluster pods allowed to reach the client and admin ports, for load balancers that forward from pods (k3s ServiceLB). Each entry needs at least one label map."
+  description = "In-cluster pods trusted to forward client traffic (k3s ServiceLB pods, an in-cluster proxy). They are admitted to Flight SQL and Quack, and to 20900 when rest_ui_public is on: list forwarders only, never ordinary client pods (those use the qod.starlake.ai/client=true label). Each entry needs at least one label map."
   type = list(object({
     namespace_labels = optional(map(string), {})
     pod_labels       = optional(map(string), {})

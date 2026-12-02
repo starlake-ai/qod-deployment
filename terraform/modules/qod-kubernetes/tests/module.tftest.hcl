@@ -258,6 +258,11 @@ run "clients_allowed" {
     condition     = length(kubernetes_service_v1.admin_ui) == 0
     error_message = "the admin port stays private unless rest_ui_public"
   }
+
+  assert {
+    condition     = [for p in kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].ports : p.port] == ["flightsql", "quack"]
+    error_message = "the client policy admits the data ports only, never rest-ui"
+  }
 }
 
 run "admin_ui_public" {
@@ -282,6 +287,21 @@ run "admin_ui_public" {
     condition     = length(kubernetes_service_v1.client) == 0
     error_message = "the admin Service does not expose the data ports"
   }
+
+  assert {
+    condition     = [for p in kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress[0].ports : p.port] == ["rest-ui"]
+    error_message = "the admin policy admits 20900 (rest-ui) only, never the data ports"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.admin_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "203.0.113.4/32"
+    error_message = "the admin policy admits operator_cidr"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress) == 0
+    error_message = "the operator range is not admitted to the data ports"
+  }
 }
 
 run "node_port" {
@@ -301,6 +321,16 @@ run "node_port" {
     condition     = kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "198.51.100.0/24"
     error_message = "on NodePort the NetworkPolicy alone filters clients"
   }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges == null || length(kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges) == 0
+    error_message = "NodePort carries no load balancer source ranges"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].external_traffic_policy == "Local"
+    error_message = "NodePort keeps client IPs too, so the NetworkPolicy can filter them"
+  }
 }
 
 run "extra_peers" {
@@ -317,5 +347,13 @@ run "extra_peers" {
   assert {
     condition     = length(kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from) == 2
     error_message = "the client policy admits the allowed CIDRs and the extra peer"
+  }
+
+  assert {
+    condition = (
+      kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[1].namespace_selector[0].match_labels["kubernetes.io/metadata.name"] == "kube-system" &&
+      kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[1].pod_selector[0].match_labels["svccontroller.k3s.cattle.io/svcnamespace"] == "qod"
+    )
+    error_message = "an extra peer is one element holding both selectors (AND), not two peers (OR)"
   }
 }
