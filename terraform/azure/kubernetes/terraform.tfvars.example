@@ -26,7 +26,7 @@ location = "francecentral"
 
 # --- Catalog and data -----------------------------------------------------------
 
-# db_sku                   = "B_Standard_B2s"    # GP_Standard_D2ds_v5 for sustained load
+# db_sku                   = "GP_Standard_D2ds_v5" # B_Standard_B2s where Burstable is offered
 # db_storage_mb            = 32768
 # db_version               = "16"
 # object_storage_tier      = "standard"          # "high_performance": Premium block blob
