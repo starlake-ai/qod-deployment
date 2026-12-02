@@ -3,6 +3,7 @@ locals {
   # empty: the chart reads an empty list as "everyone". Outside traffic is
   # admitted per port by the policies in exposure.tf.
   in_cluster_peers = concat(
+    # Any pod in any namespace that carries this label is a trusted in-cluster client.
     [{
       namespaceSelector = {}
       podSelector       = { matchLabels = { (local.client_label) = "true" } }

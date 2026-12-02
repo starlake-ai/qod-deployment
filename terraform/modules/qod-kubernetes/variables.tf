@@ -236,10 +236,20 @@ variable "kube_api" {
     cidrs = ["0.0.0.0/0"]
     ports = [443, 6443]
   }
+
+  validation {
+    condition     = length(var.kube_api.cidrs) > 0
+    error_message = "kube_api.cidrs must not be empty: a NetworkPolicy egress rule without destinations opens the ports to every address."
+  }
+
+  validation {
+    condition     = alltrue([for c in var.kube_api.cidrs : can(cidrhost(c, 0))])
+    error_message = "Every kube_api.cidrs entry must be a CIDR such as 192.0.2.10/32."
+  }
 }
 
 variable "extra_egress" {
-  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example)."
+  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example). An entry with no cidrs and no labels opens its port to every destination (used for an external S3 endpoint on a non-443 port)."
   type = list(object({
     port             = number
     cidrs            = optional(list(string), [])
@@ -247,6 +257,11 @@ variable "extra_egress" {
     pod_labels       = optional(map(string), {})
   }))
   default = []
+
+  validation {
+    condition     = alltrue(flatten([for r in var.extra_egress : [for c in r.cidrs : can(cidrhost(c, 0))]]))
+    error_message = "Every extra_egress cidrs entry must be a CIDR."
+  }
 }
 
 # --- Telemetry ----------------------------------------------------------------

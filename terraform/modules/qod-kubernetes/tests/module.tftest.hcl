@@ -135,6 +135,11 @@ run "pod_identity_has_no_s3_secret" {
     condition     = length(kubernetes_secret_v1.s3) == 0 && !can(yamldecode(helm_release.qod.values[0]).s3.existingSecret)
     error_message = "without keys, no S3 Secret: query pods use their credential chain"
   }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).s3.accessKey == ""
+    error_message = "no access key is passed when using pod identity"
+  }
 }
 
 run "provided_tls_skips_generation" {
@@ -166,5 +171,39 @@ run "extra_egress_reaches_the_chart" {
   assert {
     condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].ports[0].port == 8333
     error_message = "extra_egress is appended to the chart's query pod policy"
+  }
+}
+
+run "kube_api_cidrs_cannot_be_empty" {
+  command = plan
+  variables { kube_api = { cidrs = [], ports = [6443] } }
+  expect_failures = [var.kube_api]
+}
+
+run "manager_egress_shape" {
+  command = plan
+
+  variables {
+    kube_api = { cidrs = ["192.0.2.10/32"], ports = [6443] }
+    extra_egress = [{
+      port             = 8333
+      namespace_labels = { "kubernetes.io/metadata.name" = "qod-data" }
+      pod_labels       = { "app.kubernetes.io/name" = "seaweedfs" }
+    }]
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.manager_egress.spec[0].egress) == 2
+    error_message = "one egress rule for the Kubernetes API, one per extra_egress entry"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].cidr == "192.0.2.10/32" && kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].ports[0].port == "6443"
+    error_message = "managers reach the API server addresses on its port only"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].pod_selector[0].match_labels["app.kubernetes.io/name"] == "seaweedfs"
+    error_message = "extra_egress reaches the managers' policy with its selectors"
   }
 }
