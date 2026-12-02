@@ -32,9 +32,11 @@ exists anywhere.
 - Quotas in the region: "Running On-Demand Standard instances" of at least
   24 vCPU with the defaults (2 x m6i.xlarge, 2 x r5d.2xlarge); one Elastic IP
   (NAT gateway).
-- One stack per `name_prefix` and account region: the RDS, IAM and log group
-  names derive from it (the fleet and single-node stacks use the same
-  default, `qod`).
+- One stack per `name_prefix` in an account: the IAM role names derive from
+  it and IAM is global to the account, so two stacks with the same
+  `name_prefix` collide even in different regions; the RDS instance, the log
+  groups and the cluster collide within a region. The fleet and single-node
+  stacks use the same default, `qod`: give each stack its own prefix.
 
 ## Deploy
 
@@ -50,6 +52,23 @@ kubectl -n qod get pods
 
 The kubeconfig goes to its own file in this directory (gitignored), never to
 `~/.kube/config`.
+
+If the first apply fails in the kubernetes or helm resources (the cluster's
+endpoint does not exist yet when Terraform plans them), create the cluster
+and what QoD needs on it first, then apply everything:
+
+```bash
+terraform apply \
+  -target=aws_eks_node_group.system -target=aws_eks_node_group.query \
+  -target=aws_eks_addon.coredns -target=aws_eks_addon.ebs_csi \
+  -target=aws_eks_access_policy_association.admin
+terraform apply
+```
+
+Changing `service_cidr` or `name_prefix` later replaces the cluster, and with
+it everything the kubernetes and helm providers manage, while those providers
+still point at the old cluster: `terraform destroy` first, then apply with the
+new values.
 
 | Variable | Default | What it does |
 | --- | --- | --- |
@@ -100,8 +119,8 @@ ingestion per GB and every metric and dimension set as a custom metric. The
 module bounds them with `metric_declarations` on its two EMF exporters
 (QoD's series per manager, tenant and pool; the QoD pods' CPU and memory) and
 drops unselected series in the collector, so they are not ingested as log
-events either: see the module README, "Telemetry". Widening the bound is a
-change to the module. Query nodes are the bulk of
+events either: see the module README, "Telemetry" (that section lands with
+the module's cloud hooks, PR 2). Widening the bound is a change to the module. Query nodes are the bulk of
 the bill: size `query_node_count` to your pools.
 
 ## First use
@@ -188,7 +207,10 @@ volumes: see the on-prem README, "Monitoring".
   `qod-quack-on-demand` service account) reaches the DuckLake bucket and
   nothing else; the collector's role writes to the QoD log groups only; the
   EBS CSI driver has its own. All three are EKS Pod Identity roles that trust
-  this cluster only.
+  this cluster only, and only for their own namespace and service account
+  (the `kubernetes-namespace` and `kubernetes-service-account` session tags).
+  The collector gets `logs:CreateLogStream` and `logs:PutLogEvents` on its two
+  log groups and nothing else: the stack creates the groups.
 - **Instance metadata:** IMDSv2 only, hop limit 1: no pod reaches a node's
   role. Query pods run user SQL.
 - **NetworkPolicies:** enforced by the Amazon VPC CNI network policy agent
@@ -224,8 +246,10 @@ only with `db_skip_final_snapshot = false`.
 
 `tests/smoke.sh` creates the whole stack in your account (about 1 USD per
 hour; a run takes about 1 hour), runs the shared cluster checks through the
-NLB plus EKS checks (query nodes on an NVMe RAID0, query pods signing with
-Pod Identity and no key anywhere, DuckLake files in the bucket, CloudWatch
-logs and metrics), destroys it and checks nothing of the run is left. Set
+NLB plus EKS checks (an empty second plan; query nodes on an NVMe RAID0; a
+gp3 volume through the EBS CSI driver; pool `bi` placed on the query nodes
+with `query_pool_placement`, its query pods signing with Pod Identity and no
+key anywhere; DuckLake files in the bucket; CloudWatch logs and metrics),
+destroys it and checks nothing of the run is left before it prints `PASS`. Set
 `CLIENT_CIDR` to your public address as /32 and `TIER=high_performance` for
 S3 Express; its header lists every input.
