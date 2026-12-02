@@ -1056,3 +1056,69 @@ run "manager_env_refuses_s3_keys" {
   variables { manager_env = { QOD_S3_ENDPOINT = "https://s3.example.com" } }
   expect_failures = [var.manager_env]
 }
+
+# --- Network policy: PostgreSQL CIDR, object store CIDRs -----------------------
+
+run "postgres_cidr" {
+  command = plan
+  variables { postgres = { host = "192.0.2.4", user = "qod", cidr = "192.0.2.0/24" } }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.postgres == { port = 5432, cidr = "192.0.2.0/24" }
+    error_message = "postgres.cidr narrows the chart's PostgreSQL egress for managers and query pods"
+  }
+}
+
+run "postgres_without_cidr" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.postgres == { port = 5432 }
+    error_message = "without postgres.cidr the chart keeps the port open to every address"
+  }
+
+  assert {
+    condition     = !can(yamldecode(helm_release.qod.values[0]).networkPolicy.objectStore)
+    error_message = "without object_store_cidrs the chart's default (443 everywhere) stays"
+  }
+}
+
+run "rejects_a_bad_postgres_cidr" {
+  command = plan
+  variables { postgres = { host = "192.0.2.4", user = "qod", cidr = "192.0.2.4" } }
+  expect_failures = [var.postgres]
+}
+
+run "object_store_cidrs" {
+  command = plan
+  variables { object_store_cidrs = ["198.51.100.0/24", "203.0.113.0/24"] }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.objectStore.cidrs == ["198.51.100.0/24", "203.0.113.0/24"]
+    error_message = "object_store_cidrs narrows the query pods' 443 egress"
+  }
+}
+
+run "rejects_a_bad_object_store_cidr" {
+  command = plan
+  variables { object_store_cidrs = ["198.51.100.1"] }
+  expect_failures = [var.object_store_cidrs]
+}
+
+
+# --- CIDRs unknown at plan --------------------------------------------------------
+
+# Cloud stacks pass kube_api.cidrs and postgres.cidr that are known only after
+# apply. The harness calls the module with such values: the plan must succeed.
+run "plans_with_unknown_cidrs" {
+  command = plan
+
+  module {
+    source = "./tests/unknown-cidr"
+  }
+
+  assert {
+    condition     = output.namespace == "qod"
+    error_message = "the module plans with unknown CIDRs"
+  }
+}

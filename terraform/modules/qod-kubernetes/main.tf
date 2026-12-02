@@ -52,12 +52,18 @@ locals {
     cidrs   = length(r.cidrs) + length(r.namespace_labels) + length(r.pod_labels) == 0 ? ["0.0.0.0/0"] : r.cidrs
   })]
 
-  # except list of every IPv4 CIDR this module renders: IMDS whenever the CIDR
-  # holds it (0.0.0.0/0 above all). Only an explicit 169.254.169.254/32 opens it.
-  imds_except = { for c in distinct(concat(var.kube_api.cidrs, flatten(local.extra_egress[*].cidrs))) : c => (
+  # The except list of every IPv4 CIDR this module renders: IMDS whenever the
+  # CIDR holds it (0.0.0.0/0 above all). Only an explicit 169.254.169.254/32
+  # opens it. Lists parallel to the CIDR lists, never a map keyed by CIDR: a
+  # cloud stack's CIDRs (a private API endpoint) can be unknown until apply.
+  kube_api_except = [for c in var.kube_api.cidrs : (
     !strcontains(c, ":") && tonumber(split("/", c)[1]) < 32 &&
     cidrhost("169.254.169.254/${split("/", c)[1]}", 0) == cidrhost(c, 0)
-  ) ? [local.imds_cidr] : [] }
+  ) ? [local.imds_cidr] : []]
+  extra_egress_except = [for r in local.extra_egress : [for c in r.cidrs : (
+    !strcontains(c, ":") && tonumber(split("/", c)[1]) < 32 &&
+    cidrhost("169.254.169.254/${split("/", c)[1]}", 0) == cidrhost(c, 0)
+  ) ? [local.imds_cidr] : []]]
 }
 
 resource "kubernetes_namespace_v1" "qod" {
@@ -187,7 +193,7 @@ resource "kubernetes_network_policy_v1" "manager_egress" {
         content {
           ip_block {
             cidr   = to.value
-            except = local.imds_except[to.value]
+            except = local.kube_api_except[to.key]
           }
         }
       }
@@ -205,7 +211,7 @@ resource "kubernetes_network_policy_v1" "manager_egress" {
           content {
             ip_block {
               cidr   = to.value
-              except = local.imds_except[to.value]
+              except = local.extra_egress_except[egress.key][to.key]
             }
           }
         }

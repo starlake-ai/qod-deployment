@@ -17,9 +17,9 @@ locals {
   # extra_egress in the chart's raw NetworkPolicy shape, appended to the
   # query pod policy (networkPolicy.extraEgress). Never an empty "to": see
   # local.extra_egress.
-  extra_egress_raw = [for r in local.extra_egress : {
+  extra_egress_raw = [for i, r in local.extra_egress : {
     to = concat(
-      [for c in r.cidrs : { ipBlock = merge({ cidr = c }, length(local.imds_except[c]) > 0 ? { except = local.imds_except[c] } : {}) }],
+      [for j, c in r.cidrs : { ipBlock = merge({ cidr = c }, length(local.extra_egress_except[i][j]) > 0 ? { except = local.extra_egress_except[i][j] } : {}) }],
       r.any_pod ? [{ namespaceSelector = {} }] : [],
       length(r.namespace_labels) + length(r.pod_labels) > 0 ? [merge(
         length(r.namespace_labels) > 0 ? { namespaceSelector = { matchLabels = r.namespace_labels } } : {},
@@ -140,16 +140,22 @@ locals {
       }
     }
 
-    networkPolicy = {
-      enabled     = true
-      ingressFrom = local.in_cluster_peers
-      postgres    = { port = var.postgres.port }
-      extraEgress = local.extra_egress_raw
-      # The chart opens 21900-22500 between managers and query pods, but its
-      # Kubernetes backend starts query pods on 8080 (QOD_K8S_QUACK_PORT
-      # default), so the manager could never reach them.
-      nodePortRange = { from = local.query_pod_port, to = local.query_pod_port }
-    }
+    networkPolicy = merge(
+      {
+        enabled     = true
+        ingressFrom = local.in_cluster_peers
+        # The chart takes one CIDR, the single ipBlock of the managers' and
+        # query pods' PostgreSQL rule; without it the port opens to every address.
+        postgres    = merge({ port = var.postgres.port }, var.postgres.cidr != "" ? { cidr = var.postgres.cidr } : {})
+        extraEgress = local.extra_egress_raw
+        # The chart opens 21900-22500 between managers and query pods, but its
+        # Kubernetes backend starts query pods on 8080 (QOD_K8S_QUACK_PORT
+        # default), so the manager could never reach them.
+        nodePortRange = { from = local.query_pod_port, to = local.query_pod_port }
+      },
+      # The query pods' 443 rule; the managers read no data file.
+      length(var.object_store_cidrs) > 0 ? { objectStore = { cidrs = var.object_store_cidrs } } : {},
+    )
 
     metrics = { sink = "prometheus" }
   }

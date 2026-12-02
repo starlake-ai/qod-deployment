@@ -60,13 +60,19 @@ variable "admin_password" {
 # --- Catalog ------------------------------------------------------------------
 
 variable "postgres" {
-  description = "PostgreSQL for the control plane and the DuckLake catalogs. user must own database and have CREATEDB, without superuser."
+  description = "PostgreSQL for the control plane and the DuckLake catalogs. user must own database and have CREATEDB, without superuser. cidr (one CIDR) narrows the managers' and query pods' egress on port to that range; empty: port to every address."
   type = object({
     host     = string
     port     = optional(number, 5432)
     user     = string
     database = optional(string, "qod")
+    cidr     = optional(string, "")
   })
+
+  validation {
+    condition     = var.postgres.cidr == "" || can(cidrhost(var.postgres.cidr, 0))
+    error_message = "postgres.cidr must be empty or one CIDR such as 192.0.2.0/24."
+  }
 }
 
 variable "postgres_password" {
@@ -303,6 +309,17 @@ variable "kube_api" {
   validation {
     condition     = alltrue([for c in var.kube_api.cidrs : can(cidrhost(c, 0))])
     error_message = "Every kube_api.cidrs entry must be a CIDR such as 192.0.2.10/32."
+  }
+}
+
+variable "object_store_cidrs" {
+  description = "Ranges the query pods reach the object store in, on 443. Empty: 443 to every address. With azure, include Entra ID (login.microsoftonline.com) too: the query pods fetch their token there. The managers read no data file."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.object_store_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every object_store_cidrs entry must be a CIDR such as 198.51.100.0/24."
   }
 }
 
