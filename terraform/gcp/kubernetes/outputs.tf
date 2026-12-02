@@ -87,8 +87,8 @@ output "collector_principal" {
 }
 
 output "logs_command" {
-  description = "QoD's recent logs in Cloud Logging (google_cloud only)."
-  value       = local.google_cloud ? "gcloud logging read 'resource.labels.cluster_name=\"${google_container_cluster.this.name}\" AND resource.labels.namespace_name=\"${var.namespace}\"' --project ${var.project} --freshness 1h --limit 20" : null
+  description = "QoD's recent logs in Cloud Logging (google_cloud only): the collector's log qod, not GKE's own events for the namespace."
+  value       = local.google_cloud ? "gcloud logging read 'logName=\"projects/${var.project}/logs/qod\" AND resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"${google_container_cluster.this.name}\" AND resource.labels.namespace_name=\"${var.namespace}\"' --project ${var.project} --freshness 1h --limit 20" : null
 }
 
 output "metrics_query" {

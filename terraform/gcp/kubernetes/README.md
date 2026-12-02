@@ -175,7 +175,9 @@ With `google_cloud`:
 - **Metrics:** Cloud Monitoring, Metrics Explorer, PromQL, starting from the
   selector `terraform output -raw metrics_query` prints.
 - **Logs:** `eval "$(terraform output -raw logs_command)"`, or Logs Explorer
-  with `resource.labels.namespace_name="qod"`.
+  with `logName="projects/<project>/logs/qod" AND resource.labels.namespace_name="qod"`.
+  The collector writes to the log `qod`; GKE's own events for the namespace
+  are in `logs/events`.
 - GKE's own agent ships system logs only (`SYSTEM_COMPONENTS`): QoD's logs
   reach Cloud Logging once, through the collector.
 - The collector's Kubernetes service account holds

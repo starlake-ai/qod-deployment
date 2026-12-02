@@ -378,7 +378,7 @@ run "outputs_for_operators" {
   }
 
   assert {
-    condition     = strcontains(output.logs_command, "resource.labels.namespace_name=\"qod\"") && output.metrics_query == "{job=\"quack-on-demand\", cluster=\"qod-gke\"}"
+    condition     = strcontains(output.logs_command, "resource.labels.namespace_name=\"qod\"") && strcontains(output.logs_command, "logName=\"projects/test-project/logs/qod\" AND resource.type=\"k8s_container\"") && output.metrics_query == "{job=\"quack-on-demand\", cluster=\"qod-gke\"}"
     error_message = "where to find QoD's logs and metrics with google_cloud"
   }
 

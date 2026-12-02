@@ -270,14 +270,16 @@ for i in $(seq 1 40); do
       | perl -MJSON::PP -e 'exit(@{ decode_json(join "", <STDIN>)->{data}{result} // [] } ? 0 : 1)' && metrics=1 || true
   fi
   if [ "$logs" = 0 ]; then
-    [ -n "$(gcloud logging read "resource.labels.cluster_name=\"$CLUSTER\" AND resource.labels.namespace_name=\"qod\" AND timestamp>=\"$T0\"" \
+    # The collector's log only: GKE's SYSTEM_COMPONENTS logging also ships
+    # the namespace's Kubernetes events (logs/events, k8s_pod).
+    [ -n "$(gcloud logging read "logName=\"projects/$PROJECT/logs/qod\" AND resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"$CLUSTER\" AND resource.labels.namespace_name=\"qod\" AND timestamp>=\"$T0\"" \
       --project "$PROJECT" --limit 1 --format='value(insertId)' 2>/dev/null)" ] && logs=1 || true
   fi
   [ "$metrics$logs" = 11 ] && break
   sleep 15
 done
 [ "$metrics" = 1 ] || fail "no quack-on-demand series of $CLUSTER in Managed Service for Prometheus"
-[ "$logs" = 1 ] || fail "no qod namespace log of $CLUSTER in Cloud Logging"
+[ "$logs" = 1 ] || fail "no log of the collector (logs/qod, k8s_container) for $CLUSTER/qod in Cloud Logging"
 echo "metrics and logs found after about $(( (i - 1) * 15 )) s"
 
 step "a pool on the query nodes, with the external file cache on (query_pool_placement)"
