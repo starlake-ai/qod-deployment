@@ -173,3 +173,85 @@ run "ldp_on_its_syslog_port" {
     error_message = "LDP's RFC 5424 syslog TLS port by default"
   }
 }
+
+# --- Network, cluster and node pools -----------------------------------------------
+
+run "cluster_defaults" {
+  command = plan
+
+  assert {
+    condition     = ovh_cloud_project_kube.this.region == "GRA9" && ovh_cloud_project_kube.this.plan == "free" && ovh_cloud_project_kube.this.name == "qod-mks"
+    error_message = "a Free cluster in GRA9 by default"
+  }
+
+  assert {
+    condition     = one(ovh_cloud_project_kube.this.private_network_configuration).private_network_routing_as_default == false && one(ovh_cloud_project_kube.this.private_network_configuration).default_vrack_gateway == ""
+    error_message = "Free-plan nodes keep their public IP as default route (S3 does not go through the gateway)"
+  }
+
+  assert {
+    condition     = module.network.cidr == "192.168.144.0/24"
+    error_message = "the cluster, the database and the load balancers share the vRack subnet"
+  }
+
+  assert {
+    condition     = ovh_cloud_project_kube_nodepool.system.flavor_name == "c3-8" && ovh_cloud_project_kube_nodepool.system.desired_nodes == 1 && length(one(one(ovh_cloud_project_kube_nodepool.system.template).spec).taints) == 0
+    error_message = "one untainted c3-8 system node by default"
+  }
+
+  assert {
+    condition     = ovh_cloud_project_kube_nodepool.query.flavor_name == "c3-32" && ovh_cloud_project_kube_nodepool.query.desired_nodes == 1 && ovh_cloud_project_kube_nodepool.query.autoscale == false
+    error_message = "one c3-32 query node (400 GB local root disk) by default: 40 GB of RAM with the system node, within the 44 GB GRA9 quota"
+  }
+
+  assert {
+    condition     = one(one(ovh_cloud_project_kube_nodepool.query.template).metadata).labels["qod.starlake.ai/pool"] == "query"
+    error_message = "query nodes carry the label query_pool_placement selects"
+  }
+
+  assert {
+    condition     = length(one(one(ovh_cloud_project_kube_nodepool.query.template).spec).taints) == 1 && one(one(ovh_cloud_project_kube_nodepool.query.template).spec).taints[0]["key"] == "qod.starlake.ai/query" && one(one(ovh_cloud_project_kube_nodepool.query.template).spec).taints[0]["value"] == "true" && one(one(ovh_cloud_project_kube_nodepool.query.template).spec).taints[0]["effect"] == "NoSchedule"
+    error_message = "query nodes are tainted so only placed query pods run there"
+  }
+
+  assert {
+    condition     = time_sleep.volume_release.destroy_duration == "90s"
+    error_message = "destroy waits for the CSI driver to delete released volumes before the cluster goes"
+  }
+}
+
+run "standard_plan_rbx" {
+  command = plan
+
+  variables {
+    region    = "RBX-A"
+    plan      = "standard"
+    s3_region = "rbx"
+  }
+
+  assert {
+    condition     = ovh_cloud_project_kube.this.plan == "standard" && one(ovh_cloud_project_kube_nodepool.query.attach_floating_ips).enabled == true
+    error_message = "on the Standard plan, query nodes get a floating IP so S3 traffic bypasses the gateway"
+  }
+
+  assert {
+    condition     = ovh_cloud_project_kube_nodepool.query.availability_zones == null && ovh_cloud_project_kube_nodepool.system.availability_zones == null
+    error_message = "a 1-AZ region takes no zone"
+  }
+}
+
+run "multi_az_pins_both_pools_to_the_zone" {
+  command = plan
+
+  variables {
+    region            = "EU-WEST-PAR"
+    plan              = "standard"
+    availability_zone = "eu-west-par-a"
+    s3_region         = "eu-west-par"
+  }
+
+  assert {
+    condition     = join(",", ovh_cloud_project_kube_nodepool.system.availability_zones) == "eu-west-par-a" && join(",", ovh_cloud_project_kube_nodepool.query.availability_zones) == "eu-west-par-a"
+    error_message = "3-AZ regions pin both pools to the zone"
+  }
+}
