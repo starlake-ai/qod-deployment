@@ -383,3 +383,136 @@ run "in_cluster_creates_no_azure_monitor" {
     error_message = "in_cluster keeps telemetry in the cluster"
   }
 }
+
+run "module_wiring" {
+  command = plan
+
+  assert {
+    condition     = azurerm_federated_identity_credential.qod.subject == "system:serviceaccount:qod:qod-quack-on-demand"
+    error_message = "QoD's federated credential trusts the module's service account"
+  }
+
+  assert {
+    condition     = azurerm_federated_identity_credential.collector[0].subject == "system:serviceaccount:qod-telemetry:qod-otel-opentelemetry-collector"
+    error_message = "the collector's federated credential trusts the module's collector service account"
+  }
+
+  assert {
+    condition     = azurerm_federated_identity_credential.qod.audience == tolist(["api://AzureADTokenExchange"]) && azurerm_federated_identity_credential.collector[0].audience == tolist(["api://AzureADTokenExchange"])
+    error_message = "Workload Identity audience"
+  }
+
+  assert {
+    condition     = output.data_path == "az://ducklake/qod/" && output.namespace == "qod"
+    error_message = "outputs: data path and namespace"
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.query_pool_placement).nodeSelector["qod.starlake.ai/pool"] == "query" &&
+      yamldecode(output.query_pool_placement).tolerations[0].key == "qod.starlake.ai/query" &&
+      yamldecode(output.query_pool_placement).tolerations[0].effect == "NoSchedule"
+    )
+    error_message = "query_pool_placement echoes the query pool's label and taint"
+  }
+
+  assert {
+    condition     = output.lb_address == null
+    error_message = "nothing is exposed while flightsql_allowed_cidrs is empty"
+  }
+}
+
+run "telemetry_none_has_no_collector_credential" {
+  command = plan
+
+  variables {
+    telemetry_destination = "none"
+  }
+
+  assert {
+    condition     = length(azurerm_federated_identity_credential.collector) == 0
+    error_message = "no collector, no federated credential"
+  }
+
+  assert {
+    condition     = output.prometheus_query_endpoint == null && output.log_analytics_workspace_id == null
+    error_message = "no Azure Monitor outputs without azure_monitor"
+  }
+}
+
+# Ids are only known after apply: a mocked apply checks the wiring between
+# resources. The data collection rule and endpoint are data sources, set here.
+run "azure_wiring" {
+  command = apply
+
+  override_resource {
+    target = azurerm_subnet.nodes
+    values = {
+      id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/qodaks-rg/providers/Microsoft.Network/virtualNetworks/qodaks-vnet/subnets/qodaks-nodes"
+    }
+  }
+
+  override_data {
+    target = data.azurerm_monitor_data_collection_endpoint.prometheus[0]
+    values = {
+      metrics_ingestion_endpoint = "https://qodaks-amw-a1b2.westeurope-1.metrics.ingest.monitor.azure.com"
+    }
+  }
+
+  override_data {
+    target = data.azurerm_monitor_data_collection_rule.prometheus[0]
+    values = {
+      immutable_id = "dcr-00000000000000000000000000000000"
+    }
+  }
+
+  assert {
+    condition     = local.prometheus_write_url == "https://qodaks-amw-a1b2.westeurope-1.metrics.ingest.monitor.azure.com/dataCollectionRules/dcr-00000000000000000000000000000000/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24"
+    error_message = "remote_write URL: the DCE metrics ingestion endpoint, the DCR immutable id, the Prometheus stream"
+  }
+
+  assert {
+    condition     = data.azurerm_monitor_data_collection_rule.prometheus[0].name == "qodaks-amw" && data.azurerm_monitor_data_collection_rule.prometheus[0].resource_group_name == "MA_qodaks-amw_westeurope_managed"
+    error_message = "the rule's name and resource group come from the workspace's default rule id"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.control_plane_subnet.scope == azurerm_subnet.nodes.id
+    error_message = "Network Contributor is scoped to the node subnet"
+  }
+
+  assert {
+    condition     = azurerm_kubernetes_cluster.this.default_node_pool[0].vnet_subnet_id == azurerm_subnet.nodes.id && azurerm_kubernetes_cluster_node_pool.query.vnet_subnet_id == azurerm_subnet.nodes.id
+    error_message = "both pools use the node subnet"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.qod_blob.scope == module.storage.container_id
+    error_message = "QoD's role is scoped to the container, not the account"
+  }
+
+  assert {
+    condition     = azurerm_federated_identity_credential.qod.issuer == azurerm_kubernetes_cluster.this.oidc_issuer_url && azurerm_federated_identity_credential.collector[0].issuer == azurerm_kubernetes_cluster.this.oidc_issuer_url
+    error_message = "federated credentials trust the cluster's OIDC issuer"
+  }
+
+  assert {
+    condition     = azurerm_federated_identity_credential.qod.user_assigned_identity_id == azurerm_user_assigned_identity.qod.id && azurerm_federated_identity_credential.collector[0].user_assigned_identity_id == azurerm_user_assigned_identity.collector[0].id
+    error_message = "each federated credential belongs to its own identity"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.collector_metrics[0].scope == azurerm_monitor_workspace.this[0].default_data_collection_rule_id
+    error_message = "metrics publishing is scoped to the workspace's default data collection rule"
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.collector_logs[0].scope == azurerm_application_insights.this[0].id
+    error_message = "log publishing is scoped to Application Insights"
+  }
+
+  assert {
+    condition     = azurerm_application_insights.this[0].workspace_id == azurerm_log_analytics_workspace.this[0].id
+    error_message = "Application Insights is workspace-based"
+  }
+}
