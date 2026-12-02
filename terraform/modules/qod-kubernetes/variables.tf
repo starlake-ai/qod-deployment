@@ -1,0 +1,339 @@
+# --- Release ------------------------------------------------------------------
+
+variable "namespace" {
+  description = "Namespace of the QoD managers and of the query pods they spawn. Created by this module."
+  type        = string
+  default     = "qod"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$", var.namespace))
+    error_message = "namespace must be a DNS label of at most 32 characters."
+  }
+}
+
+variable "qod_version" {
+  description = "QoD release. Pins the Helm chart version, which pins the manager and query node images."
+  type        = string
+  default     = "0.16.1"
+
+  validation {
+    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", var.qod_version))
+    error_message = "qod_version must be an exact release such as 0.16.1."
+  }
+}
+
+variable "chart_repository" {
+  description = "OCI repository holding the quack-on-demand chart. Change it only to use a mirror."
+  type        = string
+  default     = "oci://ghcr.io/starlake-ai/charts"
+}
+
+variable "manager_replicas" {
+  description = "QoD managers. 2 or more turns on QoD's active-active HA mode."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.manager_replicas >= 1 && var.manager_replicas <= 10 && floor(var.manager_replicas) == var.manager_replicas
+    error_message = "manager_replicas must be a whole number between 1 and 10."
+  }
+}
+
+variable "admin_username" {
+  description = "Admin user seeded on first boot."
+  type        = string
+  default     = "admin"
+}
+
+variable "admin_password" {
+  description = "Admin password seeded on first boot. Empty: generated, read it with the admin_password_command output."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = var.admin_password == "" || (length(var.admin_password) >= 12 && var.admin_password != "admin")
+    error_message = "admin_password must be empty (generated) or at least 12 characters, and never \"admin\"."
+  }
+}
+
+# --- Catalog ------------------------------------------------------------------
+
+variable "postgres" {
+  description = "PostgreSQL for the control plane and the DuckLake catalogs. user must own database and have CREATEDB, without superuser."
+  type = object({
+    host     = string
+    port     = optional(number, 5432)
+    user     = string
+    database = optional(string, "qod")
+  })
+}
+
+variable "postgres_password" {
+  description = "Password of postgres.user."
+  type        = string
+  sensitive   = true
+}
+
+# --- Storage ------------------------------------------------------------------
+
+variable "data_path" {
+  description = "Where DuckLake writes data files, for example s3://qod-ducklake/qod."
+  type        = string
+
+  validation {
+    condition     = startswith(var.data_path, "s3://")
+    error_message = "data_path must be an s3:// URL."
+  }
+}
+
+variable "s3" {
+  description = "S3-compatible endpoint serving data_path."
+  type = object({
+    endpoint  = string
+    region    = optional(string, "us-east-1")
+    url_style = optional(string, "vhost")
+    use_ssl   = optional(bool, true)
+  })
+
+  validation {
+    condition     = contains(["path", "vhost"], var.s3.url_style)
+    error_message = "s3.url_style must be \"path\" or \"vhost\"."
+  }
+}
+
+variable "s3_access_key" {
+  description = "S3 access key id. Empty together with s3_secret_key: the query pods use their credential chain (pod identity)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "s3_secret_key" {
+  description = "S3 secret access key."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "service_account_annotations" {
+  description = "Annotations of the QoD service account, which query pods also run under (IRSA, Workload Identity)."
+  type        = map(string)
+  default     = {}
+}
+
+# --- Exposure -----------------------------------------------------------------
+
+variable "flightsql_allowed_cidrs" {
+  description = "CIDRs allowed to reach Flight SQL (31338) and the DuckDB Quack front door (9494). Empty: no client Service is created."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for c in var.flightsql_allowed_cidrs : can(cidrhost(c, 0))])
+    error_message = "Every flightsql_allowed_cidrs entry must be a CIDR such as 198.51.100.0/24."
+  }
+}
+
+variable "rest_ui_public" {
+  description = "Expose the REST API and admin UI (20900) through a Service open to operator_cidr only. False: use kubectl port-forward."
+  type        = bool
+  default     = false
+}
+
+variable "operator_cidr" {
+  description = "Operator range allowed to reach 20900 when rest_ui_public is true."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.operator_cidr == "" || can(cidrhost(var.operator_cidr, 0))
+    error_message = "operator_cidr must be empty or a CIDR such as 203.0.113.4/32."
+  }
+}
+
+variable "lb_service_type" {
+  description = "\"LoadBalancer\", or \"NodePort\" on clusters without a load balancer implementation."
+  type        = string
+  default     = "LoadBalancer"
+
+  validation {
+    condition     = contains(["LoadBalancer", "NodePort"], var.lb_service_type)
+    error_message = "lb_service_type must be \"LoadBalancer\" or \"NodePort\"."
+  }
+}
+
+variable "lb_annotations" {
+  description = "Annotations of the client and admin Services (cloud load balancer settings)."
+  type        = map(string)
+  default     = {}
+}
+
+variable "client_extra_peers" {
+  description = "In-cluster pods allowed to reach the client and admin ports, for load balancers that forward from pods (k3s ServiceLB). Each entry needs at least one label map."
+  type = list(object({
+    namespace_labels = optional(map(string), {})
+    pod_labels       = optional(map(string), {})
+  }))
+  default = []
+
+  validation {
+    condition     = alltrue([for p in var.client_extra_peers : length(p.namespace_labels) + length(p.pod_labels) > 0])
+    error_message = "Every client_extra_peers entry needs namespace_labels or pod_labels: an empty peer would admit every pod."
+  }
+}
+
+# --- TLS ----------------------------------------------------------------------
+
+variable "tls_mode" {
+  description = "\"self-signed\": Terraform generates one certificate for every manager (pin it in DuckDB). \"provided\": tls_cert_pem and tls_key_pem."
+  type        = string
+  default     = "self-signed"
+
+  validation {
+    condition     = contains(["self-signed", "provided"], var.tls_mode)
+    error_message = "tls_mode must be \"self-signed\" or \"provided\"."
+  }
+}
+
+variable "tls_cert_pem" {
+  description = "PEM certificate chain, tls_mode = \"provided\" only."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "tls_key_pem" {
+  description = "PEM private key (PKCS#8), tls_mode = \"provided\" only."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+# --- Query pods ---------------------------------------------------------------
+
+variable "query_default_cpu" {
+  description = "CPU request injected into containers that declare none (QoD's query pods), so the scheduler spreads them."
+  type        = string
+  default     = "2"
+}
+
+variable "query_default_memory" {
+  description = "Memory request injected into containers that declare none."
+  type        = string
+  default     = "8Gi"
+}
+
+# --- Network policy -----------------------------------------------------------
+
+variable "kube_api" {
+  description = "Where the managers reach the Kubernetes API (they create query pods). Narrow cidrs to the API server addresses when you know them."
+  type = object({
+    cidrs = list(string)
+    ports = list(number)
+  })
+  default = {
+    cidrs = ["0.0.0.0/0"]
+    ports = [443, 6443]
+  }
+}
+
+variable "extra_egress" {
+  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example)."
+  type = list(object({
+    port             = number
+    cidrs            = optional(list(string), [])
+    namespace_labels = optional(map(string), {})
+    pod_labels       = optional(map(string), {})
+  }))
+  default = []
+}
+
+# --- Telemetry ----------------------------------------------------------------
+
+variable "telemetry_destination" {
+  description = "\"in_cluster\" (Prometheus, Loki, Grafana in the cluster), \"otlp\", \"remote_write\" or \"none\"."
+  type        = string
+  default     = "none"
+
+  validation {
+    condition     = contains(["in_cluster", "otlp", "remote_write", "none"], var.telemetry_destination)
+    error_message = "telemetry_destination must be in_cluster, otlp, remote_write or none."
+  }
+}
+
+variable "telemetry_namespace" {
+  description = "Namespace of the collector (and of Prometheus, Loki, Grafana with in_cluster). Empty: \"<namespace>-telemetry\"."
+  type        = string
+  default     = ""
+}
+
+variable "telemetry_otlp" {
+  description = "OTLP/HTTP endpoint for telemetry_destination = \"otlp\", for example https://otlp.example.com."
+  type = object({
+    endpoint = string
+  })
+  default = null
+}
+
+variable "telemetry_otlp_headers" {
+  description = "Headers sent to the OTLP endpoint (authentication). Values are stored in a Secret."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+}
+
+variable "telemetry_remote_write" {
+  description = "Prometheus remote_write URL (and optional Loki base URL) for telemetry_destination = \"remote_write\". Usernames enable basic auth."
+  type = object({
+    url           = string
+    username      = optional(string, "")
+    loki_url      = optional(string, "")
+    loki_username = optional(string, "")
+  })
+  default = null
+}
+
+variable "telemetry_remote_write_password" {
+  description = "Basic auth password of telemetry_remote_write.username."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "telemetry_loki_password" {
+  description = "Basic auth password of telemetry_remote_write.loki_username."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "storage_class" {
+  description = "Storage class of the Prometheus and Loki volumes. Empty: the cluster default."
+  type        = string
+  default     = ""
+}
+
+variable "metrics_retention" {
+  description = "Prometheus retention, in_cluster only."
+  type        = string
+  default     = "15d"
+}
+
+variable "logs_retention" {
+  description = "Loki retention, in_cluster only."
+  type        = string
+  default     = "7d"
+}
+
+variable "prometheus_volume_size" {
+  description = "Prometheus volume size, in_cluster only."
+  type        = string
+  default     = "20Gi"
+}
+
+variable "loki_volume_size" {
+  description = "Loki volume size, in_cluster only."
+  type        = string
+  default     = "10Gi"
+}
