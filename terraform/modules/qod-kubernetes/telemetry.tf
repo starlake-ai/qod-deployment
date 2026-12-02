@@ -6,10 +6,18 @@ locals {
     grafana    = "10.5.15"
   }
   collector_image_tag = "0.166.0"
+  # The collector chart's fullname for release "qod-otel", which names its
+  # service account.
+  collector_service_account = "qod-otel-opentelemetry-collector"
 
-  dest       = var.telemetry_destination
-  in_cluster = local.dest == "in_cluster"
-  tns        = local.telemetry_namespace
+  dest = var.telemetry_destination
+  tns  = local.telemetry_namespace
+
+  # ovh is in_cluster for metrics (OVH has no metrics ingestion API). Its logs
+  # go to Logs Data Platform when telemetry_ldp is set, else to Loki.
+  ldp             = local.dest == "ovh" && var.telemetry_ldp != null
+  prometheus_here = contains(["in_cluster", "ovh"], local.dest) # Prometheus and Grafana
+  loki_here       = local.dest == "in_cluster" || (local.dest == "ovh" && !local.ldp)
 
   prometheus_url = "http://qod-prometheus-server.${local.tns}.svc"
   loki_url       = "http://qod-loki.${local.tns}.svc:3100"
@@ -20,14 +28,41 @@ locals {
   rw_loki           = try(local.rw.loki_url, "") != ""
   rw_loki_auth      = try(local.rw.loki_username, "") != ""
 
-  exporters = {
-    in_cluster = {
-      prometheus_remote_write = {
-        endpoint                         = "${local.prometheus_url}/api/v1/write"
-        resource_to_telemetry_conversion = { enabled = true }
-      }
-      "otlp_http/logs" = { logs_endpoint = "${local.loki_url}/otlp/v1/logs" }
+  cw           = var.telemetry_cloudwatch
+  cw_log_group = try(local.cw.log_group, "") != "" ? local.cw.log_group : "/qod/${var.namespace}"
+  # The series CloudWatch receives, and the dimensions of each: an allow-list,
+  # since every distinct dimension set is a billed custom metric. The labels
+  # are QoD 0.16.1's own tags (StatementInstruments, RoutingInstruments,
+  # MaintenanceMetrics, MetricsBindings; never node_id). Selectors are name
+  # prefixes, so they hold whether or not the receiver keeps unit suffixes,
+  # and use [.] rather than an escaped dot, which OTTL strings refuse.
+  cw_qod_declarations = [
+    { dimensions = [["tenant", "pool", "status"]], metric_name_selectors = ["^statements"] },
+    { dimensions = [["tenant", "pool"]], metric_name_selectors = ["^statement_duration", "^routing_load_ratio"] },
+    { dimensions = [["tenant", "pool", "outcome"]], metric_name_selectors = ["^routing_decisions"] },
+    { dimensions = [["tenant", "pool", "result"]], metric_name_selectors = ["^routing_tables", "^routing_placements"] },
+    { dimensions = [["tenant", "tenant_db", "result"]], metric_name_selectors = ["^qod_maint_runs"] },
+    { dimensions = [["tenant", "tenant_db"]], metric_name_selectors = ["^qod_maint_(duration|bytes_reclaimed|files_compacted|snapshots_expired)"] },
+    { dimensions = [["tenant", "pool", "role"]], metric_name_selectors = ["^node_(healthy|draining|in_flight|ewma_latency|duckdb_)", "^pool_nodes"] },
+    { dimensions = [["pod"]], metric_name_selectors = ["^flightsql_sessions_", "^jvm_threads_live", "^jvm_gc_pause", "^process_uptime"] },
+    { dimensions = [["pod", "area"]], metric_name_selectors = ["^jvm_memory_used"] },
+  ]
+  cw_kubelet_declarations = [
+    { dimensions = [["k8s.namespace.name", "k8s.pod.name"]], metric_name_selectors = ["^k8s[.]pod[.](cpu[.]usage|memory[.]working_set)$"] },
+  ]
+  cw_allowed = join("|", flatten(concat(local.cw_qod_declarations, local.cw_kubelet_declarations)[*].metric_name_selectors))
+  am         = var.telemetry_azure_monitor
+
+  in_cluster_exporters = {
+    prometheus_remote_write = {
+      endpoint                         = "${local.prometheus_url}/api/v1/write"
+      resource_to_telemetry_conversion = { enabled = true }
     }
+    "otlp_http/logs" = { logs_endpoint = "${local.loki_url}/otlp/v1/logs" }
+  }
+
+  exporters = {
+    in_cluster = local.in_cluster_exporters
     # Built for every destination with try(), so no conditional mixes object
     # shapes (Terraform rejects that); only exporters[dest] reaches the collector.
     otlp = {
@@ -50,12 +85,118 @@ locals {
         )
       } : {},
     )
+    # The default AWS chain: EKS Pod Identity (or IRSA) on the collector's
+    # service account. Metrics are EMF log events that CloudWatch turns into
+    # metrics, so no cloudwatch:PutMetricData. Both log groups must exist (the
+    # stack creates them): an exporter only creates a missing group when its
+    # role may, and the module grants nothing.
+    #
+    # Each pipeline has its own exporter, whose metric_declarations turn the
+    # allowed series into metrics with the declared dimensions only; other
+    # labels stay in the log event, and NoDimensionRollup adds no rolled-up
+    # copies. awsemf would still write an undeclared series as an EMF log
+    # event (billed ingestion): filter/cloudwatch drops it first.
+    cloudwatch = {
+      # QoD's own series.
+      "awsemf/qod" = {
+        region                           = try(local.cw.region, "")
+        namespace                        = try(local.cw.metrics_namespace, "QoD")
+        log_group_name                   = "${local.cw_log_group}/metrics"
+        log_stream_name                  = "$${env:K8S_NODE_NAME}-qod" # one stream per agent
+        dimension_rollup_option          = "NoDimensionRollup"
+        resource_to_telemetry_conversion = { enabled = true }
+        metric_declarations              = local.cw_qod_declarations
+      }
+      # Kubelet stats: CPU and memory of each QoD pod.
+      "awsemf/kubelet" = {
+        region                           = try(local.cw.region, "")
+        namespace                        = try(local.cw.metrics_namespace, "QoD")
+        log_group_name                   = "${local.cw_log_group}/metrics"
+        log_stream_name                  = "$${env:K8S_NODE_NAME}-kubelet"
+        dimension_rollup_option          = "NoDimensionRollup"
+        resource_to_telemetry_conversion = { enabled = true }
+        metric_declarations              = local.cw_kubelet_declarations
+      }
+      awscloudwatchlogs = {
+        region          = try(local.cw.region, "")
+        log_group_name  = local.cw_log_group
+        log_stream_name = "{PodName}" # k8s.pod.name, set by the file_log container parser
+      }
+    }
+    # Application Default Credentials: GKE Workload Identity on the
+    # collector's service account. location and cluster come from the
+    # resource_detection/gcp processor.
+    google_cloud = {
+      googlemanagedprometheus = {
+        project = try(var.telemetry_google_cloud.project_id, "")
+        # Kubelet stats carry no service.name or service.instance.id, which
+        # make GMP's target: the pod and container labels keep them apart.
+        metric = { resource_filters = [{ prefix = "k8s." }] }
+      }
+      googlecloud = {
+        project = try(var.telemetry_google_cloud.project_id, "")
+        log     = { default_log_name = "qod" }
+      }
+    }
+    # Both sign with azure_auth (Workload Identity, scope monitor.azure.com).
+    azure_monitor = {
+      prometheus_remote_write = {
+        endpoint                         = try(local.am.metrics_ingestion_url, "")
+        auth                             = { authenticator = "azure_auth" }
+        resource_to_telemetry_conversion = { enabled = true }
+      }
+      azure_monitor = {
+        connection_string = "$${env:APPLICATIONINSIGHTS_CONNECTION_STRING}"
+        auth              = { authenticator = "azure_auth" }
+      }
+    }
+    ovh = merge(
+      { prometheus_remote_write = local.in_cluster_exporters.prometheus_remote_write },
+      local.ldp ? {} : { "otlp_http/logs" = local.in_cluster_exporters["otlp_http/logs"] },
+      # RFC 5424 over TLS with the system CAs, newline-framed like OVH's
+      # syslog-ng recipe. The message comes from record attributes, which
+      # transform/ldp sets.
+      local.ldp ? {
+        "syslog/ldp" = {
+          endpoint = try(var.telemetry_ldp.host, "")
+          port     = try(var.telemetry_ldp.port, 6514)
+          network  = "tcp"
+          protocol = "rfc5424"
+          tls      = { insecure = false }
+        }
+      } : {},
+    )
     none = {}
   }
 
-  metrics_exporters = local.dest == "otlp" ? ["otlp_http"] : ["prometheus_remote_write"]
-  logs_exporters    = local.dest == "otlp" ? ["otlp_http"] : (local.in_cluster || local.rw_loki ? ["otlp_http/logs"] : [])
-  collect_logs      = length(local.logs_exporters) > 0
+  # The kubelet stats pipeline ("metrics") and QoD's own ("metrics/qod").
+  metrics_exporters = lookup({
+    otlp         = ["otlp_http"]
+    cloudwatch   = ["awsemf/kubelet"]
+    google_cloud = ["googlemanagedprometheus"]
+    none         = []
+  }, local.dest, ["prometheus_remote_write"])
+  qod_metrics_exporters = local.dest == "cloudwatch" ? ["awsemf/qod"] : local.metrics_exporters
+  logs_exporters = lookup({
+    in_cluster    = ["otlp_http/logs"]
+    otlp          = ["otlp_http"]
+    remote_write  = local.rw_loki ? ["otlp_http/logs"] : []
+    cloudwatch    = ["awscloudwatchlogs"]
+    google_cloud  = ["googlecloud"]
+    azure_monitor = ["azure_monitor"]
+    ovh           = local.ldp ? ["syslog/ldp"] : ["otlp_http/logs"]
+  }, local.dest, [])
+  collect_logs = length(local.logs_exporters) > 0
+
+  # Destination processors, placed just before batch in each pipeline.
+  metrics_processors = lookup({
+    cloudwatch   = ["filter/cloudwatch"]
+    google_cloud = ["resource_detection/gcp"]
+  }, local.dest, [])
+  logs_processors = lookup({
+    google_cloud = ["resource_detection/gcp"]
+    ovh          = local.ldp ? ["transform/ldp"] : []
+  }, local.dest, [])
 
   extensions = merge(
     { health_check = { endpoint = "$${env:MY_POD_IP}:13133" } },
@@ -65,17 +206,32 @@ locals {
     local.dest == "remote_write" && local.rw_loki_auth ? {
       "basic_auth/logs" = { client_auth = { username = try(local.rw.loki_username, ""), password = "$${env:LOKI_PASSWORD}" } }
     } : {},
+    # The Workload Identity webhook injects these into pods labelled
+    # azure.workload.identity/use=true whose service account names a client id.
+    local.dest == "azure_monitor" ? {
+      azure_auth = {
+        workload_identity = {
+          client_id            = "$${env:AZURE_CLIENT_ID}"
+          tenant_id            = "$${env:AZURE_TENANT_ID}"
+          federated_token_file = "$${env:AZURE_FEDERATED_TOKEN_FILE}"
+        }
+        scopes = ["https://monitor.azure.com/.default"]
+      }
+    } : {},
   )
 
   telemetry_secret_data = merge(
     local.dest == "otlp" ? { for i, n in local.otlp_header_names : "OTLP_HEADER_${i}" => var.telemetry_otlp_headers[n] } : {},
     local.dest == "remote_write" && local.rw_auth ? { RW_PASSWORD = var.telemetry_remote_write_password } : {},
     local.dest == "remote_write" && local.rw_loki_auth ? { LOKI_PASSWORD = var.telemetry_loki_password } : {},
+    local.dest == "azure_monitor" ? { APPLICATIONINSIGHTS_CONNECTION_STRING = var.telemetry_app_insights_connection_string } : {},
+    local.ldp ? { LDP_TOKEN = var.telemetry_ldp_token } : {},
   )
   # Decided from non-sensitive inputs only.
   telemetry_secret = (
     (local.dest == "otlp" && length(local.otlp_header_names) > 0) ||
-    (local.dest == "remote_write" && (local.rw_auth || local.rw_loki_auth))
+    (local.dest == "remote_write" && (local.rw_auth || local.rw_loki_auth)) ||
+    local.dest == "azure_monitor" || local.ldp
   )
 
   # One DaemonSet: each agent tails the QoD pods' logs on its node, reads its
@@ -109,24 +265,54 @@ locals {
       },
       local.collect_logs ? { file_log = { include = ["/var/log/pods/${var.namespace}_*/*/*.log"] } } : {},
     )
-    processors = {
-      batch          = {}
-      memory_limiter = { check_interval = "5s", limit_percentage = 80, spike_limit_percentage = 25 }
-      # kubelet_stats reports every pod on the node; keep the QoD namespace.
-      "filter/qod_pods" = {
-        error_mode = "ignore"
-        metrics    = { metric = ["resource.attributes[\"k8s.namespace.name\"] != \"${var.namespace}\""] }
-      }
-    }
+    processors = merge(
+      {
+        batch          = {}
+        memory_limiter = { check_interval = "5s", limit_percentage = 80, spike_limit_percentage = 25 }
+        # kubelet_stats reports every pod on the node; keep the QoD namespace.
+        "filter/qod_pods" = {
+          error_mode = "ignore"
+          metrics    = { metric = ["resource.attributes[\"k8s.namespace.name\"] != \"${var.namespace}\""] }
+        }
+      },
+      local.dest == "cloudwatch" ? {
+        "filter/cloudwatch" = {
+          error_mode = "ignore"
+          metrics    = { metric = ["not IsMatch(name, \"${local.cw_allowed}\")"] }
+        }
+      } : {},
+      # cloud.region, cloud.availability_zone and k8s.cluster.name from the
+      # GKE metadata server: GMP's location and cluster, and Cloud Logging's
+      # k8s_container resource.
+      local.dest == "google_cloud" ? {
+        "resource_detection/gcp" = { detectors = ["gcp"], timeout = "10s" }
+      } : {},
+      # The syslog exporter builds each RFC 5424 message from record
+      # attributes; LDP routes it by the stream token in its structured data.
+      local.ldp ? {
+        "transform/ldp" = {
+          error_mode = "ignore"
+          log_statements = [{
+            context = "log"
+            statements = [
+              "set(attributes[\"message\"], body)",
+              "set(attributes[\"hostname\"], resource.attributes[\"k8s.pod.name\"])",
+              "set(attributes[\"appname\"], resource.attributes[\"k8s.container.name\"])",
+              "set(attributes[\"structured_data\"], {\"token@29084\": {\"X-OVH-TOKEN\": \"$${env:LDP_TOKEN}\", \"namespace\": resource.attributes[\"k8s.namespace.name\"]}})",
+            ]
+          }]
+        }
+      } : {},
+    )
     exporters = local.exporters[local.dest]
     service = {
       extensions = keys(local.extensions)
       pipelines = merge(
         # The kubeletMetrics preset adds kubelet_stats to the "metrics" pipeline.
-        { metrics = { receivers = [], processors = ["memory_limiter", "filter/qod_pods", "batch"], exporters = local.metrics_exporters } },
-        { "metrics/qod" = { receivers = ["prometheus"], processors = ["memory_limiter", "batch"], exporters = local.metrics_exporters } },
+        { metrics = { receivers = [], processors = concat(["memory_limiter", "filter/qod_pods"], local.metrics_processors, ["batch"]), exporters = local.metrics_exporters } },
+        { "metrics/qod" = { receivers = ["prometheus"], processors = concat(["memory_limiter"], local.metrics_processors, ["batch"]), exporters = local.qod_metrics_exporters } },
         # The logsCollection preset adds file_log to the "logs" pipeline.
-        local.collect_logs ? { logs = { receivers = [], processors = ["memory_limiter", "batch"], exporters = local.logs_exporters } } : {},
+        local.collect_logs ? { logs = { receivers = [], processors = concat(["memory_limiter"], local.logs_processors, ["batch"]), exporters = local.logs_exporters } } : {},
       )
     }
   }
@@ -143,6 +329,18 @@ locals {
       create = true
       rules  = [{ apiGroups = [""], resources = ["pods"], verbs = ["get", "list", "watch"] }]
     }
+    # Cloud destinations sign with this service account's identity.
+    serviceAccount = {
+      create = true
+      annotations = merge(
+        var.telemetry_service_account_annotations,
+        local.dest == "azure_monitor" ? { "azure.workload.identity/client-id" = try(local.am.client_id, "") } : {},
+      )
+    }
+    podLabels = merge(
+      var.telemetry_pod_labels,
+      local.dest == "azure_monitor" ? { "azure.workload.identity/use" = "true" } : {},
+    )
     alternateConfig = local.collector_config
     extraEnvsFrom   = local.telemetry_secret ? [{ secretRef = { name = "qod-telemetry-auth" } }] : []
     # Query pods may run on tainted nodes; their logs must still be collected.
@@ -157,7 +355,6 @@ locals {
       zipkin           = { enabled = false }
     }
   }
-
   storage_class_value = var.storage_class != "" ? { storageClass = var.storage_class } : {}
 
   prometheus_values = {
@@ -216,10 +413,10 @@ locals {
     datasources = {
       "datasources.yaml" = {
         apiVersion = 1
-        datasources = [
-          { name = "Prometheus", uid = "prometheus-local", type = "prometheus", access = "proxy", url = "http://qod-prometheus-server", isDefault = true, editable = false },
-          { name = "Loki", uid = "loki-local", type = "loki", access = "proxy", url = "http://qod-loki:3100", editable = false },
-        ]
+        datasources = concat(
+          [{ name = "Prometheus", uid = "prometheus-local", type = "prometheus", access = "proxy", url = "http://qod-prometheus-server", isDefault = true, editable = false }],
+          local.loki_here ? [{ name = "Loki", uid = "loki-local", type = "loki", access = "proxy", url = "http://qod-loki:3100", editable = false }] : [],
+        )
       }
     }
     dashboardProviders = {
@@ -256,7 +453,7 @@ resource "kubernetes_secret_v1" "telemetry_auth" {
 }
 
 resource "helm_release" "prometheus" {
-  count = local.in_cluster ? 1 : 0
+  count = local.prometheus_here ? 1 : 0
 
   name       = "qod-prometheus"
   namespace  = kubernetes_namespace_v1.telemetry[0].metadata[0].name
@@ -267,7 +464,7 @@ resource "helm_release" "prometheus" {
 }
 
 resource "helm_release" "loki" {
-  count = local.in_cluster ? 1 : 0
+  count = local.loki_here ? 1 : 0
 
   name       = "qod-loki"
   namespace  = kubernetes_namespace_v1.telemetry[0].metadata[0].name
@@ -278,13 +475,13 @@ resource "helm_release" "loki" {
 }
 
 resource "random_password" "grafana" {
-  count   = local.in_cluster ? 1 : 0
+  count   = local.prometheus_here ? 1 : 0
   length  = 24
   special = false
 }
 
 resource "kubernetes_secret_v1" "grafana_admin" {
-  count = local.in_cluster ? 1 : 0
+  count = local.prometheus_here ? 1 : 0
 
   metadata {
     name      = "qod-grafana-admin"
@@ -297,7 +494,7 @@ resource "kubernetes_secret_v1" "grafana_admin" {
 }
 
 resource "kubernetes_config_map_v1" "dashboards" {
-  count = local.in_cluster ? 1 : 0
+  count = local.prometheus_here ? 1 : 0
 
   metadata {
     name      = "qod-grafana-dashboards"
@@ -307,7 +504,7 @@ resource "kubernetes_config_map_v1" "dashboards" {
 }
 
 resource "helm_release" "grafana" {
-  count = local.in_cluster ? 1 : 0
+  count = local.prometheus_here ? 1 : 0
 
   name       = "qod-grafana"
   namespace  = kubernetes_namespace_v1.telemetry[0].metadata[0].name
@@ -363,7 +560,7 @@ resource "kubernetes_network_policy_v1" "telemetry_default_deny" {
 }
 
 resource "kubernetes_network_policy_v1" "prometheus_ingress" {
-  count = local.in_cluster ? 1 : 0
+  count = local.prometheus_here ? 1 : 0
 
   metadata {
     name      = "qod-prometheus-ingress"
@@ -396,7 +593,7 @@ resource "kubernetes_network_policy_v1" "prometheus_ingress" {
 }
 
 resource "kubernetes_network_policy_v1" "loki_ingress" {
-  count = local.in_cluster ? 1 : 0
+  count = local.loki_here ? 1 : 0
 
   metadata {
     name      = "qod-loki-ingress"

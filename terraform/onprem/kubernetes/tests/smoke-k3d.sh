@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/onprem/kubernetes on a throwaway k3d cluster:
 # creates the k3d cluster qod-smoke with its own kubeconfig, runs
 # smoke-cluster.sh against it with the k3s inputs, then deletes the cluster.
@@ -15,6 +16,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CLUSTER=qod-smoke
 K3D_WORK="$(mktemp -d)"
+# k3d adds every cluster it creates to the default kubeconfig, $KUBECONFIG
+# or else ~/.kube/config, and removes it on delete: point it at our own file.
+export KUBECONFIG="$K3D_WORK/kubeconfig"
 step() { printf '\n==> %s\n' "$*"; }
 
 cleanup() {
@@ -22,7 +26,7 @@ cleanup() {
   set +e
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: k3d cluster $CLUSTER kept (KUBECONFIG=$K3D_WORK/kubeconfig)"
-    echo "  clean up after the stack: k3d cluster delete $CLUSTER; rm -rf $K3D_WORK"
+    echo "  clean up after the stack: KUBECONFIG=$KUBECONFIG k3d cluster delete $CLUSTER; rm -rf $K3D_WORK"
     exit "$status"
   fi
   step "delete the k3d cluster $CLUSTER"
@@ -34,8 +38,9 @@ trap cleanup EXIT
 
 step "k3d cluster $CLUSTER with ports 31338 and 9494 on the host"
 k3d cluster create "$CLUSTER" --agents 1 --wait \
+  --kubeconfig-update-default=false --kubeconfig-switch-context=false \
   -p "31338:31338@loadbalancer" -p "9494:9494@loadbalancer" >/dev/null
-k3d kubeconfig get "$CLUSTER" > "$K3D_WORK/kubeconfig"
+k3d kubeconfig get "$CLUSTER" > "$KUBECONFIG"
 
 # k3s defaults; sizes and request defaults come from smoke-cluster.sh. The
 # annotation means nothing to ServiceLB: smoke-cluster.sh checks that it
@@ -47,8 +52,7 @@ EOF
 
 # The host reaches ServiceLB through k3d's port mapping on 127.0.0.1, and the
 # traffic arrives from the k3d network: allow that subnet.
-KUBECONFIG="$K3D_WORK/kubeconfig" \
-  CLIENT_CIDR="$(docker network inspect "k3d-$CLUSTER" -f '{{(index .IPAM.Config 0).Subnet}}')" \
+CLIENT_CIDR="$(docker network inspect "k3d-$CLUSTER" -f '{{(index .IPAM.Config 0).Subnet}}')" \
   TFVARS_EXTRA="$K3D_WORK/k3s.tfvars" \
   LB_HOST=127.0.0.1 \
   "$HERE/smoke-cluster.sh"
