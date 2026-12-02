@@ -287,3 +287,61 @@ run "postgres_egress_is_the_instance_ip" {
     error_message = "the managers and query pods reach Cloud SQL's private IP on 5432, and nothing else on that port"
   }
 }
+
+run "google_cloud_telemetry_binds_the_collector_only" {
+  command = plan
+
+  assert {
+    condition     = join(",", sort(keys(google_project_iam_member.collector))) == "roles/logging.logWriter,roles/monitoring.metricWriter"
+    error_message = "the collector writes metrics and logs, nothing more"
+  }
+
+  assert {
+    condition     = alltrue([for m in google_project_iam_member.collector : m.member == "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/test-project.svc.id.goog/subject/ns/qod-telemetry/sa/qod-otel-opentelemetry-collector"])
+    error_message = "direct principal IAM on the collector's Kubernetes service account"
+  }
+
+  assert {
+    condition     = module.qod.service_account.name == "qod-quack-on-demand" && alltrue([for m in google_project_iam_member.collector : !strcontains(m.member, "/sa/${module.qod.service_account.name}")])
+    error_message = "QoD's service account, which query pods share, never gets a Google identity"
+  }
+}
+
+run "in_cluster_telemetry_binds_nothing" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition     = length(google_project_iam_member.collector) == 0
+    error_message = "no Google role without the google_cloud destination"
+  }
+}
+
+run "kube_api_holds_the_kubernetes_cluster_ip" {
+  command = plan
+
+  assert {
+    condition     = length(local.kube_api.cidrs) == 2 && local.kube_api.cidrs[1] == "10.24.0.1/32" && local.kube_api.ports == [443]
+    error_message = "the managers reach the kubernetes ClusterIP (first address of services_cidr) on 443"
+  }
+}
+
+run "kube_api_holds_the_private_endpoint" {
+  command = plan
+
+  override_resource {
+    target          = google_container_cluster.this
+    override_during = plan
+    values = {
+      private_cluster_config = { private_endpoint = "10.10.0.2" }
+    }
+  }
+
+  assert {
+    condition     = local.kube_api.cidrs == ["10.10.0.2/32", "10.24.0.1/32"]
+    error_message = "the managers reach the control plane's private endpoint (what the kubernetes endpoints hold) and the ClusterIP"
+  }
+}
