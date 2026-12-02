@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/onprem/kubernetes on a throwaway k3d cluster:
 # creates the k3d cluster qod-smoke with its own kubeconfig, runs
 # smoke-cluster.sh against it with the k3s inputs, then deletes the cluster.

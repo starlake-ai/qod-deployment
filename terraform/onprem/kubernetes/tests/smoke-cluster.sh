@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/onprem/kubernetes on an existing cluster (k3s,
 # AKS, EKS, GKE, OVH MKS...): TLS clients through the load balancer, metrics
 # and logs, the telemetry NetworkPolicies, manager failover, the allow-list

@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck source-path=SCRIPTDIR
 # Cluster checks shared by the smoke tests of every stack that calls the
 # qod-kubernetes module: terraform/onprem/kubernetes/tests/smoke-cluster.sh
 # and each cloud stack's tests/smoke.sh. Source it; it defines functions
@@ -32,6 +33,19 @@
 #
 # The stack re-exports the module outputs admin_password_command and
 # tls_cert_pem and, with Grafana, grafana_password_command.
+#
+# Error handling: the caller runs under set -euo pipefail and calls every
+# check as a plain command, never inside if, while, ! or a || / && list.
+# Most checks end on a bare test or pipeline and rely on errexit to stop the
+# run there; inside a condition bash turns errexit off, and a failed check
+# would pass. fail exits the script. smoke_allow_list turns errexit off
+# around the one DuckDB call that must fail and leaves it on when it returns.
+#
+# Besides the variables the README lists as set by each function, the
+# library sets these globals: PIDS (background port-forwards), PF (the REST
+# port-forward of smoke_flightsql and smoke_sql), REST_PORT, PROM_PORT,
+# LOKI_PORT and GRAFANA_PORT (local ports of the forwards). Every check
+# prints a "==> " step line except smoke_read_credentials and smoke_sql.
 #
 # Needs kubectl, terraform, duckdb, qod (uvx qod), openssl, curl, perl.
 
@@ -109,9 +123,16 @@ tls_ok() {
 
 # Leftovers of the stack: namespaces, LoadBalancer Services and PVCs in them,
 # and PVs claimed from them. "?" when the cluster cannot be listed (that never
-# counts as gone). Cloud load balancers and disks go when these do.
+# counts as gone). Cloud load balancers and disks go when these do. "?" and
+# status 1 when STACK_NAMESPACES is unset or empty: nothing would match, and
+# an empty listing must never mean gone.
 stack_leftovers() {
   local ns_all svc pvc pv re
+  if [[ "${STACK_NAMESPACES:-}" != *[![:space:]]* ]]; then
+    echo "stack_leftovers: STACK_NAMESPACES is empty" >&2
+    echo "?"
+    return 1
+  fi
   re="^($(echo "$STACK_NAMESPACES" | tr ' ' '|'))\$"
   ns_all="$(kubectl get namespaces -o name 2>/dev/null)" || { echo "?"; return; }
   svc="$(kubectl get svc -A -o jsonpath='{range .items[?(@.spec.type=="LoadBalancer")]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}' 2>/dev/null)" || { echo "?"; return; }
@@ -163,9 +184,15 @@ EOF
 # READY_TIMEOUT for stack_leftovers to be empty. Sets LEFT, the last listing;
 # returns 1 if something is left. A cloud stack calls it after destroying
 # module.qod alone, while its cluster still runs, then destroys the rest.
+# Without STACK_NAMESPACES it sets LEFT to "?" and returns 1 at once.
 smoke_wait_no_leftovers() {
   local i
   LEFT=""
+  if [[ "${STACK_NAMESPACES:-}" != *[![:space:]]* ]]; then
+    echo "smoke_wait_no_leftovers: STACK_NAMESPACES is empty" >&2
+    LEFT="?"
+    return 1
+  fi
   for i in $(seq 1 $((READY_TIMEOUT / 5))); do
     LEFT="$(stack_leftovers)"
     [ -z "$LEFT" ] && return 0
@@ -258,26 +285,34 @@ smoke_managers_ready() {
 #   clusterip  narrowed to exactly the kubernetes Service ClusterIP, on 443
 #              (EKS, whose VPC CNI filters before kube-proxy's DNAT)
 #   skip       not narrowed: the module default (every address) is kept, as
-#              on AKS; checks only that every rule CIDR holding the instance
-#              metadata address 169.254.169.254 lists it in except
+#              on AKS; checks only that the policy has an egress rule, that
+#              rule 0 lists ipBlock peers (a rule with no to opens every
+#              destination), that none of them is 169.254.169.254/32, and that
+#              every CIDR holding that instance metadata address lists it in
+#              except
 smoke_api_egress() {
   local mode="${1:-endpoints}" api_cidrs api_ports ep_ips ep_ports svc_ip c ip p
   if [ "$mode" = skip ]; then
     step "manager egress: the module default kept (not narrowed), IMDS excluded"
     kubectl -n "$NS" get networkpolicy qod-manager-egress -o json | perl -MJSON::PP -e '
-      my $rule = decode_json(join "", <STDIN>)->{spec}{egress}[0] // {};
+      my $egress = decode_json(join "", <STDIN>)->{spec}{egress} // [];
+      if (!@$egress) { print "FAIL: qod-manager-egress has no egress rule\n"; exit 1 }
+      my $to = $egress->[0]{to} // [];
+      if (!@$to) { print "FAIL: the API rule (rule 0) has no to: it opens every destination, 169.254.169.254 included\n"; exit 1 }
+      my @blocks = map { $_->{ipBlock} // () } @$to;
+      if (!@blocks) { print "FAIL: the API rule (rule 0) has no ipBlock peer\n"; exit 1 }
       my $imds = unpack("N", pack("C4", 169, 254, 169, 254));
-      my @bad;
-      for my $to (@{ $rule->{to} // [] }) {
-        my $b = $to->{ipBlock} or next;
+      my (@bad, @open);
+      for my $b (@blocks) {
         my ($net, $len) = split m{/}, $b->{cidr};
         next if $net =~ /:/;
         my $mask = $len == 0 ? 0 : (0xFFFFFFFF << (32 - $len)) & 0xFFFFFFFF;
         next if (unpack("N", pack("C4", split /\./, $net)) & $mask) != ($imds & $mask);
-        next if $len == 32;
+        if ($len == 32) { push @open, $b->{cidr}; next }
         push @bad, $b->{cidr} unless grep { $_ eq "169.254.169.254/32" } @{ $b->{except} // [] };
       }
-      print "API cidrs: ", join(" ", map { $_->{ipBlock}{cidr} // () } @{ $rule->{to} // [] }), "\n";
+      print "API cidrs: ", join(" ", map { $_->{cidr} } @blocks), "\n";
+      if (@open) { print "FAIL: the API rule opens the instance metadata service: @open\n"; exit 1 }
       if (@bad) { print "FAIL: these API rule CIDRs hold 169.254.169.254 without excepting it: @bad\n"; exit 1 }
     ' || exit 1
     echo "not narrowed: every address but the instance metadata service"
@@ -402,7 +437,7 @@ qsql() { alive "$PF"; echo "$ADMIN_PASSWORD" | HOME="$WORK" QOD_HOST="$LB" QOD_P
 # smoke_flightsql: once pool bi serves, a table t of 1000 rows written and
 # counted through the load balancer's Flight SQL port.
 smoke_flightsql() {
-  local i
+  local i rows
   step "Flight SQL through the load balancer: create a table, count it"
   # qod sql needs the ADBC Flight SQL driver, which the manager image leaves out:
   # it runs here. qod login goes to the REST API over a port-forward; qod sql
@@ -421,7 +456,9 @@ smoke_flightsql() {
     sleep 5
   done
   qsql "CREATE TABLE t AS SELECT range AS id FROM range(1000)"
-  qsql "SELECT count(*) AS n FROM t" | grep -q 1000
+  # The table prints one number, the count (qod's row footer goes to stderr).
+  rows="$(qsql "SELECT count(*) AS n FROM t" | { grep -Eo '[0-9]+' || true; } | tr '\n' ' ')"
+  [ "$rows" = "1000 " ] || fail "SELECT count(*) FROM t printed '${rows% }', not 1000"
   stop_forwards
 }
 
