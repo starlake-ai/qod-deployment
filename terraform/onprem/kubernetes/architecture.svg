@@ -1,0 +1,292 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1312" width="1216" height="1312" role="img" aria-labelledby="title desc">
+  <title id="title">QoD on k3s or Kubernetes, on-prem</title>
+  <desc id="desc">Clients reach the QoD managers in namespace qod on 31338 and 9494 through the qod-client load balancer (k3s ServiceLB or MetalLB), from flightsql_allowed_cidrs only: the load balancer source ranges and a NetworkPolicy both check the client address. The operator uses kubectl port-forward for the REST API and admin UI on 20900 and for Grafana on 3000, or the optional qod-admin-ui load balancer from operator_cidr. Managers create query pods through the Kubernetes API and call them on 8080. By default the catalog is a CloudNativePG PostgreSQL 16 and the object store is SeaweedFS, both in namespace qod-data; postgres_mode and object_store_mode switch each to an external one. In namespace qod-telemetry an OTel Collector scrapes the managers and feeds Prometheus and Loki, which Grafana reads, or ships to an OTLP or remote write backend.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    text { font-size: 18px; fill: #1F2328; }
+
+    /* surfaces, outermost to innermost */
+    .canvas   { fill: #FFFFFF; stroke: #D1D9E0; stroke-width: 1; }
+    .b-cloud  { fill: #F3F5F8; stroke: #A3AEBD; stroke-width: 1.5; }
+    .b-net    { fill: #F6F8FA; stroke: #C8D1DA; stroke-width: 1.25; }
+    .b-subnet { fill: #EDF0F4; stroke: #C8D1DA; stroke-width: 1; }
+    .b-cluster{ fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .b-pool   { fill: #F1F4F8; stroke: #C8D1DA; stroke-width: 1; }
+    .card     { fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .opt      { stroke-dasharray: 6 4; }
+    .store    { fill: #EAF1FB; stroke: #6F87A5; stroke-width: 1.25; }
+    .store-top{ fill: #D9E6F6; stroke: #6F87A5; stroke-width: 1.25; }
+    .pill     { fill: #24292F; stroke: none; }
+    .rule     { stroke: #D1D9E0; stroke-width: 1; }
+    .accent   { fill: #536274; }
+    .glyph    { fill: #C9D3DE; }
+
+    /* text */
+    .t-h1     { font-size: 28px; font-weight: 700; }
+    .t-h2     { font-size: 18px; fill: #59636E; }
+    .t-cloud  { font-size: 18px; font-weight: 700; letter-spacing: 1.2px; fill: #3F4B5B; }
+    .t-label  { font-size: 18px; font-weight: 600; letter-spacing: 1.2px; fill: #4A5561; }
+    .t-sub    { font-size: 18px; fill: #59636E; }
+    .t-title  { font-size: 19px; font-weight: 600; }
+    .t-detail { font-size: 18px; fill: #59636E; }
+    .t-key    { font-size: 18px; font-weight: 600; }
+    .t-pill   { font-size: 19px; font-weight: 600; fill: #FFFFFF; }
+    .t-chip   { font-size: 18px; font-weight: 500; }
+    .t-gate   { font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+    .t-legend { font-size: 18px; fill: #3D4651; }
+    .t-code   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: -0.5px; fill: #59636E; }
+    .mono     { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* edges */
+    .e        { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .e-req    { stroke: #3D4651; }
+    .e-tel    { stroke: #0F7B65; stroke-dasharray: 7 5; }
+    .e-id     { stroke: #7C4DDB; stroke-dasharray: 2 5; stroke-width: 2.25; }
+    .h-req    { fill: #3D4651; }
+    .h-tel    { fill: #0F7B65; }
+    .h-id     { fill: #7C4DDB; }
+    .chip     { fill: #FFFFFF; stroke: #C8D1DA; stroke-width: 1; }
+    .gate     { fill: #2F363D; stroke: #FFFFFF; stroke-width: 2; }
+
+    @media (prefers-color-scheme: dark) {
+      text      { fill: #E6EDF3; }
+      .canvas   { fill: #0D1117; stroke: #30363D; }
+      .b-cloud  { fill: #151A21; stroke: #4A5568; }
+      .b-net    { fill: #131A22; stroke: #3A434E; }
+      .b-subnet { fill: #18202A; stroke: #3A434E; }
+      .b-cluster{ fill: #0D1117; stroke: #56606C; }
+      .b-pool   { fill: #18202A; stroke: #3A434E; }
+      .card     { fill: #222A35; stroke: #5E6977; }
+      .store    { fill: #172436; stroke: #5D7A9E; }
+      .store-top{ fill: #1E3049; stroke: #5D7A9E; }
+      .pill     { fill: #D7DEE6; }
+      .rule     { stroke: #3A434E; }
+      .accent   { fill: #8A99AD; }
+      .glyph    { fill: #4A5563; }
+      .t-h2     { fill: #9198A1; }
+      .t-cloud  { fill: #B4BFCC; }
+      .t-label  { fill: #A7B1BC; }
+      .t-sub    { fill: #9198A1; }
+      .t-detail { fill: #9DA7B3; }
+      .t-code   { fill: #9DA7B3; }
+      .t-pill   { fill: #0D1117; }
+      .t-gate   { fill: #0D1117; }
+      .t-legend { fill: #C2CAD3; }
+      .e-req    { stroke: #B7C0CA; }
+      .e-tel    { stroke: #3CC4A0; }
+      .e-id     { stroke: #B392F5; }
+      .h-req    { fill: #B7C0CA; }
+      .h-tel    { fill: #3CC4A0; }
+      .h-id     { fill: #B392F5; }
+      .chip     { fill: #0D1117; stroke: #3A434E; }
+      .gate     { fill: #D7DEE6; stroke: #0D1117; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-req" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-tel" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-id" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-id" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+
+  <!-- background card -->
+  <rect class="canvas" x="0.5" y="0.5" width="1215" height="1311" rx="20"/>
+
+  <!-- header -->
+  <rect class="accent" x="32" y="30" width="6" height="58" rx="3"/>
+  <text class="t-h1" x="52" y="58">QoD on k3s or Kubernetes, on-prem</text>
+  <text class="t-h2" x="52" y="84"><tspan class="mono">terraform/onprem/kubernetes</tspan> · requests flow left to right</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect class="b-cloud" x="152" y="112" width="1040" height="996" rx="18"/>
+  <text class="t-cloud" x="172" y="140">ON-PREM</text>
+
+  <rect class="b-cluster" x="168" y="296" width="1008" height="796" rx="12"/>
+  <text class="t-label" x="184" y="324">K3S OR KUBERNETES CLUSTER</text>
+  <text class="t-sub" x="184" y="346">yours, <tspan class="mono">distribution</tspan> = k3s or generic</text>
+
+  <rect class="b-pool" x="396" y="364" width="484" height="336" rx="10"/>
+  <text class="t-label" x="412" y="392">NAMESPACE</text>
+  <text class="t-sub mono" x="412" y="414">qod</text>
+
+  <rect class="b-pool" x="944" y="364" width="216" height="336" rx="10"/>
+  <text class="t-label" x="960" y="392">NAMESPACE</text>
+  <text class="t-sub" x="960" y="414"><tspan class="mono">qod-data</tspan>, bundled</text>
+
+  <rect class="b-pool" x="184" y="820" width="736" height="256" rx="10"/>
+  <text class="t-label" x="200" y="848">NAMESPACE</text>
+  <text class="t-sub mono" x="200" y="870">qod-telemetry</text>
+
+  <!-- ============ edges (drawn under cards and chips) ============ -->
+  <!-- clients to the load balancer to the managers -->
+  <path class="e e-req" d="M136 474 H192" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M372 474 H412" marker-end="url(#a-req)"/>
+  <!-- operator: optional admin load balancer, port-forwards -->
+  <path class="e e-req" d="M136 575 H192" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M372 575 H412" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M108 597 V638 Q108 648 118 648 H412" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M80 597 V967 Q80 977 90 977 H200" marker-end="url(#a-req)"/>
+  <!-- managers to query pods, to the Kubernetes API -->
+  <path class="e e-req" d="M596 520 H680" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M432 676 V746 Q432 756 422 756 H372" marker-end="url(#a-req)"/>
+  <!-- catalog and object store, bundled -->
+  <path class="e e-req" d="M584 676 V714 Q584 724 594 724 H980 Q990 724 990 714 V671" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M864 628 H960" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M864 500 H960" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M1100 790 V673" marker-end="url(#a-req)"/>
+  <!-- external alternatives -->
+  <path class="e e-req opt" d="M584 436 V266" marker-end="url(#a-req)"/>
+  <path class="e e-req opt" d="M812 436 V266" marker-end="url(#a-req)"/>
+  <!-- telemetry -->
+  <path class="e e-tel" d="M672 894 V762 Q672 752 662 752 H530 Q520 752 520 742 V676" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M652 930 H596" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M652 1024 H596" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M360 930 H412" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M360 1024 H412" marker-end="url(#a-tel)"/>
+  <path class="e e-tel" d="M776 1060 V1128" marker-end="url(#a-tel)"/>
+
+  <!-- ============ actors ============ -->
+  <rect class="pill" x="24" y="452" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="481" text-anchor="middle">Clients</text>
+  <rect class="pill" x="24" y="553" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="582" text-anchor="middle">Operator</text>
+
+  <!-- allow-list gates on the cluster edge -->
+  <rect class="gate" x="155" y="461" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="480" text-anchor="middle">A</text>
+  <rect class="gate" x="155" y="562" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="581" text-anchor="middle">B</text>
+
+  <!-- ============ external stores (outside the cluster) ============ -->
+  <path class="store opt" d="M484 168 V256 A100 10 0 0 0 684 256 V168"/>
+  <ellipse class="store-top opt" cx="584" cy="168" rx="100" ry="10"/>
+  <text class="t-title" x="584" y="206" text-anchor="middle">PostgreSQL</text>
+  <text class="t-detail" x="584" y="229" text-anchor="middle">external</text>
+  <text class="t-code" x="584" y="252" text-anchor="middle">postgres_mode</text>
+
+  <path class="store opt" d="M712 168 V256 A100 10 0 0 0 912 256 V168"/>
+  <ellipse class="store-top opt" cx="812" cy="168" rx="100" ry="10"/>
+  <text class="t-title" x="812" y="206" text-anchor="middle">S3-compatible</text>
+  <text class="t-detail" x="812" y="229" text-anchor="middle">external</text>
+  <text class="t-code" x="812" y="252" text-anchor="middle">object_store_mode</text>
+
+  <!-- ============ cluster, left column ============ -->
+  <rect class="card" x="192" y="426" width="180" height="96" rx="10"/>
+  <text class="t-title" x="206" y="455">LB qod-client</text>
+  <text class="t-detail" x="206" y="480">k3s ServiceLB</text>
+  <text class="t-detail" x="206" y="504">or MetalLB</text>
+
+  <rect class="card opt" x="192" y="540" width="180" height="70" rx="10"/>
+  <text class="t-title" x="206" y="569">LB qod-admin-ui</text>
+  <text class="t-code" x="206" y="594">rest_ui_public</text>
+
+  <rect class="card" x="192" y="708" width="180" height="96" rx="10"/>
+  <text class="t-title" x="206" y="737">Kubernetes API</text>
+  <text class="t-detail" x="206" y="762">creates the</text>
+  <text class="t-detail" x="206" y="786">query pods</text>
+
+  <!-- ============ namespace qod ============ -->
+  <rect class="card" x="412" y="436" width="184" height="240" rx="10"/>
+  <text class="t-title" x="426" y="464">QoD managers</text>
+  <text class="t-detail" x="426" y="488">2 by default, HA</text>
+  <line class="rule" x1="426" y1="504" x2="582" y2="504"/>
+  <text class="t-key" x="426" y="532">31338</text><text class="t-detail" x="488" y="532">Flight SQL</text>
+  <text class="t-key" x="426" y="557">9494</text><text class="t-detail" x="488" y="557">Quack TLS</text>
+  <text class="t-key" x="426" y="587">20900</text><text class="t-detail" x="488" y="587">REST UI</text>
+
+  <rect class="card" x="680" y="436" width="184" height="240" rx="10"/>
+  <text class="t-title" x="694" y="464">Query pods</text>
+  <text class="t-detail" x="694" y="488">2 CPU, 8Gi</text>
+  <text class="t-detail" x="694" y="512">by default</text>
+  <rect class="glyph" x="694" y="616" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="735" y="616" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="777" y="616" width="32" height="32" rx="6"/>
+  <rect class="glyph" x="818" y="616" width="32" height="32" rx="6"/>
+
+  <!-- ============ namespace qod-data ============ -->
+  <path class="store" d="M960 444 V556 A92 10 0 0 0 1144 556 V444"/>
+  <ellipse class="store-top" cx="1052" cy="444" rx="92" ry="10"/>
+  <text class="t-title" x="1052" y="480" text-anchor="middle">SeaweedFS S3</text>
+  <text class="t-detail" x="1052" y="504" text-anchor="middle">static S3 keys</text>
+  <text class="t-detail" x="1052" y="528" text-anchor="middle">fast volumes with</text>
+  <text class="t-code" x="1052" y="551" text-anchor="middle">high_performance</text>
+
+  <path class="store" d="M960 590 V664 A92 10 0 0 0 1144 664 V590"/>
+  <ellipse class="store-top" cx="1052" cy="590" rx="92" ry="10"/>
+  <text class="t-title" x="1052" y="626" text-anchor="middle">PostgreSQL 16</text>
+  <text class="t-detail" x="1052" y="651" text-anchor="middle">CloudNativePG</text>
+
+  <!-- CloudNativePG operator -->
+  <rect class="card" x="960" y="790" width="184" height="96" rx="10"/>
+  <text class="t-title" x="974" y="819">CloudNativePG</text>
+  <text class="t-detail" x="974" y="844">operator</text>
+  <text class="t-code" x="974" y="868">cnpg-system</text>
+
+  <!-- ============ namespace qod-telemetry ============ -->
+  <rect class="card" x="200" y="894" width="160" height="166" rx="10"/>
+  <text class="t-title" x="214" y="923">Grafana</text>
+  <text class="t-detail" x="214" y="948">QoD dashboard</text>
+
+  <rect class="card" x="412" y="894" width="184" height="72" rx="10"/>
+  <text class="t-title" x="426" y="923">Prometheus</text>
+  <text class="t-detail" x="426" y="948">9090, metrics</text>
+
+  <rect class="card" x="412" y="988" width="184" height="72" rx="10"/>
+  <text class="t-title" x="426" y="1017">Loki</text>
+  <text class="t-detail" x="426" y="1042">3100, logs</text>
+
+  <rect class="card" x="652" y="894" width="248" height="166" rx="10"/>
+  <text class="t-title" x="666" y="923">OTel Collector</text>
+  <text class="t-detail" x="666" y="948">DaemonSet</text>
+  <text class="t-detail" x="666" y="972">scrapes /metrics</text>
+  <text class="t-detail" x="666" y="996">on 20900</text>
+
+  <!-- ============ outside the site ============ -->
+  <rect class="card opt" x="646" y="1128" width="260" height="72" rx="10"/>
+  <text class="t-title" x="660" y="1157">OTLP or remote write</text>
+  <text class="t-code" x="660" y="1182">telemetry_destination</text>
+
+  <!-- ============ chips (on top of edges) ============ -->
+  <rect class="chip" x="611" y="506" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="638" y="526" text-anchor="middle">8080</text>
+  <rect class="chip" x="885" y="486" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="912" y="506" text-anchor="middle">8333</text>
+  <rect class="chip" x="885" y="614" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="912" y="634" text-anchor="middle">5432</text>
+  <rect class="chip" x="773" y="710" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="800" y="730" text-anchor="middle">5432</text>
+  <rect class="chip" x="1058" y="728" width="84" height="28" rx="8"/>
+  <text class="t-chip" x="1100" y="748" text-anchor="middle">manages</text>
+  <rect class="chip" x="220" y="622" width="124" height="52" rx="8"/>
+  <text class="t-chip" x="282" y="644" text-anchor="middle">port-forward</text>
+  <text class="t-chip" x="282" y="666" text-anchor="middle">20900</text>
+  <rect class="chip" x="19" y="790" width="122" height="52" rx="8"/>
+  <text class="t-chip" x="80" y="812" text-anchor="middle">port-forward</text>
+  <text class="t-chip" x="80" y="834" text-anchor="middle">3000</text>
+
+  <!-- ============ legend ============ -->
+  <g transform="translate(32 1240)">
+    <path class="e e-req" d="M0 0 H34" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="44" y="6">request path</text>
+    <path class="e e-req opt" d="M178 0 H212" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="222" y="6">or, external instead</text>
+    <path class="e e-tel" d="M420 0 H454" marker-end="url(#a-tel)"/>
+    <text class="t-legend" x="464" y="6">telemetry</text>
+    <rect class="card opt" x="576" y="-11" width="34" height="22" rx="5"/>
+    <text class="t-legend" x="620" y="6">optional, set by the flag shown</text>
+  </g>
+  <g transform="translate(32 1278)">
+    <rect class="gate" x="0" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="13" y="6" text-anchor="middle">A</text>
+    <text class="t-legend" x="36" y="6">allow-list <tspan class="mono">flightsql_allowed_cidrs</tspan> (LB and NetworkPolicy)</text>
+    <rect class="gate" x="640" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="653" y="6" text-anchor="middle">B</text>
+    <text class="t-legend" x="676" y="6">allow-list <tspan class="mono">operator_cidr</tspan></text>
+  </g>
+</svg>
