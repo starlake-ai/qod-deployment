@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/gcp/kubernetes in a Google Cloud project of
 # yours: creates the whole stack (VPC, GKE, Cloud SQL, GCS and, with
 # TIER=high_performance, an Anywhere Cache), runs the shared cluster checks of
