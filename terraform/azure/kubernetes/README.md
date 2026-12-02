@@ -8,6 +8,65 @@ Azure Monitor workspace (managed Prometheus) and logs to Application
 Insights. Nothing holds a key: QoD and the collector sign in with Workload
 Identity.
 
+## Architecture
+
+Clients reach the managers through the `qod-client` load balancer on 31338
+and 9494, from `flightsql_allowed_cidrs` only. The operator uses the AKS API
+and port-forwards 20900, unless `rest_ui_public` adds the `qod-admin-ui`
+load balancer. Query pods run on the tainted query pool and reach Blob
+Storage through Workload Identity. The collector, with its own identity,
+sends metrics to Azure Monitor and logs to Application Insights.
+
+```mermaid
+flowchart LR
+  client(["Clients"])
+  op(["Operator"])
+  subgraph rg["Resource group prefix-rg"]
+    lb["Azure Standard LB<br/>Service qod-client"]
+    lbui["Azure Standard LB<br/>Service qod-admin-ui, rest_ui_public"]
+    api["AKS API server<br/>authorized IP ranges"]
+    subgraph vnet["VNet 10.42.0.0/16"]
+      subgraph nodesub["Node subnet 10.42.1.0/24, CNI Overlay, Cilium"]
+        subgraph aks["AKS cluster"]
+          subgraph sys["System pool, 2 x Standard_E2ds_v4"]
+            mgr["QoD managers x2"]
+          end
+          subgraph qpool["Query pool, tainted, ephemeral OS disk"]
+            qpod["Query pods<br/>spill on local disk"]
+          end
+          otel["qod-otel collector<br/>DaemonSet"]
+        end
+      end
+      subgraph pgsub["PostgreSQL subnet 10.42.2.0/24, delegated"]
+        pg[("Flexible Server PostgreSQL 16<br/>private access, TLS")]
+      end
+    end
+    blob[("Storage account, container ducklake<br/>standard or high_performance, keys off")]
+    idq["Managed identity prefix-qod<br/>Storage Blob Data Contributor"]
+    ido["Managed identity prefix-otel<br/>Monitoring Metrics Publisher"]
+    amw[("Azure Monitor workspace<br/>managed Prometheus")]
+    appi[("Application Insights<br/>Log Analytics")]
+  end
+
+  client -->|"31338 Flight SQL, 9494 Quack TLS<br/>flightsql_allowed_cidrs"| lb
+  op -->|"20900<br/>operator_cidr"| lbui
+  op -->|"kubectl, port-forward 20900<br/>operator_cidr, api_server_extra_cidrs"| api
+  lb --> mgr
+  lbui --> mgr
+  api --> mgr
+  mgr -->|"creates"| qpod
+  mgr -->|"5432"| pg
+  qpod -->|"5432 catalog"| pg
+  qpod -->|"az://ducklake/qod/"| blob
+  qpod -.->|"Workload Identity"| idq
+  idq -.-> blob
+  mgr -.->|"metrics, logs"| otel
+  qpod -.-> otel
+  otel -.->|"Workload Identity"| ido
+  otel -.->|"metrics, remote write"| amw
+  otel -.->|"logs"| appi
+```
+
 ```
   clients (flightsql_allowed_cidrs)              you (operator_cidr)
         | 31338 Flight SQL, 9494 quack:               | kubectl, terraform

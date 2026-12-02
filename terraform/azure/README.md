@@ -24,6 +24,54 @@ see [`kubernetes/`](kubernetes/).
 
 ## Architecture
 
+Clients reach the manager VM on 31338, and the operator on 22, through the
+subnet NSG (`flightsql_allowed_cidrs`, `operator_cidr`). The REST/UI on
+20900 goes through an SSH tunnel, unless `rest_ui_public` opens it. The
+catalog is Flexible Server or a local container, and the data is the Blob
+container or the data disk. In private mode the VM has no public IP and
+leaves through the NAT gateway.
+
+```mermaid
+flowchart LR
+  client(["Clients"])
+  op(["Operator"])
+  subgraph rg["Resource group prefix-rg"]
+    pip["Static public IP<br/>network_mode = public"]
+    nat["NAT gateway<br/>network_mode = private"]
+    subgraph vnet["VNet 10.42.0.0/16"]
+      subgraph vmsub["VM subnet 10.42.1.0/24, NSG"]
+        subgraph vm["Manager VM, vm_size"]
+          mgr["quack-on-demand.service<br/>manager container"]
+          qn["Query node (DuckDB)<br/>spawned by the manager"]
+          scratch["Scratch: local NVMe,<br/>temp disk or OS disk"]
+          lpg[("Local PostgreSQL container<br/>postgres_mode = local")]
+          journal["journald<br/>logs"]
+        end
+      end
+      subgraph pgsub["PostgreSQL subnet 10.42.2.0/24, delegated"]
+        pg[("Flexible Server PostgreSQL 16<br/>private access, private DNS")]
+      end
+    end
+    disk[("Managed data disk /srv/qod-data<br/>either local mode")]
+    blob[("Storage account, container ducklake<br/>ducklake_storage = s3")]
+  end
+
+  client -->|"31338 Flight SQL TLS<br/>flightsql_allowed_cidrs"| pip
+  op -->|"22 SSH, tunnel to 20900<br/>operator_cidr"| pip
+  pip --> mgr
+  mgr --> qn
+  qn -->|"spill"| scratch
+  mgr -->|"5432 catalog"| pg
+  qn -->|"5432 catalog"| pg
+  mgr -->|"127.0.0.1:5432"| lpg
+  lpg --> disk
+  qn -->|"az://ducklake/qod"| blob
+  qn -->|"/srv/qod-data/ducklake"| disk
+  mgr -.->|"connection string"| blob
+  vm -->|"egress, private mode"| nat
+  mgr -.->|"logs"| journal
+```
+
 The default setup (`s3`, `managed`, `public`):
 
 ```
