@@ -21,7 +21,7 @@ resource "aws_iam_role" "collector" {
   count = local.cloudwatch ? 1 : 0
 
   name               = "${local.name}-qod-collector"
-  assume_role_policy = local.pod_identity_trust
+  assume_role_policy = local.pod_identity_trust["collector"]
 }
 
 resource "aws_iam_role_policy" "collector" {

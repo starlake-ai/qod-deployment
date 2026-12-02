@@ -346,6 +346,41 @@ run "standard_identity" {
     condition     = jsondecode(aws_iam_role.qod.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "123456789012"
     error_message = "the QoD role trusts EKS Pod Identity in this account"
   }
+
+  assert {
+    condition = alltrue([
+      for role, sa in {
+        (aws_iam_role.qod.assume_role_policy)          = ["qod", "qod-quack-on-demand"]
+        (aws_iam_role.collector[0].assume_role_policy) = ["qod-telemetry", "qod-otel-opentelemetry-collector"]
+        (aws_iam_role.ebs_csi.assume_role_policy)      = ["kube-system", "ebs-csi-controller-sa"]
+      } :
+      jsondecode(role).Statement[0].Condition.StringEquals["aws:RequestTag/kubernetes-namespace"] == sa[0] &&
+      jsondecode(role).Statement[0].Condition.StringEquals["aws:RequestTag/kubernetes-service-account"] == sa[1]
+    ])
+    error_message = "each Pod Identity role trusts its own namespace and service account only"
+  }
+
+  assert {
+    condition     = local.pod_identity_subjects.qod == module.qod.service_account && local.pod_identity_subjects.collector == module.qod.collector_service_account
+    error_message = "the trust policies name the module's service accounts"
+  }
+}
+
+run "pod_identity_in_another_namespace" {
+  command = plan
+
+  variables {
+    namespace = "lake"
+  }
+
+  assert {
+    condition = (
+      local.pod_identity_subjects.qod == module.qod.service_account &&
+      local.pod_identity_subjects.collector == module.qod.collector_service_account &&
+      jsondecode(aws_iam_role.collector[0].assume_role_policy).Statement[0].Condition.StringEquals["aws:RequestTag/kubernetes-namespace"] == "lake-telemetry"
+    )
+    error_message = "the trust policies follow the module's service accounts in any namespace"
+  }
 }
 
 run "high_performance_identity" {

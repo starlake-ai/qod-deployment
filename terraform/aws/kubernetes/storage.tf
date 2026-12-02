@@ -97,7 +97,7 @@ resource "aws_vpc_endpoint" "s3express" {
 
 resource "aws_iam_role" "qod" {
   name               = "${local.name}-qod-s3"
-  assume_role_policy = local.pod_identity_trust
+  assume_role_policy = local.pod_identity_trust["qod"]
 }
 
 resource "aws_iam_role_policy" "qod" {

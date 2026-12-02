@@ -5,20 +5,43 @@ locals {
   # host of the Service CIDR, fixed before the cluster exists.
   api_cluster_ip = cidrhost(var.service_cidr, 1)
 
-  # Trust policy of every Pod Identity role: the EKS Pod Identity service,
-  # for this cluster only.
-  pod_identity_trust = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Effect    = "Allow"
-      Principal = { Service = "pods.eks.amazonaws.com" }
-      Action    = ["sts:AssumeRole", "sts:TagSession"]
-      Condition = {
-        StringEquals = { "aws:SourceAccount" = data.aws_caller_identity.current.account_id }
-        ArnEquals    = { "aws:SourceArn" = aws_eks_cluster.this.arn }
-      }
-    }]
-  })
+  # The service account each Pod Identity role serves. QoD's and the
+  # collector's are the module's service_account and collector_service_account
+  # outputs (the associations use those; a test checks they match), written
+  # from the same inputs here: the roles feed the module's depends_on, so
+  # reading its outputs in their trust policies is a cycle. The collector's
+  # exists with cloudwatch only.
+  pod_identity_subjects = merge(
+    {
+      ebs_csi = { namespace = "kube-system", name = "ebs-csi-controller-sa" }
+      qod     = { namespace = var.namespace, name = "qod-quack-on-demand" }
+    },
+    local.cloudwatch ? { collector = { namespace = "${var.namespace}-telemetry", name = "qod-otel-opentelemetry-collector" } } : {},
+  )
+
+  # Trust policy of each Pod Identity role: the EKS Pod Identity service, for
+  # this cluster only, and for its own service account only. EKS Pod Identity
+  # sets the kubernetes-namespace and kubernetes-service-account session tags
+  # on the role session, so an association of the role with any other service
+  # account fails to assume it.
+  pod_identity_trust = {
+    for k, s in local.pod_identity_subjects : k => jsonencode({
+      Version = "2012-10-17"
+      Statement = [{
+        Effect    = "Allow"
+        Principal = { Service = "pods.eks.amazonaws.com" }
+        Action    = ["sts:AssumeRole", "sts:TagSession"]
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount"                         = data.aws_caller_identity.current.account_id
+            "aws:RequestTag/kubernetes-namespace"       = s.namespace
+            "aws:RequestTag/kubernetes-service-account" = s.name
+          }
+          ArnEquals = { "aws:SourceArn" = aws_eks_cluster.this.arn }
+        }
+      }]
+    })
+  }
 }
 
 data "aws_partition" "current" {}
@@ -150,7 +173,7 @@ resource "aws_eks_addon" "coredns" {
 
 resource "aws_iam_role" "ebs_csi" {
   name               = "${local.name}-ebs-csi"
-  assume_role_policy = local.pod_identity_trust
+  assume_role_policy = local.pod_identity_trust["ebs_csi"]
 }
 
 resource "aws_iam_role_policy_attachment" "ebs_csi" {
@@ -166,7 +189,7 @@ resource "aws_eks_addon" "ebs_csi" {
 
   pod_identity_association {
     role_arn        = aws_iam_role.ebs_csi.arn
-    service_account = "ebs-csi-controller-sa"
+    service_account = local.pod_identity_subjects.ebs_csi.name
   }
 
   depends_on = [aws_eks_node_group.system, aws_eks_addon.pod_identity_agent, aws_iam_role_policy_attachment.ebs_csi]
