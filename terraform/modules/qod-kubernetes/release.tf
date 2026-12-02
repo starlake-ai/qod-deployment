@@ -20,6 +20,7 @@ locals {
   extra_egress_raw = [for r in local.extra_egress : {
     to = concat(
       [for c in r.cidrs : { ipBlock = merge({ cidr = c }, length(local.imds_except[c]) > 0 ? { except = local.imds_except[c] } : {}) }],
+      r.any_pod ? [{ namespaceSelector = {} }] : [],
       length(r.namespace_labels) + length(r.pod_labels) > 0 ? [merge(
         length(r.namespace_labels) > 0 ? { namespaceSelector = { matchLabels = r.namespace_labels } } : {},
         length(r.pod_labels) > 0 ? { podSelector = { matchLabels = r.pod_labels } } : {},

@@ -1,4 +1,4 @@
-# Rules that span several variables. Terraform 1.7 validations cannot read
+# Rules that span several variables. Terraform validations cannot read
 # other variables, so they are preconditions of this no-op resource; a plan
 # that breaks one fails before anything is created.
 resource "terraform_data" "inputs" {

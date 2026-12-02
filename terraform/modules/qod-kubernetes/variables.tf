@@ -255,7 +255,7 @@ variable "kube_api" {
 }
 
 variable "extra_egress" {
-  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example). An entry with no cidrs and no labels opens its port to every IPv4 address (0.0.0.0/0) except the instance metadata service 169.254.169.254, which query pods never reach; so does any CIDR holding that address. Only an explicit 169.254.169.254/32 entry opens it."
+  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example). An entry with no cidrs and no labels opens its port to every IPv4 address (0.0.0.0/0) except the instance metadata service 169.254.169.254, which query pods never reach, and to every pod in every namespace (a second peer, because Cilium does not match pods with CIDR rules); so does any CIDR holding that address. Only an explicit 169.254.169.254/32 entry opens it."
   type = list(object({
     port             = number
     cidrs            = optional(list(string), [])

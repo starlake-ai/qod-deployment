@@ -54,7 +54,13 @@ module "qod" {
   every IPv4 address except the instance metadata service (169.254.169.254).
   Any CIDR the module renders that holds that address (the default
   `kube_api.cidrs = ["0.0.0.0/0"]` too) excludes it; only an explicit
-  `169.254.169.254/32` entry opens it.
+  `169.254.169.254/32` entry opens it. Such an entry also gets a second peer,
+  every pod in every namespace, because Cilium does not match pods with CIDR
+  rules.
+- On Cilium (not tested live), `kube_api.cidrs` is an ipBlock rule that does
+  not match node or host-network IPs: set `policy-cidr-match-mode: nodes`
+  (Cilium 1.15+), or allow the managers `toEntities: [kube-apiserver]` in a
+  CiliumNetworkPolicy.
 
 ## TLS fingerprint
 

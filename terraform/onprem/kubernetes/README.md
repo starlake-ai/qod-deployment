@@ -23,6 +23,11 @@ cluster, or to your backend.
 - A CNI that enforces NetworkPolicy (k3s does out of the box; on `generic`
   check yours: Calico, Cilium and kube-router do, plain Flannel does not).
 - `distribution = "generic"`: a storage class (`storage_class`).
+- On Cilium (not tested live), the managers' egress to the Kubernetes API is an
+  ipBlock rule, and Cilium CIDR rules do not match node or host-network IPs, so
+  the managers cannot create query pods. Set `policy-cidr-match-mode: nodes`
+  (Cilium 1.15+), or add a CiliumNetworkPolicy allowing the managers
+  `toEntities: [kube-apiserver]`.
 - A load balancer implementation (k3s ServiceLB, MetalLB, kube-vip), or
   `lb_service_type = "NodePort"`.
 - No CloudNativePG operator already running: the stack installs its own in
@@ -30,7 +35,7 @@ cluster, or to your backend.
   cluster has one, use `postgres_mode = "external"` (point it at a cluster
   that operator manages, or any PostgreSQL), or remove the existing operator
   first.
-- Terraform 1.7+.
+- Terraform 1.12+.
 
 ## Deploy
 
@@ -187,6 +192,9 @@ namespace.
   kubectl -n qod rollout restart deploy/qod-quack-on-demand
   kubectl -n qod rollout status deploy/qod-quack-on-demand
   ```
+
+  Query pods spawned before the restart keep the old credentials until they
+  are recycled: recycle the pools (scale them to 0 and back).
 
 ## Notes
 

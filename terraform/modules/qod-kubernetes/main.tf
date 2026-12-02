@@ -43,9 +43,13 @@ locals {
 
   # An entry with no cidrs and no labels would render an empty "to", which a
   # NetworkPolicy reads as every destination, IMDS included. It becomes every
-  # IPv4 address instead, and the IMDS exception below then applies.
+  # IPv4 address instead, and the IMDS exception below then applies. Cilium
+  # does not match pods or host-network IPs with CIDR rules, so such an entry
+  # also gets a second peer, every pod in every namespace (any_pod): an
+  # in-cluster store on a non-443 port stays reachable. IMDS is not a pod.
   extra_egress = [for r in var.extra_egress : merge(r, {
-    cidrs = length(r.cidrs) + length(r.namespace_labels) + length(r.pod_labels) == 0 ? ["0.0.0.0/0"] : r.cidrs
+    any_pod = length(r.cidrs) + length(r.namespace_labels) + length(r.pod_labels) == 0
+    cidrs   = length(r.cidrs) + length(r.namespace_labels) + length(r.pod_labels) == 0 ? ["0.0.0.0/0"] : r.cidrs
   })]
 
   # except list of every IPv4 CIDR this module renders: IMDS whenever the CIDR
@@ -203,6 +207,12 @@ resource "kubernetes_network_policy_v1" "manager_egress" {
               cidr   = to.value
               except = local.imds_except[to.value]
             }
+          }
+        }
+        dynamic "to" {
+          for_each = egress.value.any_pod ? [1] : []
+          content {
+            namespace_selector {}
           }
         }
         dynamic "to" {
