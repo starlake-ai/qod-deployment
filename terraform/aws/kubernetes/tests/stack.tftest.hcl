@@ -407,3 +407,48 @@ run "in_cluster_telemetry" {
     error_message = "in_cluster: Grafana in the cluster, no CloudWatch identity"
   }
 }
+
+run "outputs" {
+  command = plan
+
+  assert {
+    condition = yamldecode(output.query_pool_placement) == {
+      nodeSelector = { "qod.starlake.ai/pool" = "query" }
+      tolerations  = [{ key = "qod.starlake.ai/query", operator = "Equal", value = "true", effect = "NoSchedule" }]
+    }
+    error_message = "query_pool_placement matches the query group's label and taint"
+  }
+
+  assert {
+    condition     = output.kubeconfig_command == "aws eks update-kubeconfig --region eu-west-3 --name qod --kubeconfig ./qod.kubeconfig"
+    error_message = "the kubeconfig command writes a dedicated file, never ~/.kube/config"
+  }
+
+  assert {
+    condition     = output.postgres_password_command == "kubectl -n qod get secret qod-postgres -o jsonpath='{.data.password}' | base64 -d"
+    error_message = "the RDS password is read from its Secret, never output"
+  }
+
+  assert {
+    condition     = output.data_path == local.data_path && output.s3_endpoint == local.s3.endpoint && output.bucket == "qod-ducklake-0a1b2c3d"
+    error_message = "the storage outputs"
+  }
+
+  assert {
+    condition     = strcontains(output.telemetry_console_url.logs, "log-group/$252Fqod$252Fqod") && strcontains(output.telemetry_console_url.metrics, "namespace=~'QoD")
+    error_message = "the console URLs open the QoD log group and metrics namespace"
+  }
+}
+
+run "outputs_without_cloudwatch" {
+  command = plan
+
+  variables {
+    telemetry_destination = "none"
+  }
+
+  assert {
+    condition     = output.telemetry_console_url == null
+    error_message = "no console URL without CloudWatch"
+  }
+}
