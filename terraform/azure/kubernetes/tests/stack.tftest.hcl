@@ -305,3 +305,81 @@ run "catalog_and_data" {
     error_message = "Flexible Server on 5432, container ducklake"
   }
 }
+
+run "azure_monitor_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(azurerm_monitor_workspace.this) == 1 && length(azurerm_application_insights.this) == 1 && length(azurerm_log_analytics_workspace.this) == 1
+    error_message = "azure_monitor (the default) creates the Azure Monitor workspace, Log Analytics and Application Insights"
+  }
+
+  assert {
+    condition     = azurerm_application_insights.this[0].local_authentication_enabled == false && azurerm_application_insights.this[0].application_type == "other"
+    error_message = "Application Insights accepts Entra tokens only"
+  }
+
+  assert {
+    condition     = azurerm_log_analytics_workspace.this[0].retention_in_days == 30
+    error_message = "logs kept 30 days by default"
+  }
+
+  assert {
+    condition = (
+      azurerm_role_assignment.collector_metrics[0].role_definition_name == "Monitoring Metrics Publisher" &&
+      azurerm_role_assignment.collector_logs[0].role_definition_name == "Monitoring Metrics Publisher"
+    )
+    error_message = "the collector publishes to the data collection rule and to Application Insights"
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.monitoring_readers) == 0
+    error_message = "no reader by default"
+  }
+}
+
+run "monitoring_readers" {
+  command = plan
+
+  variables {
+    monitoring_reader_ids = ["00000000-0000-0000-0000-000000000001"]
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.monitoring_readers["00000000-0000-0000-0000-000000000001"].role_definition_name == "Monitoring Data Reader"
+    error_message = "monitoring_reader_ids get Monitoring Data Reader on the workspace"
+  }
+}
+
+run "telemetry_none_creates_no_azure_monitor" {
+  command = plan
+
+  variables {
+    telemetry_destination = "none"
+    monitoring_reader_ids = ["00000000-0000-0000-0000-000000000001"]
+  }
+
+  assert {
+    condition = (
+      length(azurerm_monitor_workspace.this) == 0 &&
+      length(azurerm_log_analytics_workspace.this) == 0 &&
+      length(azurerm_application_insights.this) == 0 &&
+      length(azurerm_user_assigned_identity.collector) == 0 &&
+      length(azurerm_role_assignment.monitoring_readers) == 0
+    )
+    error_message = "without azure_monitor, no Azure Monitor resource and no collector identity"
+  }
+}
+
+run "in_cluster_creates_no_azure_monitor" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition     = length(azurerm_monitor_workspace.this) == 0 && length(azurerm_user_assigned_identity.collector) == 0
+    error_message = "in_cluster keeps telemetry in the cluster"
+  }
+}
