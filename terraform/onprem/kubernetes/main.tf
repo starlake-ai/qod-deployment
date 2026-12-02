@@ -1,7 +1,7 @@
 locals {
   defaults = {
-    k3s     = { storage_class = "local-path", postgres_instances = 1, seaweedfs_masters = 1, seaweedfs_volumes = 1 }
-    generic = { storage_class = "", postgres_instances = 2, seaweedfs_masters = 3, seaweedfs_volumes = 3 }
+    k3s     = { storage_class = "local-path", postgres_instances = 1, seaweedfs_masters = 1, seaweedfs_volumes = 1, pod_cidrs = ["10.42.0.0/16"] }
+    generic = { storage_class = "", postgres_instances = 2, seaweedfs_masters = 3, seaweedfs_volumes = 3, pod_cidrs = [] }
   }
   d = local.defaults[var.distribution]
 

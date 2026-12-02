@@ -41,6 +41,11 @@ run "k3s_defaults" {
   }
 
   assert {
+    condition     = length(kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from) == 2 && kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from[1].ip_block[0].cidr == "10.42.0.0/16"
+    error_message = "on k3s, the PostgreSQL policy also admits the k3s pod network on 5432 (a new query pod is admitted by namespace only after it has connected)"
+  }
+
+  assert {
     condition     = kubernetes_network_policy_v1.postgres[0].spec[0].ingress[1].from[0].namespace_selector[0].match_labels["kubernetes.io/metadata.name"] == "cnpg-system" && length(kubernetes_network_policy_v1.postgres[0].spec[0].ingress[1].ports) == 1 && kubernetes_network_policy_v1.postgres[0].spec[0].ingress[1].ports[0].port == "8000"
     error_message = "the operator namespace reaches port 8000 only"
   }
@@ -118,6 +123,11 @@ run "generic_defaults" {
   }
 
   assert {
+    condition     = length(kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from) == 1
+    error_message = "on generic, PostgreSQL admits the QoD namespace only"
+  }
+
+  assert {
     condition     = yamldecode(helm_release.seaweedfs[0].values[0]).volume.replicas == 3 && yamldecode(helm_release.seaweedfs[0].values[0]).global.seaweedfs.enableReplication
     error_message = "generic replicates objects across 3 volume servers"
   }
@@ -192,4 +202,20 @@ run "external_s3_needs_coordinates" {
   command = plan
   variables { object_store_mode = "external" }
   expect_failures = [terraform_data.inputs]
+}
+
+run "postgres_pod_cidrs_override" {
+  command = plan
+  variables { postgres_pod_cidrs = ["10.100.0.0/16"] }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from) == 2 && kubernetes_network_policy_v1.postgres[0].spec[0].ingress[0].from[1].ip_block[0].cidr == "10.100.0.0/16"
+    error_message = "postgres_pod_cidrs replaces the k3s default"
+  }
+}
+
+run "postgres_pod_cidrs_must_be_cidrs" {
+  command = plan
+  variables { postgres_pod_cidrs = ["10.42.0.0"] }
+  expect_failures = [var.postgres_pod_cidrs]
 }

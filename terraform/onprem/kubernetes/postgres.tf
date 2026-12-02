@@ -9,6 +9,12 @@ locals {
   } : var.external_postgres
 
   postgres_password = local.bundled_pg ? random_password.postgres[0].result : var.external_postgres_password
+
+  # A query pod runs CREATE DATABASE and ATTACH the moment it starts, once.
+  # k3s's policy controller adds a new pod to the namespace peer about a
+  # second later and rejects it until then, which leaves the node without its
+  # catalog for good. An ipBlock peer has no such delay.
+  postgres_pod_cidrs = var.postgres_pod_cidrs != null ? var.postgres_pod_cidrs : local.d.pod_cidrs
 }
 
 resource "helm_release" "cnpg_operator" {
@@ -109,6 +115,14 @@ resource "kubernetes_network_policy_v1" "postgres" {
       from {
         namespace_selector {
           match_labels = { "kubernetes.io/metadata.name" = var.namespace }
+        }
+      }
+      dynamic "from" {
+        for_each = local.postgres_pod_cidrs
+        content {
+          ip_block {
+            cidr = from.value
+          }
         }
       }
     }

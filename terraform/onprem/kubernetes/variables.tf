@@ -115,6 +115,17 @@ variable "postgres_volume_size" {
   default     = "20Gi"
 }
 
+variable "postgres_pod_cidrs" {
+  description = "Pod network ranges the bundled PostgreSQL admits on 5432 besides the QoD namespace. A query pod connects at once and never retries, before k3s admits its new address by namespace. null: the k3s cluster-cidr (10.42.0.0/16) on k3s, none on generic. Set it if your k3s uses another --cluster-cidr."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = alltrue([for c in coalesce(var.postgres_pod_cidrs, []) : can(cidrhost(c, 0))])
+    error_message = "postgres_pod_cidrs must hold CIDR ranges such as 10.42.0.0/16."
+  }
+}
+
 variable "external_postgres" {
   description = "External PostgreSQL. user must own database and have CREATEDB, without superuser."
   type = object({
