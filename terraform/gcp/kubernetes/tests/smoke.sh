@@ -116,9 +116,11 @@ gke_leftovers() {
   listing iam gcloud projects get-iam-policy "$PROJECT" --flatten='bindings[].members' \
     --filter="bindings.members~$PROJECT.svc.id.goog/subject/ns/qod-telemetry/" --format='value(bindings.role)'
   # GKE names a LoadBalancer Service's forwarding rule a<hash> and writes the
-  # Service in its description: list them even when LB was never read.
+  # Service in its description (kubernetes.io/service-name, or
+  # networking.gke.io/service-name on newer versions): list them even when LB
+  # was never read.
   listing forwardingrule gcloud compute forwarding-rules list --project "$PROJECT" \
-    --filter="description~'kubernetes.io/service-name\":\"qod/'" --format='value(name)'
+    --filter="description~'service-name\":\"qod/'" --format='value(name)'
   if [ -n "$LB" ]; then
     listing forwardingrule-ip gcloud compute forwarding-rules list --project "$PROJECT" --filter="IPAddress=$LB" --format='value(name)'
   fi
