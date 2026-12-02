@@ -217,18 +217,23 @@ REPLICAS="$(kubectl -n qod get deploy qod-quack-on-demand -o jsonpath='{.spec.re
 [ "$(kubectl -n qod get deploy qod-quack-on-demand -o jsonpath='{.status.readyReplicas}')" = "$REPLICAS" ]
 
 step "manager egress narrowed to the API server addresses (not the 0.0.0.0/0 fallback)"
+# The endpoints, for engines that filter after kube-proxy's DNAT, and the
+# kubernetes Service ClusterIP, for those that filter before it (Amazon VPC
+# CNI); nothing else.
 API_CIDRS="$(kubectl -n qod get networkpolicy qod-manager-egress -o jsonpath='{.spec.egress[0].to[*].ipBlock.cidr}')"
 API_PORTS="$(kubectl -n qod get networkpolicy qod-manager-egress -o jsonpath='{.spec.egress[0].ports[*].port}')"
 EP_IPS="$(kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[*].endpoints[*].addresses[*]}')"
 EP_PORTS="$(kubectl -n default get endpointslices -l kubernetes.io/service-name=kubernetes -o jsonpath='{.items[*].ports[*].port}')"
-echo "API cidrs: $API_CIDRS  ports: $API_PORTS  (kubernetes endpoints: $EP_IPS  ports: $EP_PORTS)"
+SVC_IP="$(kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}')"
+echo "API cidrs: $API_CIDRS  ports: $API_PORTS  (kubernetes endpoints: $EP_IPS  ports: $EP_PORTS; ClusterIP: $SVC_IP)"
 [ -n "$API_CIDRS" ] || fail "qod-manager-egress has no API rule"
 for c in $API_CIDRS; do
   case "$c" in 0.0.0.0/0 | ::/0) fail "the API rule fell back to $c" ;; esac
   echo "$c" | grep -Eq '^(([0-9]{1,3}\.){3}[0-9]{1,3}/32|[0-9a-fA-F:]+/128)$' || fail "API cidr $c is not a single address"
+  case " $EP_IPS $SVC_IP " in *" ${c%/*} "*) ;; *) fail "API cidr $c is neither a kubernetes endpoint nor its ClusterIP" ;; esac
 done
-for ip in $EP_IPS; do
-  case " $API_CIDRS " in *" $ip/32 "* | *" $ip/128 "*) ;; *) fail "API endpoint $ip is not in qod-manager-egress" ;; esac
+for ip in $EP_IPS $SVC_IP; do
+  case " $API_CIDRS " in *" $ip/32 "* | *" $ip/128 "*) ;; *) fail "API address $ip is not in qod-manager-egress" ;; esac
 done
 for p in $EP_PORTS; do
   case " $API_PORTS " in *" $p "*) ;; *) fail "API endpoint port $p is not in qod-manager-egress" ;; esac
