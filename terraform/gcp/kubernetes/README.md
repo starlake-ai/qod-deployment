@@ -171,8 +171,13 @@ bucket. Before choosing it:
   ```
 
 - **The bucket cannot be deleted while it has a cache**, and a deleted cache
-  lingers, disabled, for an hour. `terraform destroy` therefore waits 65
-  minutes between the cache and the bucket.
+  lingers, disabled, for Google's 1-hour grace period (65.5 minutes in the
+  live run). `terraform destroy` therefore waits 75 minutes between the cache
+  and the bucket. If the bucket delete still fails with "Error trying to
+  delete bucket ... without `force_destroy` set to true" on an empty bucket,
+  the cache is still there: check with
+  `gcloud storage buckets anywhere-caches list gs://<bucket>` and run
+  `terraform destroy` again once it lists nothing.
 - **Cost:** cache storage (about $0.09 per GiB-month), ingest ($0.0032 per GiB)
   and operations, on top of the bucket. Within one region the gain is
   bandwidth and latency, not egress. Check current prices on the
@@ -268,7 +273,7 @@ terraform destroy -var deletion_protection=false
 
 The QoD release and its load balancers go first, then the node pools, the
 cluster, Cloud SQL, the bucket and the network. With `high_performance` the
-destroy waits 65 minutes between the cache and the bucket. Cloud SQL keeps
+destroy waits 75 minutes between the cache and the bucket. Cloud SQL keeps
 the instance name reserved for a week; the random suffix lets you apply again
 at once.
 

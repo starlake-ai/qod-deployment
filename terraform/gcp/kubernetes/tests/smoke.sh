@@ -5,8 +5,8 @@
 # TIER=high_performance, an Anywhere Cache), runs the shared cluster checks of
 # terraform/modules/qod-kubernetes/tests/smoke-lib.sh and the Google Cloud
 # checks below, then destroys everything and lists what is left (the run fails
-# unless nothing is). It bills while it runs: about 50 minutes, over 2 hours
-# with TIER=high_performance (the cache's 65-minute destroy wait).
+# unless nothing is). It bills while it runs: about 25 minutes, over 2 hours
+# with TIER=high_performance (the cache's 75-minute destroy wait).
 #
 # Needs gcloud (gcloud auth login and gcloud auth application-default login
 # done, gke-gcloud-auth-plugin installed), kubectl, terraform, duckdb (2.0.1,
@@ -159,7 +159,7 @@ gke_teardown() {
     # 2. The bucket is not force_destroy.
     [ -n "$BUCKET" ] || BUCKET="$("${TF[@]}" output -raw ducklake_bucket 2>/dev/null)"
     [ -n "$BUCKET" ] && gcloud storage rm -r "gs://$BUCKET/**" --project "$PROJECT" >/dev/null 2>&1
-    # 3. Everything else. With high_performance, 65 minutes between the cache
+    # 3. Everything else. With high_performance, 75 minutes between the cache
     #    and the bucket.
     if ! "${TF[@]}" destroy -auto-approve -input=false "${VARFILES[@]}" >"$WORK/destroy.log" 2>&1; then
       tail -40 "$WORK/destroy.log"

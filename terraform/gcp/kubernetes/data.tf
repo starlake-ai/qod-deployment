@@ -26,12 +26,15 @@ module "storage" {
 }
 
 # --- high_performance: an Anywhere Cache (now "Rapid Cache") in the query zone.
-# Destroying the cache only disables it; a disabled cache lingers for a 1-hour
-# grace period, and a bucket cannot be deleted while it has a cache. The sleep
-# sits between them: on destroy the cache goes, the sleep waits, the bucket goes.
+# Destroying the cache only disables it; Google documents a 1-hour grace
+# period for a disabled cache, and a bucket cannot be deleted while it has a
+# cache. Measured in europe-west1-b: one disabled cache was gone after 62 to
+# 65 minutes, another after 65.5, which made a delete at 65 minutes fail. The
+# sleep sits between them, with margin: on destroy the cache goes, the sleep
+# waits, the bucket goes.
 resource "time_sleep" "anywhere_cache_grace" {
   count            = local.high_performance ? 1 : 0
-  destroy_duration = "3900s"
+  destroy_duration = "4500s"
 
   depends_on = [module.storage]
 }

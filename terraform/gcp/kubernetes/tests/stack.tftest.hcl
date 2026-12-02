@@ -263,8 +263,8 @@ run "high_performance_adds_a_cache_in_the_query_zone" {
   }
 
   assert {
-    condition     = time_sleep.anywhere_cache_grace[0].destroy_duration == "3900s"
-    error_message = "destroy waits out the disabled cache's 1-hour grace period before deleting the bucket"
+    condition     = time_sleep.anywhere_cache_grace[0].destroy_duration == "4500s"
+    error_message = "destroy waits out the disabled cache's grace period (65.5 minutes measured) before deleting the bucket"
   }
 }
 
