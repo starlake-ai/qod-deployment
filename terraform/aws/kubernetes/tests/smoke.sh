@@ -364,9 +364,15 @@ smoke_sql "CREATE TABLE big AS SELECT range AS id FROM range(2000000)"
 # Captured first: grep -q closing the pipe early would fail it under pipefail.
 BIG="$(smoke_sql "SELECT count(*) AS n FROM big")"
 grep -q 2000000 <<<"$BIG" || fail "big does not hold 2000000 rows: $BIG"
-N_OBJ="$(aws "${AWSP[@]}" s3api list-objects-v2 --bucket "$BUCKET" --prefix qod/ --query 'length(Contents)' --output text)"
-[ "${N_OBJ:-0}" != None ] && [ "${N_OBJ:-0}" -ge 1 ] || fail "no object under s3://$BUCKET/qod/"
-echo "objects under s3://$BUCKET/qod/: $N_OBJ"
+# QoD 0.16.1 ignores the prefix of data_path: the files land under
+# <tenant>_<database>/ at the bucket root, not under qod/. Look for the
+# database's parquet files anywhere in the bucket (no --prefix: a directory
+# bucket takes only "/"-ended ones). The bucket is this run's and starts
+# empty, so they can only come from the keyless write above.
+KEYS="$(aws "${AWSP[@]}" s3api list-objects-v2 --bucket "$BUCKET" --query 'Contents[].Key' --output text | tr '\t' '\n')"
+PARQUET="$(grep -E '(^|/)acme_lake/.*\.parquet$' <<<"$KEYS" || true)"
+[ -n "$PARQUET" ] || fail "no parquet file of acme_lake in s3://$BUCKET; keys: $(head -20 <<<"$KEYS" | paste -sd' ' -)"
+echo "parquet files of acme_lake in s3://$BUCKET: $(wc -l <<<"$PARQUET" | tr -d ' '), for example $(head -1 <<<"$PARQUET")"
 
 step "CloudWatch: QoD logs and metrics"
 LOG_GROUP="/qod/$NAME"
