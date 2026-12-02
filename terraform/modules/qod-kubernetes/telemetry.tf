@@ -331,3 +331,121 @@ resource "helm_release" "otel" {
 
   depends_on = [kubernetes_secret_v1.telemetry_auth, helm_release.prometheus, helm_release.loki]
 }
+
+# --- Telemetry NetworkPolicies --------------------------------------------------
+# Prometheus takes remote writes and lifecycle calls, Loki runs without auth:
+# without these, any pod of the cluster could write, delete or read either.
+# The telemetry namespace admits nothing by default; the collector and Grafana
+# reach Prometheus and Loki on their API ports only. Kubelet probes and
+# kubectl port-forward are not subject to NetworkPolicy.
+
+locals {
+  # Pod labels of the four charts, read from their rendered manifests.
+  collector_pod_labels  = { "app.kubernetes.io/name" = "opentelemetry-collector", "app.kubernetes.io/instance" = "qod-otel" }
+  grafana_pod_labels    = { "app.kubernetes.io/name" = "grafana", "app.kubernetes.io/instance" = "qod-grafana" }
+  prometheus_pod_labels = { "app.kubernetes.io/name" = "prometheus", "app.kubernetes.io/instance" = "qod-prometheus", "app.kubernetes.io/component" = "server" }
+  loki_pod_labels       = { "app.kubernetes.io/name" = "loki", "app.kubernetes.io/instance" = "qod-loki" }
+  telemetry_readers     = [local.collector_pod_labels, local.grafana_pod_labels]
+}
+
+resource "kubernetes_network_policy_v1" "telemetry_default_deny" {
+  count = local.telemetry_enabled ? 1 : 0
+
+  metadata {
+    name      = "qod-telemetry-default-deny"
+    namespace = kubernetes_namespace_v1.telemetry[0].metadata[0].name
+  }
+
+  spec {
+    pod_selector {}
+    policy_types = ["Ingress"]
+  }
+}
+
+resource "kubernetes_network_policy_v1" "prometheus_ingress" {
+  count = local.in_cluster ? 1 : 0
+
+  metadata {
+    name      = "qod-prometheus-ingress"
+    namespace = kubernetes_namespace_v1.telemetry[0].metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = local.prometheus_pod_labels
+    }
+    policy_types = ["Ingress"]
+
+    # The collector writes, Grafana reads. Prometheus scrapes nothing, not even
+    # itself, and its config reloader calls it on 127.0.0.1.
+    ingress {
+      ports {
+        port     = "9090"
+        protocol = "TCP"
+      }
+      dynamic "from" {
+        for_each = local.telemetry_readers
+        content {
+          pod_selector {
+            match_labels = from.value
+          }
+        }
+      }
+    }
+  }
+}
+
+resource "kubernetes_network_policy_v1" "loki_ingress" {
+  count = local.in_cluster ? 1 : 0
+
+  metadata {
+    name      = "qod-loki-ingress"
+    namespace = kubernetes_namespace_v1.telemetry[0].metadata[0].name
+  }
+
+  spec {
+    pod_selector {
+      match_labels = local.loki_pod_labels
+    }
+    policy_types = ["Ingress"]
+
+    # The collector pushes logs over OTLP/HTTP, Grafana queries.
+    ingress {
+      ports {
+        port     = "3100"
+        protocol = "TCP"
+      }
+      dynamic "from" {
+        for_each = local.telemetry_readers
+        content {
+          pod_selector {
+            match_labels = from.value
+          }
+        }
+      }
+    }
+
+    # SingleBinary Loki joins its own memberlist ring (7946) and calls its
+    # compactor over gRPC (9095) through Services, so it reaches itself by
+    # pod IP.
+    ingress {
+      ports {
+        port     = "7946"
+        protocol = "TCP"
+      }
+      ports {
+        port     = "9095"
+        protocol = "TCP"
+      }
+      ports {
+        port     = "3100"
+        protocol = "TCP"
+      }
+      from {
+        pod_selector {
+          match_labels = local.loki_pod_labels
+        }
+      }
+    }
+  }
+}

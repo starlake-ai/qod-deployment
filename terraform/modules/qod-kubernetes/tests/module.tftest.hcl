@@ -473,6 +473,11 @@ run "telemetry_none_installs_nothing" {
     condition     = length(kubernetes_namespace_v1.telemetry) == 0 && length(helm_release.otel) == 0
     error_message = "telemetry_destination = none installs no collector"
   }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.telemetry_default_deny) == 0 && length(kubernetes_network_policy_v1.prometheus_ingress) == 0 && length(kubernetes_network_policy_v1.loki_ingress) == 0
+    error_message = "no telemetry namespace, no telemetry policy"
+  }
 }
 
 run "telemetry_in_cluster" {
@@ -538,6 +543,51 @@ run "telemetry_in_cluster" {
     condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom[1].namespaceSelector.matchLabels["kubernetes.io/metadata.name"] == "qod-telemetry" && yamldecode(helm_release.qod.values[0]).networkPolicy.ingressFrom[1].podSelector.matchLabels["app.kubernetes.io/name"] == "opentelemetry-collector"
     error_message = "the second chart ingress peer is the collector in the telemetry namespace"
   }
+
+  assert {
+    condition = (
+      kubernetes_network_policy_v1.telemetry_default_deny[0].metadata[0].namespace == "qod-telemetry" &&
+      length(kubernetes_network_policy_v1.telemetry_default_deny[0].spec[0].ingress) == 0 &&
+      kubernetes_network_policy_v1.telemetry_default_deny[0].spec[0].policy_types == tolist(["Ingress"]) &&
+      length(coalesce(kubernetes_network_policy_v1.telemetry_default_deny[0].spec[0].pod_selector[0].match_labels, {})) == 0
+    )
+    error_message = "every pod of the telemetry namespace (Grafana and the collector included) admits nothing by default"
+  }
+
+  assert {
+    condition = (
+      [for p in kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress[0].ports : p.port] == ["9090"] &&
+      kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].pod_selector[0].match_labels == tomap({ "app.kubernetes.io/name" = "prometheus", "app.kubernetes.io/instance" = "qod-prometheus", "app.kubernetes.io/component" = "server" })
+    )
+    error_message = "the Prometheus policy selects the Prometheus server and opens 9090 only"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress) == 1 &&
+      [for f in kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress[0].from : f.pod_selector[0].match_labels["app.kubernetes.io/instance"]] == ["qod-otel", "qod-grafana"] &&
+      alltrue([for f in kubernetes_network_policy_v1.prometheus_ingress[0].spec[0].ingress[0].from : length(f.namespace_selector) == 0 && length(f.ip_block) == 0])
+    )
+    error_message = "Prometheus admits the collector and Grafana of its own namespace only"
+  }
+
+  assert {
+    condition = (
+      [for p in kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[0].ports : p.port] == ["3100"] &&
+      [for f in kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[0].from : f.pod_selector[0].match_labels["app.kubernetes.io/instance"]] == ["qod-otel", "qod-grafana"] &&
+      alltrue([for f in kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[0].from : length(f.namespace_selector) == 0 && length(f.ip_block) == 0])
+    )
+    error_message = "Loki admits the collector and Grafana of its own namespace on 3100 only"
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress) == 2 &&
+      kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[1].from[0].pod_selector[0].match_labels == tomap({ "app.kubernetes.io/name" = "loki", "app.kubernetes.io/instance" = "qod-loki" }) &&
+      length(kubernetes_network_policy_v1.loki_ingress[0].spec[0].ingress[1].from) == 1
+    )
+    error_message = "the only other Loki peer is Loki itself (memberlist, gRPC)"
+  }
 }
 
 run "telemetry_otlp" {
@@ -552,6 +602,11 @@ run "telemetry_otlp" {
   assert {
     condition     = length(helm_release.prometheus) == 0 && length(helm_release.loki) == 0 && length(helm_release.grafana) == 0
     error_message = "otlp installs the collector only"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.telemetry_default_deny) == 1 && length(kubernetes_network_policy_v1.prometheus_ingress) == 0 && length(kubernetes_network_policy_v1.loki_ingress) == 0
+    error_message = "with otlp the collector's namespace admits nothing"
   }
 
   assert {
