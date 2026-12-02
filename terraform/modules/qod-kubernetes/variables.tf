@@ -92,8 +92,9 @@ variable "data_path" {
     error_message = "gs:// is not supported: the chart drops the keys for it. Use s3://<bucket>/<prefix> with s3 = { endpoint = \"storage.googleapis.com\", region = \"auto\", url_style = \"path\" } and HMAC keys in s3_access_key and s3_secret_key."
   }
 
+  # gs:// is left to the validation above, so it gets the S3 recipe alone.
   validation {
-    condition     = can(regex("^(s3|az|azure|abfss)://", var.data_path))
+    condition     = startswith(lower(var.data_path), "gs://") || can(regex("^(s3|az|azure|abfss)://", var.data_path))
     error_message = "data_path must be an s3://, az://, azure:// or abfss:// URL."
   }
 }
@@ -160,7 +161,7 @@ variable "service_account_annotations" {
 }
 
 variable "manager_env" {
-  description = "Extra environment variables of the QoD managers (the chart's env, which wins over its ConfigMap), for QoD settings the module does not model: PG_ADMIN_DB, for example, when the server's maintenance database is not named postgres. They reach the managers only: QoD forwards to its query pods nothing but its S3 and Azure settings, which s3 and azure set. Every variable the chart sets is refused, JAVA_OPTS excepted. Not for secrets: values land in Helm values."
+  description = "Extra environment variables of the QoD managers (the chart's env, which wins over its ConfigMap), for QoD settings the module does not model: PG_ADMIN_DB, for example, when the server's maintenance database is not named postgres. They are set on the managers only, and QoD forwards none of them to its query pods but its S3 and Azure settings, which s3 and azure own. The managers' QOD_K8S_* settings still shape the query pods they start. Refused: every variable the chart sets (JAVA_OPTS excepted), and QOD_K8S_QUACK_PORT, QOD_K8S_POD_LABEL and QOD_K8S_RUN_AS_USER, which the module's NetworkPolicies and Pod Security rely on. Not for secrets: values land in Helm values."
   type        = map(string)
   default     = {}
 
@@ -170,8 +171,8 @@ variable "manager_env" {
   }
 
   validation {
-    condition     = length(setintersection(keys(var.manager_env), local.chart_env_names)) == 0
-    error_message = "manager_env may not set a variable the chart or the module sets: ${join(", ", sort(setintersection(keys(var.manager_env), local.chart_env_names)))}."
+    condition     = length(setintersection(keys(var.manager_env), concat(local.chart_env_names, local.module_env_names))) == 0
+    error_message = "manager_env may not set a variable the chart or the module sets or relies on: ${join(", ", sort(setintersection(keys(var.manager_env), concat(local.chart_env_names, local.module_env_names))))}."
   }
 }
 
@@ -399,7 +400,7 @@ variable "telemetry_loki_password" {
 }
 
 variable "telemetry_cloudwatch" {
-  description = "CloudWatch settings for telemetry_destination = \"cloudwatch\". Logs go to log_group (empty: /qod/<namespace>), one stream per pod; metrics are EMF events in <log_group>/metrics, under the metrics_namespace CloudWatch namespace. The collector signs with the default AWS chain: give collector_service_account a Pod Identity association (or IRSA role) allowed logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogGroups and logs:DescribeLogStreams on both groups."
+  description = "CloudWatch settings for telemetry_destination = \"cloudwatch\". Logs go to log_group (empty: /qod/<namespace>), one stream per pod; metrics are EMF events in <log_group>/metrics, under the metrics_namespace CloudWatch namespace. Both groups, log_group and <log_group>/metrics, must exist: create them in the stack, with their retention. The collector signs with the default AWS chain: give collector_service_account a Pod Identity association (or IRSA role) allowed logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogGroups and logs:DescribeLogStreams on both, and no logs:CreateLogGroup."
   type = object({
     region            = string
     log_group         = optional(string, "")

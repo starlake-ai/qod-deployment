@@ -812,9 +812,17 @@ run "outputs_carry_no_secret" {
 
 # --- Storage: Azure, keyless S3, S3 Express -----------------------------------
 
+# The scheme validation passes gs:// on, so this fails on the gs:// one alone,
+# the one with the S3 recipe.
 run "refuses_gs" {
   command = plan
   variables { data_path = "gs://qod-test/qod" }
+  expect_failures = [var.data_path]
+}
+
+run "refuses_gs_in_any_case" {
+  command = plan
+  variables { data_path = "GS://qod-test/qod" }
   expect_failures = [var.data_path]
 }
 
@@ -844,7 +852,30 @@ run "azure_path_needs_azure" {
 
 run "s3_and_azure_are_exclusive" {
   command = plan
-  variables { azure = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" } }
+
+  # No keys, so the azure-has-no-s3-keys precondition holds and only the
+  # exclusivity one fails.
+  variables {
+    azure         = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" }
+    s3_access_key = ""
+    s3_secret_key = ""
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+# Exactly one of s3 and azure is set, so only the s3:// path's own
+# precondition fails.
+run "s3_path_with_azure_needs_s3" {
+  command = plan
+
+  variables {
+    s3            = null
+    azure         = { account_name = "qodducklake", client_id = "00000000-0000-0000-0000-000000000001" }
+    s3_access_key = ""
+    s3_secret_key = ""
+  }
+
   expect_failures = [terraform_data.inputs]
 }
 
@@ -1035,6 +1066,24 @@ run "manager_env_refuses_a_module_setting" {
   expect_failures = [var.manager_env]
 }
 
+run "manager_env_refuses_the_quack_port" {
+  command = plan
+  variables { manager_env = { QOD_K8S_QUACK_PORT = "9090" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_the_pod_label" {
+  command = plan
+  variables { manager_env = { QOD_K8S_POD_LABEL = "app=qod-node" } }
+  expect_failures = [var.manager_env]
+}
+
+run "manager_env_refuses_run_as_user" {
+  command = plan
+  variables { manager_env = { QOD_K8S_RUN_AS_USER = "0" } }
+  expect_failures = [var.manager_env]
+}
+
 run "manager_env_refuses_a_bad_name" {
   command = plan
   variables { manager_env = { "PG-ADMIN-DB" = "defaultdb" } }
@@ -1141,6 +1190,11 @@ run "service_accounts" {
     condition     = output.collector_service_account == { namespace = "qod-telemetry", name = "qod-otel-opentelemetry-collector" }
     error_message = "the collector's service account is the collector chart's fullname in the telemetry namespace"
   }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).serviceAccount == { create = true, annotations = {} } && yamldecode(helm_release.otel[0].values[0]).podLabels == {}
+    error_message = "without identity inputs, the collector's service account and pod labels keep the chart's defaults"
+  }
 }
 
 run "no_collector_service_account_without_telemetry" {
@@ -1211,6 +1265,17 @@ run "azure_monitor_needs_a_connection_string" {
   variables {
     telemetry_destination   = "azure_monitor"
     telemetry_azure_monitor = { metrics_ingestion_url = "https://qod-dce.westeurope-1.metrics.ingest.monitor.azure.com/dataCollectionRules/dcr-0/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24", client_id = "00000000-0000-0000-0000-000000000002" }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "azure_monitor_needs_settings" {
+  command = plan
+
+  variables {
+    telemetry_destination                    = "azure_monitor"
+    telemetry_app_insights_connection_string = "InstrumentationKey=00000000-0000-0000-0000-000000000003;IngestionEndpoint=https://westeurope-5.in.applicationinsights.azure.com/"
   }
 
   expect_failures = [terraform_data.inputs]
@@ -1413,6 +1478,11 @@ run "telemetry_azure_monitor" {
       yamldecode(helm_release.otel[0].values[0]).podLabels["azure.workload.identity/use"] == "true"
     )
     error_message = "the collector's service account names the identity and its pods opt in to the webhook"
+  }
+
+  assert {
+    condition     = !strcontains(jsonencode(yamldecode(helm_release.qod.values[0]).serviceAccount.annotations), "00000000-0000-0000-0000-000000000002")
+    error_message = "the collector's identity stays off the managers' service account, which the query pods share"
   }
 
   assert {

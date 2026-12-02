@@ -67,6 +67,14 @@ locals {
     "QOD_SESSION_JWT_SECRET",
   ]
 
+  # QoD settings the chart leaves at QoD's defaults but the module relies on:
+  # the query pods' NetworkPolicies admit 8080 only (QOD_K8S_QUACK_PORT), the
+  # chart's node policy selects managed-by: quack-on-demand (QOD_K8S_POD_LABEL),
+  # and Pod Security admits the query pods' security context
+  # (QOD_K8S_RUN_AS_USER). The manager applies these to the pods it starts, so
+  # manager_env may not change them either.
+  module_env_names = ["QOD_K8S_POD_LABEL", "QOD_K8S_QUACK_PORT", "QOD_K8S_RUN_AS_USER"]
+
   # Indexed, not a conditional: a conditional would unify both shapes into a
   # map of strings and turn useSsl into "true". Without s3, only the chart's
   # inline demo keys are overridden.
