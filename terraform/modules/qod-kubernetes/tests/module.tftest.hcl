@@ -1190,3 +1190,317 @@ run "service_accounts_known_at_plan" {
     error_message = "both service account outputs are known at plan, whatever the annotations"
   }
 }
+
+# --- Telemetry: cloud destinations ------------------------------------------------
+
+run "cloudwatch_needs_settings" {
+  command = plan
+  variables { telemetry_destination = "cloudwatch" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "google_cloud_needs_settings" {
+  command = plan
+  variables { telemetry_destination = "google_cloud" }
+  expect_failures = [terraform_data.inputs]
+}
+
+run "azure_monitor_needs_a_connection_string" {
+  command = plan
+
+  variables {
+    telemetry_destination   = "azure_monitor"
+    telemetry_azure_monitor = { metrics_ingestion_url = "https://qod-dce.westeurope-1.metrics.ingest.monitor.azure.com/dataCollectionRules/dcr-0/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24", client_id = "00000000-0000-0000-0000-000000000002" }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "ldp_needs_its_token" {
+  command = plan
+
+  variables {
+    telemetry_destination = "ovh"
+    telemetry_ldp         = { host = "gra1.logs.ovh.com" }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "ldp_is_for_ovh_only" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+    telemetry_ldp         = { host = "gra1.logs.ovh.com" }
+    telemetry_ldp_token   = "ldp-token-for-tests"
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "rejects_a_bad_cloudwatch_region" {
+  command = plan
+
+  variables {
+    telemetry_destination = "cloudwatch"
+    telemetry_cloudwatch  = { region = "Paris" }
+  }
+
+  expect_failures = [var.telemetry_cloudwatch]
+}
+
+run "telemetry_cloudwatch" {
+  command = plan
+
+  variables {
+    telemetry_destination = "cloudwatch"
+    telemetry_cloudwatch  = { region = "eu-west-3" }
+  }
+
+  assert {
+    condition     = length(helm_release.otel) == 1 && length(helm_release.prometheus) == 0 && length(helm_release.loki) == 0 && length(helm_release.grafana) == 0
+    error_message = "cloudwatch installs the collector only"
+  }
+
+  assert {
+    condition = alltrue([for e in ["awsemf/qod", "awsemf/kubelet"] : (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters[e].region == "eu-west-3" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters[e].namespace == "QoD" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters[e].log_group_name == "/qod/qod/metrics" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters[e].dimension_rollup_option == "NoDimensionRollup"
+    )])
+    error_message = "metrics go to CloudWatch as EMF, namespace QoD, in <log_group>/metrics, with no rolled-up copies"
+  }
+
+  assert {
+    condition = (
+      length(yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["awsemf/qod"].metric_declarations) == 9 &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["awsemf/qod"].metric_declarations[0] == { dimensions = [["tenant", "pool", "status"]], metric_name_selectors = ["^statements"] } &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["awsemf/kubelet"].metric_declarations == [{ dimensions = [["k8s.namespace.name", "k8s.pod.name"]], metric_name_selectors = ["^k8s[.]pod[.](cpu[.]usage|memory[.]working_set)$"] }] &&
+      !strcontains(jsonencode(yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["awsemf/qod"].metric_declarations), "node_id")
+    )
+    error_message = "metric_declarations allow a fixed list of series, each with its own dimensions, never the per-node id"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.metrics.processors == ["memory_limiter", "filter/qod_pods", "filter/cloudwatch", "batch"] &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].processors == ["memory_limiter", "filter/cloudwatch", "batch"] &&
+      startswith(yamldecode(helm_release.otel[0].values[0]).alternateConfig.processors["filter/cloudwatch"].metrics.metric[0], "not IsMatch(name, \"^statements|^statement_duration|") &&
+      strcontains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.processors["filter/cloudwatch"].metrics.metric[0], "|^k8s[.]pod[.](cpu[.]usage|memory[.]working_set)$\")")
+    )
+    error_message = "series outside the allow-list are dropped before awsemf in both pipelines, so they write no EMF log event either"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.awscloudwatchlogs.log_group_name == "/qod/qod" && yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.awscloudwatchlogs.log_stream_name == "{PodName}"
+    error_message = "logs go to /qod/<namespace>, one stream per pod"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].exporters == ["awsemf/qod"] &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.metrics.exporters == ["awsemf/kubelet"] &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.logs.exporters == ["awscloudwatchlogs"]
+    )
+    error_message = "QoD's metrics, kubelet stats and logs all reach CloudWatch"
+  }
+
+  assert {
+    condition     = length(kubernetes_secret_v1.telemetry_auth) == 0 && length(yamldecode(helm_release.otel[0].values[0]).extraEnvsFrom) == 0
+    error_message = "the collector signs with its pod identity: no Secret"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).metrics.sink == "prometheus"
+    error_message = "QoD keeps its prometheus sink; the collector scrapes it"
+  }
+}
+
+run "telemetry_cloudwatch_log_group" {
+  command = plan
+
+  variables {
+    telemetry_destination = "cloudwatch"
+    telemetry_cloudwatch  = { region = "eu-west-3", log_group = "/eks/qod-prod", metrics_namespace = "QoD/prod" }
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.awscloudwatchlogs.log_group_name == "/eks/qod-prod" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["awsemf/qod"].log_group_name == "/eks/qod-prod/metrics" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["awsemf/kubelet"].namespace == "QoD/prod"
+    )
+    error_message = "log_group and metrics_namespace override the defaults"
+  }
+}
+
+run "telemetry_google_cloud" {
+  command = plan
+
+  variables {
+    telemetry_destination  = "google_cloud"
+    telemetry_google_cloud = { project_id = "qod-test" }
+  }
+
+  assert {
+    condition     = length(helm_release.otel) == 1 && length(helm_release.prometheus) == 0 && length(helm_release.loki) == 0 && length(helm_release.grafana) == 0
+    error_message = "google_cloud installs the collector only"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.googlemanagedprometheus.project == "qod-test" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.googlecloud.project == "qod-test" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.googlecloud.log.default_log_name == "qod"
+    )
+    error_message = "metrics go to Managed Prometheus and logs to Cloud Logging, in the given project"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].processors == ["memory_limiter", "resource_detection/gcp", "batch"] &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.logs.processors == ["memory_limiter", "resource_detection/gcp", "batch"] &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.processors["resource_detection/gcp"].detectors == ["gcp"]
+    )
+    error_message = "every pipeline detects the GKE location and cluster"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.logs.exporters == ["googlecloud"] && yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.metrics.exporters == ["googlemanagedprometheus"]
+    error_message = "the pipelines end in the Google exporters"
+  }
+
+  assert {
+    condition     = length(kubernetes_secret_v1.telemetry_auth) == 0
+    error_message = "the collector signs with Workload Identity: no Secret"
+  }
+}
+
+run "telemetry_azure_monitor" {
+  command = plan
+
+  variables {
+    telemetry_destination                    = "azure_monitor"
+    telemetry_azure_monitor                  = { metrics_ingestion_url = "https://qod-dce.westeurope-1.metrics.ingest.monitor.azure.com/dataCollectionRules/dcr-0/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24", client_id = "00000000-0000-0000-0000-000000000002" }
+    telemetry_app_insights_connection_string = "InstrumentationKey=00000000-0000-0000-0000-000000000003;IngestionEndpoint=https://westeurope-5.in.applicationinsights.azure.com/"
+  }
+
+  assert {
+    condition     = length(helm_release.otel) == 1 && length(helm_release.prometheus) == 0 && length(helm_release.loki) == 0 && length(helm_release.grafana) == 0
+    error_message = "azure_monitor installs the collector only"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.prometheus_remote_write.auth.authenticator == "azure_auth" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.azure_monitor.auth.authenticator == "azure_auth" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.extensions.azure_auth.scopes == ["https://monitor.azure.com/.default"] &&
+      contains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.extensions, "azure_auth")
+    )
+    error_message = "both exporters sign with the azure_auth extension, scope monitor.azure.com"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.extensions.azure_auth.workload_identity.federated_token_file == "$${env:AZURE_FEDERATED_TOKEN_FILE}"
+    error_message = "azure_auth reads the Workload Identity webhook's environment"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).serviceAccount.annotations["azure.workload.identity/client-id"] == "00000000-0000-0000-0000-000000000002" &&
+      yamldecode(helm_release.otel[0].values[0]).podLabels["azure.workload.identity/use"] == "true"
+    )
+    error_message = "the collector's service account names the identity and its pods opt in to the webhook"
+  }
+
+  assert {
+    condition = (
+      !strcontains(helm_release.otel[0].values[0], "00000000-0000-0000-0000-000000000003") &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.azure_monitor.connection_string == "$${env:APPLICATIONINSIGHTS_CONNECTION_STRING}" &&
+      length(kubernetes_secret_v1.telemetry_auth) == 1 &&
+      yamldecode(helm_release.otel[0].values[0]).extraEnvsFrom[0].secretRef.name == "qod-telemetry-auth"
+    )
+    error_message = "the connection string lives in the telemetry Secret, never in Helm values"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.logs.exporters == ["azure_monitor"] && yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines["metrics/qod"].exporters == ["prometheus_remote_write"]
+    error_message = "metrics go to the Azure Monitor workspace, logs to Application Insights"
+  }
+}
+
+run "telemetry_ovh_without_ldp" {
+  command = plan
+
+  variables {
+    telemetry_destination = "ovh"
+  }
+
+  assert {
+    condition = (
+      length(helm_release.prometheus) == 1 && length(helm_release.loki) == 1 && length(helm_release.grafana) == 1 &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["otlp_http/logs"].logs_endpoint == "http://qod-loki.qod-telemetry.svc:3100/otlp/v1/logs" &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters.prometheus_remote_write.endpoint == "http://qod-prometheus-server.qod-telemetry.svc/api/v1/write"
+    )
+    error_message = "ovh without telemetry_ldp is in_cluster: Prometheus, Loki and Grafana"
+  }
+
+  assert {
+    condition     = output.grafana_command == "kubectl -n qod-telemetry port-forward svc/qod-grafana 3000:80"
+    error_message = "Grafana is reached through a port-forward"
+  }
+}
+
+run "telemetry_ovh_ldp" {
+  command = plan
+
+  variables {
+    telemetry_destination = "ovh"
+    telemetry_ldp         = { host = "gra1.logs.ovh.com" }
+    telemetry_ldp_token   = "ldp-token-for-tests"
+  }
+
+  assert {
+    condition     = length(helm_release.prometheus) == 1 && length(helm_release.grafana) == 1 && length(helm_release.loki) == 0 && length(kubernetes_network_policy_v1.loki_ingress) == 0
+    error_message = "with LDP, metrics stay in the cluster's Prometheus and Grafana, and no Loki is installed"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["syslog/ldp"] == { endpoint = "gra1.logs.ovh.com", port = 6514, network = "tcp", protocol = "rfc5424", tls = { insecure = false } } &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.logs.exporters == ["syslog/ldp"] &&
+      yamldecode(helm_release.otel[0].values[0]).alternateConfig.service.pipelines.logs.processors == ["memory_limiter", "transform/ldp", "batch"]
+    )
+    error_message = "logs go to LDP as RFC 5424 over TLS, shaped by transform/ldp"
+  }
+
+  assert {
+    condition     = !can(yamldecode(helm_release.otel[0].values[0]).alternateConfig.exporters["otlp_http/logs"])
+    error_message = "no Loki exporter with LDP"
+  }
+
+  assert {
+    condition     = strcontains(yamldecode(helm_release.otel[0].values[0]).alternateConfig.processors["transform/ldp"].log_statements[0].statements[3], "$${env:LDP_TOKEN}")
+    error_message = "the stream token reaches the structured data from the environment"
+  }
+
+  assert {
+    condition     = !strcontains(helm_release.otel[0].values[0], "ldp-token-for-tests") && length(kubernetes_secret_v1.telemetry_auth) == 1
+    error_message = "the LDP token lives in the telemetry Secret, never in Helm values"
+  }
+
+  assert {
+    condition     = [for d in yamldecode(helm_release.grafana[0].values[0]).datasources["datasources.yaml"].datasources : d.uid] == ["prometheus-local"]
+    error_message = "Grafana gets no Loki data source when there is no Loki"
+  }
+
+  assert {
+    condition = (
+      output.grafana_command == "kubectl -n qod-telemetry port-forward svc/qod-grafana 3000:80" &&
+      output.grafana_password_command == "kubectl -n qod-telemetry get secret qod-grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d"
+    )
+    error_message = "with ovh and LDP, Grafana is still reached through a port-forward and its password read with kubectl"
+  }
+}

@@ -342,13 +342,13 @@ variable "extra_egress" {
 # --- Telemetry ----------------------------------------------------------------
 
 variable "telemetry_destination" {
-  description = "\"in_cluster\" (Prometheus, Loki, Grafana in the cluster), \"otlp\", \"remote_write\" or \"none\"."
+  description = "\"in_cluster\" (Prometheus, Loki, Grafana in the cluster), \"otlp\", \"remote_write\", \"cloudwatch\" (EKS), \"google_cloud\" (GKE), \"azure_monitor\" (AKS), \"ovh\" (OVH MKS: Prometheus and Grafana in the cluster, logs to Logs Data Platform or Loki) or \"none\"."
   type        = string
   default     = "none"
 
   validation {
-    condition     = contains(["in_cluster", "otlp", "remote_write", "none"], var.telemetry_destination)
-    error_message = "telemetry_destination must be in_cluster, otlp, remote_write or none."
+    condition     = contains(["in_cluster", "otlp", "remote_write", "cloudwatch", "google_cloud", "azure_monitor", "ovh", "none"], var.telemetry_destination)
+    error_message = "telemetry_destination must be in_cluster, otlp, remote_write, cloudwatch, google_cloud, azure_monitor, ovh or none."
   }
 }
 
@@ -393,6 +393,66 @@ variable "telemetry_remote_write_password" {
 
 variable "telemetry_loki_password" {
   description = "Basic auth password of telemetry_remote_write.loki_username."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "telemetry_cloudwatch" {
+  description = "CloudWatch settings for telemetry_destination = \"cloudwatch\". Logs go to log_group (empty: /qod/<namespace>), one stream per pod; metrics are EMF events in <log_group>/metrics, under the metrics_namespace CloudWatch namespace. The collector signs with the default AWS chain: give collector_service_account a Pod Identity association (or IRSA role) allowed logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogGroups and logs:DescribeLogStreams on both groups."
+  type = object({
+    region            = string
+    log_group         = optional(string, "")
+    metrics_namespace = optional(string, "QoD")
+  })
+  default = null
+
+  validation {
+    condition     = var.telemetry_cloudwatch == null ? true : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]+$", var.telemetry_cloudwatch.region))
+    error_message = "telemetry_cloudwatch.region must be an AWS region such as eu-west-3."
+  }
+}
+
+variable "telemetry_google_cloud" {
+  description = "Google Cloud settings for telemetry_destination = \"google_cloud\": metrics go to Managed Service for Prometheus, logs to Cloud Logging, in project_id. The collector signs with Application Default Credentials (Workload Identity): grant collector_service_account roles/monitoring.metricWriter and roles/logging.logWriter."
+  type = object({
+    project_id = string
+  })
+  default = null
+}
+
+variable "telemetry_azure_monitor" {
+  description = "Azure Monitor settings for telemetry_destination = \"azure_monitor\". metrics_ingestion_url is the Azure Monitor workspace's full remote-write URL (<data collection endpoint>/dataCollectionRules/<rule immutable id>/streams/Microsoft-PrometheusMetrics/api/v1/write?api-version=2023-04-24); client_id is the collector's user-assigned identity, federated with collector_service_account and holding Monitoring Metrics Publisher on the rule and on Application Insights. Logs go to Application Insights (telemetry_app_insights_connection_string)."
+  type = object({
+    metrics_ingestion_url = string
+    client_id             = string
+  })
+  default = null
+
+  validation {
+    condition     = var.telemetry_azure_monitor == null ? true : startswith(var.telemetry_azure_monitor.metrics_ingestion_url, "https://")
+    error_message = "telemetry_azure_monitor.metrics_ingestion_url must be an https:// URL."
+  }
+}
+
+variable "telemetry_app_insights_connection_string" {
+  description = "Application Insights connection string, telemetry_destination = \"azure_monitor\". Stored in the telemetry Secret, never in Helm values."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "telemetry_ldp" {
+  description = "OVH Logs Data Platform input for telemetry_destination = \"ovh\": host is the cluster's syslog endpoint (for example gra1.logs.ovh.com), port its RFC 5424 TLS port. Null: logs go to the in-cluster Loki."
+  type = object({
+    host = string
+    port = optional(number, 6514)
+  })
+  default = null
+}
+
+variable "telemetry_ldp_token" {
+  description = "Write token (X-OVH-TOKEN) of the Logs Data Platform stream. Stored in the telemetry Secret, never in Helm values."
   type        = string
   default     = ""
   sensitive   = true

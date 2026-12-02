@@ -37,18 +37,18 @@ output "tls_cert_pem" {
 }
 
 output "telemetry_namespace" {
-  description = "Namespace of the collector, and of Prometheus, Loki and Grafana with in_cluster. Null with telemetry_destination = none."
+  description = "Namespace of the collector, and of Prometheus, Loki and Grafana with in_cluster or ovh. Null with telemetry_destination = none."
   value       = local.telemetry_enabled ? local.tns : null
 }
 
 output "grafana_command" {
-  description = "Port-forward to Grafana, then open http://127.0.0.1:3000 (user admin). in_cluster only."
-  value       = local.in_cluster ? "kubectl -n ${local.tns} port-forward svc/qod-grafana 3000:80" : null
+  description = "Port-forward to Grafana, then open http://127.0.0.1:3000 (user admin). in_cluster and ovh only."
+  value       = local.prometheus_here ? "kubectl -n ${local.tns} port-forward svc/qod-grafana 3000:80" : null
 }
 
 output "grafana_password_command" {
-  description = "Prints the Grafana admin password. in_cluster only."
-  value       = local.in_cluster ? "kubectl -n ${local.tns} get secret qod-grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d" : null
+  description = "Prints the Grafana admin password. in_cluster and ovh only."
+  value       = local.prometheus_here ? "kubectl -n ${local.tns} get secret qod-grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d" : null
 }
 
 output "service_account" {

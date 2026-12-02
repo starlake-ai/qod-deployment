@@ -49,5 +49,25 @@ resource "terraform_data" "inputs" {
       condition     = var.telemetry_destination != "remote_write" || var.telemetry_remote_write != null
       error_message = "telemetry_destination = \"remote_write\" needs telemetry_remote_write = { url = \"https://...\" }."
     }
+    precondition {
+      condition     = var.telemetry_destination != "cloudwatch" || var.telemetry_cloudwatch != null
+      error_message = "telemetry_destination = \"cloudwatch\" needs telemetry_cloudwatch = { region = \"...\" }."
+    }
+    precondition {
+      condition     = var.telemetry_destination != "google_cloud" || var.telemetry_google_cloud != null
+      error_message = "telemetry_destination = \"google_cloud\" needs telemetry_google_cloud = { project_id = \"...\" }."
+    }
+    precondition {
+      condition     = var.telemetry_destination != "azure_monitor" || (var.telemetry_azure_monitor != null && var.telemetry_app_insights_connection_string != "")
+      error_message = "telemetry_destination = \"azure_monitor\" needs telemetry_azure_monitor and telemetry_app_insights_connection_string."
+    }
+    precondition {
+      condition     = (var.telemetry_ldp == null) == (var.telemetry_ldp_token == "")
+      error_message = "Set telemetry_ldp and telemetry_ldp_token together."
+    }
+    precondition {
+      condition     = var.telemetry_ldp == null || var.telemetry_destination == "ovh"
+      error_message = "telemetry_ldp is for telemetry_destination = \"ovh\" only."
+    }
   }
 }
