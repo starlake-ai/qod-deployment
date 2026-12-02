@@ -125,7 +125,7 @@ variable "query_pool" {
 # --- Catalog ----------------------------------------------------------------------
 
 variable "db_region" {
-  description = "Region of the database node. Empty: region. Set the datacenter (GRA) if the API refuses the MKS region name."
+  description = "Region of the database node. Empty: the datacenter of region (GRA for GRA9, RBX for RBX-A; EU-WEST-PAR and EU-SOUTH-MIL as they are)."
   type        = string
   default     = ""
 }

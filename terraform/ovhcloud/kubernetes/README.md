@@ -249,8 +249,10 @@ runs a pool's query pods on the query node pool.
 ## Troubleshooting
 
 - `412 InsufficientRAMQuota` on a node pool: see Quotas.
-- The database creation refuses the region: set `db_region = "GRA"` (the
-  datacenter of GRA9).
+- The database creation refuses the region: the stack passes the datacenter
+  of `region` (GRA for GRA9). Set `db_region` to one that
+  `GET /cloud/project/{serviceName}/database/availability` lists for
+  PostgreSQL.
 - The OVH API refuses the `postgres` database (a reserved name): QoD can use
   the cluster's `defaultdb` as its maintenance database instead. In
   `postgres.tf`, delete the `ovh_cloud_project_database_database "postgres"`
