@@ -304,6 +304,11 @@ run "catalog_and_data" {
     condition     = module.postgres.port == 5432 && module.storage.container == "ducklake"
     error_message = "Flexible Server on 5432, container ducklake"
   }
+
+  assert {
+    condition     = module.storage.connection_string == null
+    error_message = "the data account has shared keys off: no connection string"
+  }
 }
 
 run "azure_monitor_by_default" {
@@ -442,8 +447,40 @@ run "telemetry_none_has_no_collector_credential" {
 
 # Ids are only known after apply: a mocked apply checks the wiring between
 # resources. The data collection rule and endpoint are data sources, set here.
+# The three identities get distinct ids, so a swap between them fails.
 run "azure_wiring" {
   command = apply
+
+  variables {
+    monitoring_reader_ids = ["00000000-0000-0000-0000-000000000001"]
+  }
+
+  override_resource {
+    target = azurerm_user_assigned_identity.control_plane
+    values = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/qodaks-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/qodaks-aks"
+      principal_id = "00000000-0000-0000-0000-0000000000a1"
+      client_id    = "00000000-0000-0000-0000-0000000000b1"
+    }
+  }
+
+  override_resource {
+    target = azurerm_user_assigned_identity.qod
+    values = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/qodaks-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/qodaks-qod"
+      principal_id = "00000000-0000-0000-0000-0000000000a2"
+      client_id    = "00000000-0000-0000-0000-0000000000b2"
+    }
+  }
+
+  override_resource {
+    target = azurerm_user_assigned_identity.collector[0]
+    values = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/qodaks-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/qodaks-otel"
+      principal_id = "00000000-0000-0000-0000-0000000000a3"
+      client_id    = "00000000-0000-0000-0000-0000000000b3"
+    }
+  }
 
   override_resource {
     target = azurerm_subnet.nodes
@@ -514,5 +551,38 @@ run "azure_wiring" {
   assert {
     condition     = azurerm_application_insights.this[0].workspace_id == azurerm_log_analytics_workspace.this[0].id
     error_message = "Application Insights is workspace-based"
+  }
+
+  assert {
+    condition = (
+      azurerm_role_assignment.control_plane_subnet.principal_id == "00000000-0000-0000-0000-0000000000a1" &&
+      azurerm_role_assignment.qod_blob.principal_id == "00000000-0000-0000-0000-0000000000a2" &&
+      azurerm_role_assignment.collector_metrics[0].principal_id == "00000000-0000-0000-0000-0000000000a3" &&
+      azurerm_role_assignment.collector_logs[0].principal_id == "00000000-0000-0000-0000-0000000000a3"
+    )
+    error_message = "each role goes to its own identity: Network Contributor to the control plane, Blob to QoD, Monitoring Metrics Publisher to the collector"
+  }
+
+  assert {
+    condition = (
+      azurerm_federated_identity_credential.qod.user_assigned_identity_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/qodaks-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/qodaks-qod" &&
+      azurerm_federated_identity_credential.collector[0].user_assigned_identity_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/qodaks-rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/qodaks-otel"
+    )
+    error_message = "QoD's credential belongs to QoD's identity, the collector's to the collector's"
+  }
+
+  assert {
+    condition = alltrue([
+      for p in concat(
+        [azurerm_role_assignment.collector_metrics[0].principal_id, azurerm_role_assignment.collector_logs[0].principal_id],
+        [for r in azurerm_role_assignment.monitoring_readers : r.principal_id],
+      ) : p != azurerm_user_assigned_identity.qod.principal_id
+    ])
+    error_message = "QoD's identity holds no Monitoring role"
+  }
+
+  assert {
+    condition     = output.qod_client_id == "00000000-0000-0000-0000-0000000000b2"
+    error_message = "qod_client_id is QoD's identity's client id"
   }
 }
