@@ -42,7 +42,9 @@ READY_TIMEOUT="${READY_TIMEOUT:-1500}"
 REGION="${AWS_REGION:-eu-west-3}"
 TIER="${TIER:-standard}"
 export DUCKDB="${DUCKDB:-duckdb}"
-NAME="${SMOKE_NAME:-qodsmoke-$(LC_ALL=C tr -dc 'a-z0-9' </dev/urandom | head -c 4)}"
+# Not tr on /dev/urandom piped to head: tr dies of SIGPIPE once head exits,
+# and pipefail then kills the script before it prints a line.
+NAME="${SMOKE_NAME:-qodsmoke-$(openssl rand -hex 2)}"
 NS=qod
 TNS=qod-telemetry
 # shellcheck disable=SC2034 # read by smoke-lib.sh
