@@ -2,6 +2,12 @@ locals {
   # Query nodes: QoD pools reach them through query_pool_placement.
   query_label = { "qod.starlake.ai/pool" = "query" }
   query_taint = { key = "qod.starlake.ai/query", value = "true" }
+  # A pool cohort placement that lands on them (query_pool_placement output;
+  # the smoke test creates its pool with it).
+  query_placement = {
+    nodeSelector = local.query_label
+    tolerations  = [{ key = local.query_taint.key, operator = "Equal", value = local.query_taint.value, effect = "NoSchedule" }]
+  }
 
   # high_performance: the query nodes sit in the directory bucket's AZ.
   query_subnet_ids = var.object_storage_tier == "high_performance" ? [module.network.private_subnet_ids[var.express_subnet_index]] : module.network.private_subnet_ids

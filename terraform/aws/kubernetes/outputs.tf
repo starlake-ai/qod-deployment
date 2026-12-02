@@ -67,10 +67,7 @@ output "data_path" {
 
 output "query_pool_placement" {
   description = "Paste under a pool's cohorts[].placement in the topology manifest (qod manifest export / import) to run its query pods on the query node group."
-  value = yamlencode({
-    nodeSelector = local.query_label
-    tolerations  = [{ key = local.query_taint.key, operator = "Equal", value = local.query_taint.value, effect = "NoSchedule" }]
-  })
+  value       = yamlencode(local.query_placement)
 }
 
 output "vpc_id" {

@@ -226,7 +226,35 @@ smoke_api_egress clusterip
 smoke_read_credentials        # sets ADMIN_PASSWORD and FPR from the stack outputs
 smoke_lb_annotations
 smoke_lb_address              # sets LB (an NLB hostname)
-smoke_tenant_pool             # tenant acme, database lake, pool bi; sets POD
+# smoke_tenant_pool's tenant, database and pool, except that pool bi is
+# created with the stack's query_pool_placement (a cohort placement, through
+# the REST API: qod pool create sets none), so its query pod, the Pod Identity
+# checks and the DuckLake writes below run on the query node group.
+step "tenant, database, and pool bi placed on the query nodes"
+POD="$(kubectl -n "$NS" get pod -l app.kubernetes.io/name=quack-on-demand -o jsonpath='{.items[0].metadata.name}')"
+echo "$ADMIN_PASSWORD" | in_manager qod login --url http://127.0.0.1:20900 --password-stdin
+in_manager qod tenant create acme --display-name Acme
+in_manager qod database create --tenant acme --name lake
+PLACEMENT="$(echo 'jsonencode(local.query_placement)' | "${TF[@]}" console "${VARFILES[@]}")"
+port_forward REST_PORT "$NS" svc/qod-quack-on-demand 20900
+alive "${PIDS[${#PIDS[@]}-1]}"
+TOKEN="$(printf '{"username":"admin","password":"%s"}' "$ADMIN_PASSWORD" \
+  | curl -fsS -X POST -H 'Content-Type: application/json' --data-binary @- "http://127.0.0.1:$REST_PORT/api/auth/login" \
+  | perl -MJSON::PP -e 'print decode_json(join "", <STDIN>)->{token}')"
+[ -n "$TOKEN" ] || fail "admin login through the REST API failed"
+# The body qod pool create --size 1 --dual 1 sends, plus one cohort.
+perl -MJSON::PP -e '
+  my $placement = decode_json(JSON::PP->new->allow_nonref->decode($ARGV[0]));
+  print encode_json({
+    tenant => "acme", tenantDb => "acme_lake", pool => "bi", size => 1,
+    roleDistribution => { writeonly => 0, readonly => 0, dual => 1 },
+    idleTimeoutSec => -1, maxConcurrentPerNode => 0, disabled => JSON::PP::false,
+    cpu => "", memory => "", podTemplateYaml => "", startSuspended => JSON::PP::false,
+    cohorts => [{ placement => $placement, distribution => { writeonly => 0, readonly => 0, dual => 1 } }],
+  });
+' "$PLACEMENT" | curl -fsS -X POST -H 'Content-Type: application/json' -H "X-API-Key: $TOKEN" \
+  --data-binary @- "http://127.0.0.1:$REST_PORT/api/pool/create" >/dev/null || fail "creating pool bi with the query placement failed"
+stop_forwards
 smoke_flightsql               # CREATE TABLE t through the NLB, count 1000
 smoke_quack_tls               # DuckDB over Quack with TLS through the NLB
 
@@ -314,11 +342,13 @@ if [ "$TIER" = high_performance ]; then
   echo "query nodes in $AZ_ID"
 fi
 
-step "query pods sign with Pod Identity, no S3 keys anywhere"
+step "query pods on the query nodes, signing with Pod Identity, no S3 keys anywhere"
 kubectl -n "$NS" get secret qod-s3 >/dev/null 2>&1 && fail "a qod-s3 key Secret exists: the stack must be keyless"
-QPODS="$(kubectl -n "$NS" get pod -l managed-by=quack-on-demand -o jsonpath='{.items[*].metadata.name}')"
+QPODS="$(kubectl -n "$NS" get pod -l managed-by=quack-on-demand --field-selector status.phase=Running -o jsonpath='{.items[*].metadata.name}')"
 [ -n "$QPODS" ] || fail "no query pod running"
 for p in $QPODS; do
+  node="$(kubectl -n "$NS" get pod "$p" -o jsonpath='{.spec.nodeName}')"
+  case " $QNODES " in *" $node "*) ;; *) fail "query pod $p runs on $node, not on a query node ($QNODES)" ;; esac
   [ "$(kubectl -n "$NS" get pod "$p" -o jsonpath='{.spec.serviceAccountName}')" = qod-quack-on-demand ] || fail "$p does not run as qod-quack-on-demand"
   [ "$(kubectl -n "$NS" get pod "$p" -o jsonpath='{.spec.containers[0].env[?(@.name=="AWS_CONTAINER_CREDENTIALS_FULL_URI")].value}')" = "http://169.254.170.23/v1/credentials" ] \
     || fail "$p has no Pod Identity credentials endpoint"
