@@ -207,3 +207,115 @@ run "manager_egress_shape" {
     error_message = "extra_egress reaches the managers' policy with its selectors"
   }
 }
+
+run "closed_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(kubernetes_service_v1.client) == 0 && length(kubernetes_service_v1.admin_ui) == 0
+    error_message = "with no flightsql_allowed_cidrs and rest_ui_public off, nothing is exposed"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress) == 0 && length(kubernetes_network_policy_v1.admin_ingress) == 0
+    error_message = "no outside ingress is admitted by default"
+  }
+}
+
+run "clients_allowed" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+  }
+
+  assert {
+    condition     = length(kubernetes_service_v1.client) == 1 && kubernetes_service_v1.client[0].spec[0].type == "LoadBalancer"
+    error_message = "allowed CIDRs create one LoadBalancer Service"
+  }
+
+  assert {
+    condition     = toset(kubernetes_service_v1.client[0].spec[0].load_balancer_source_ranges) == toset(["198.51.100.0/24"])
+    error_message = "the load balancer admits the allowed CIDRs only"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].external_traffic_policy == "Local"
+    error_message = "externalTrafficPolicy Local keeps client IPs for the NetworkPolicy"
+  }
+
+  assert {
+    condition     = [for p in kubernetes_service_v1.client[0].spec[0].port : p.port] == [31338, 9494]
+    error_message = "the client Service carries Flight SQL and Quack only"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "198.51.100.0/24"
+    error_message = "the client policy admits the allowed CIDRs"
+  }
+
+  assert {
+    condition     = length(kubernetes_service_v1.admin_ui) == 0
+    error_message = "the admin port stays private unless rest_ui_public"
+  }
+}
+
+run "admin_ui_public" {
+  command = plan
+
+  variables {
+    rest_ui_public = true
+    operator_cidr  = "203.0.113.4/32"
+  }
+
+  assert {
+    condition     = toset(kubernetes_service_v1.admin_ui[0].spec[0].load_balancer_source_ranges) == toset(["203.0.113.4/32"])
+    error_message = "the admin Service opens to operator_cidr only"
+  }
+
+  assert {
+    condition     = [for p in kubernetes_service_v1.admin_ui[0].spec[0].port : p.port] == [20900]
+    error_message = "the admin Service carries 20900 only"
+  }
+
+  assert {
+    condition     = length(kubernetes_service_v1.client) == 0
+    error_message = "the admin Service does not expose the data ports"
+  }
+}
+
+run "node_port" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    lb_service_type         = "NodePort"
+  }
+
+  assert {
+    condition     = kubernetes_service_v1.client[0].spec[0].type == "NodePort"
+    error_message = "NodePort when the cluster has no load balancer"
+  }
+
+  assert {
+    condition     = kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from[0].ip_block[0].cidr == "198.51.100.0/24"
+    error_message = "on NodePort the NetworkPolicy alone filters clients"
+  }
+}
+
+run "extra_peers" {
+  command = plan
+
+  variables {
+    flightsql_allowed_cidrs = ["198.51.100.0/24"]
+    client_extra_peers = [{
+      namespace_labels = { "kubernetes.io/metadata.name" = "kube-system" }
+      pod_labels       = { "svccontroller.k3s.cattle.io/svcnamespace" = "qod" }
+    }]
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.client_ingress[0].spec[0].ingress[0].from) == 2
+    error_message = "the client policy admits the allowed CIDRs and the extra peer"
+  }
+}
