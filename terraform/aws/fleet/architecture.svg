@@ -1,0 +1,263 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1216 1124" width="1216" height="1124" role="img" aria-labelledby="title desc">
+  <title id="title">QoD fleet on Amazon EC2</title>
+  <desc id="desc">Clients reach the QoD managers through the qod-fleet Network Load Balancer on 31338 Flight SQL and 9494 Quack TLS, from flightsql_allowed_cidrs only; the load balancer health-checks GET /health and turns internal, in the private subnets, when network_mode is private. The operator reaches SSH on VM 0 through port 22 of the load balancer, and 20900 with rest_ui_public, from operator_cidr. Three m6i.xlarge VMs with no public IP sit in two private subnets; VMs 0 and 1 run the two HA managers, and every VM runs a qod-worker with one Quack node and a qod-haproxy on 127.0.0.1:20990. Workers heartbeat through their local HAProxy to a live manager on 20900, and managers call the nodes on 21900. Managers and workers share RDS PostgreSQL 16 on 5432 for the control plane and catalogs. Workers read and write the S3 bucket through the S3 gateway endpoint, with the static IAM user key that the managers hold in their env and send with node assignments. Container logs stay in journald on each VM, and VM egress goes through the NAT gateway to the internet gateway.</desc>
+  <style>
+    svg { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+    text { font-size: 18px; fill: #1F2328; }
+
+    /* surfaces, outermost to innermost */
+    .canvas   { fill: #FFFFFF; stroke: #D1D9E0; stroke-width: 1; }
+    .b-cloud  { fill: #FFF7EF; stroke: #F0A35E; stroke-width: 1.5; }
+    .b-net    { fill: #F6F8FA; stroke: #C8D1DA; stroke-width: 1.25; }
+    .b-subnet { fill: #EDF0F4; stroke: #C8D1DA; stroke-width: 1; }
+    .b-cluster{ fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .b-pool   { fill: #F1F4F8; stroke: #C8D1DA; stroke-width: 1; }
+    .card     { fill: #FFFFFF; stroke: #8C99A6; stroke-width: 1.25; }
+    .opt      { stroke-dasharray: 6 4; }
+    .store    { fill: #EAF1FB; stroke: #6F87A5; stroke-width: 1.25; }
+    .store-top{ fill: #D9E6F6; stroke: #6F87A5; stroke-width: 1.25; }
+    .pill     { fill: #24292F; stroke: none; }
+    .rule     { stroke: #D1D9E0; stroke-width: 1; }
+    .accent   { fill: #C2610C; }
+    .glyph    { fill: #C9D3DE; }
+
+    /* text */
+    .t-h1     { font-size: 28px; font-weight: 700; }
+    .t-h2     { font-size: 18px; fill: #59636E; }
+    .t-cloud  { font-size: 18px; font-weight: 700; letter-spacing: 1.2px; fill: #9A4A0B; }
+    .t-label  { font-size: 18px; font-weight: 600; letter-spacing: 1.2px; fill: #4A5561; }
+    .t-sub    { font-size: 18px; fill: #59636E; }
+    .t-title  { font-size: 19px; font-weight: 600; }
+    .t-detail { font-size: 18px; fill: #59636E; }
+    .t-key    { font-size: 18px; font-weight: 600; }
+    .t-pill   { font-size: 19px; font-weight: 600; fill: #FFFFFF; }
+    .t-chip   { font-size: 18px; font-weight: 500; }
+    .t-gate   { font-size: 18px; font-weight: 700; fill: #FFFFFF; }
+    .t-legend { font-size: 18px; fill: #3D4651; }
+    .t-code   { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: -0.5px; fill: #59636E; }
+    .mono     { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* edges */
+    .e        { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .e-req    { stroke: #3D4651; }
+    .e-tel    { stroke: #0F7B65; stroke-dasharray: 7 5; }
+    .e-id     { stroke: #7C4DDB; stroke-dasharray: 2 5; stroke-width: 2.25; }
+    .h-req    { fill: #3D4651; }
+    .h-tel    { fill: #0F7B65; }
+    .h-id     { fill: #7C4DDB; }
+    .chip     { fill: #FFFFFF; stroke: #C8D1DA; stroke-width: 1; }
+    .gate     { fill: #2F363D; stroke: #FFFFFF; stroke-width: 2; }
+    .door     { fill: #C2610C; stroke: #FFFFFF; stroke-width: 2; }
+
+    @media (prefers-color-scheme: dark) {
+      text      { fill: #E6EDF3; }
+      .canvas   { fill: #0D1117; stroke: #30363D; }
+      .b-cloud  { fill: #1C140D; stroke: #8A5221; }
+      .b-net    { fill: #131A22; stroke: #3A434E; }
+      .b-subnet { fill: #18202A; stroke: #3A434E; }
+      .b-cluster{ fill: #0D1117; stroke: #56606C; }
+      .b-pool   { fill: #18202A; stroke: #3A434E; }
+      .card     { fill: #222A35; stroke: #5E6977; }
+      .store    { fill: #172436; stroke: #5D7A9E; }
+      .store-top{ fill: #1E3049; stroke: #5D7A9E; }
+      .pill     { fill: #D7DEE6; }
+      .rule     { stroke: #3A434E; }
+      .accent   { fill: #F0913A; }
+      .glyph    { fill: #4A5563; }
+      .t-h2     { fill: #9198A1; }
+      .t-cloud  { fill: #F5A65B; }
+      .t-label  { fill: #A7B1BC; }
+      .t-sub    { fill: #9198A1; }
+      .t-detail { fill: #9DA7B3; }
+      .t-code   { fill: #9DA7B3; }
+      .t-pill   { fill: #0D1117; }
+      .t-gate   { fill: #0D1117; }
+      .t-legend { fill: #C2CAD3; }
+      .e-req    { stroke: #B7C0CA; }
+      .e-tel    { stroke: #3CC4A0; }
+      .e-id     { stroke: #B392F5; }
+      .h-req    { fill: #B7C0CA; }
+      .h-tel    { fill: #3CC4A0; }
+      .h-id     { fill: #B392F5; }
+      .chip     { fill: #0D1117; stroke: #3A434E; }
+      .gate     { fill: #D7DEE6; stroke: #0D1117; }
+      .door     { fill: #F0913A; stroke: #0D1117; }
+    }
+  </style>
+
+  <defs>
+    <marker id="a-req" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-req" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-tel" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-tel" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+    <marker id="a-id" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto">
+      <path class="h-id" d="M0 0 L10 5 L0 10 Z"/>
+    </marker>
+  </defs>
+
+  <!-- background card -->
+  <rect class="canvas" x="0.5" y="0.5" width="1215" height="1123" rx="20"/>
+
+  <!-- header -->
+  <rect class="accent" x="32" y="30" width="6" height="58" rx="3"/>
+  <text class="t-h1" x="52" y="58">QoD fleet on Amazon EC2</text>
+  <text class="t-h2" x="52" y="84"><tspan class="mono">terraform/aws/fleet</tspan> · requests flow left to right</text>
+
+  <!-- ============ boundaries ============ -->
+  <rect class="b-cloud" x="152" y="112" width="1040" height="912" rx="18"/>
+  <text class="t-cloud" x="172" y="140">AWS REGION</text>
+
+  <rect class="b-net" x="168" y="156" width="812" height="704" rx="14"/>
+  <text class="t-label" x="186" y="184">VPC 10.42.0.0/16</text>
+
+  <rect class="b-subnet" x="184" y="200" width="220" height="644" rx="12"/>
+  <text class="t-label" x="200" y="228">PUBLIC SUBNETS</text>
+  <text class="t-sub" x="200" y="250">2 AZ</text>
+
+  <rect class="b-subnet" x="420" y="200" width="544" height="644" rx="12"/>
+  <text class="t-label" x="436" y="228">PRIVATE SUBNETS</text>
+  <text class="t-sub" x="436" y="250">2 AZ</text>
+
+  <rect class="b-cluster" x="436" y="350" width="512" height="470" rx="12"/>
+  <text class="t-label" x="452" y="378">EC2 FLEET VMS</text>
+  <text class="t-sub" x="452" y="400">3 x m6i.xlarge</text>
+  <text class="t-sub" x="452" y="422">no public IP</text>
+
+  <!-- ============ edges (drawn under cards and chips) ============ -->
+  <!-- clients and operator to the NLB, NLB to the managers -->
+  <path class="e e-req" d="M136 490 H198" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M136 591 H198" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M390 500 H466" marker-end="url(#a-req)"/>
+  <!-- managers to nodes, heartbeats back through HAProxy -->
+  <path class="e e-req" d="M650 520 H734" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M826 642 V700" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M734 748 H702 Q692 748 692 738 V630 Q692 620 682 620 H650" marker-end="url(#a-req)"/>
+  <!-- control plane and catalogs -->
+  <path class="e e-req" d="M642 446 V274 Q642 264 652 264 H780" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M900 446 V331" marker-end="url(#a-req)"/>
+  <!-- object storage through the gateway endpoint -->
+  <path class="e e-req" d="M918 480 H996" marker-end="url(#a-req)"/>
+  <!-- VM egress -->
+  <path class="e e-req" d="M436 696 H390" marker-end="url(#a-req)"/>
+  <path class="e e-req" d="M294 732 V756" marker-end="url(#a-req)"/>
+  <!-- logs -->
+  <path class="e e-tel" d="M587 642 V700" marker-end="url(#a-tel)"/>
+  <!-- bucket key -->
+  <path class="e e-id" d="M495 888 V642" marker-end="url(#a-id)"/>
+
+  <!-- ============ actors ============ -->
+  <rect class="pill" x="24" y="468" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="497" text-anchor="middle">Clients</text>
+  <rect class="pill" x="24" y="569" width="112" height="44" rx="22"/>
+  <text class="t-pill" x="80" y="598" text-anchor="middle">Operator</text>
+
+  <!-- allow-list gates on the VPC boundary -->
+  <rect class="gate" x="155" y="477" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="496" text-anchor="middle">A</text>
+  <rect class="gate" x="155" y="578" width="26" height="26" rx="7"/>
+  <text class="t-gate" x="168" y="597" text-anchor="middle">B</text>
+
+  <!-- ============ public subnets ============ -->
+  <rect class="card" x="198" y="450" width="192" height="178" rx="10"/>
+  <text class="t-title" x="212" y="478">NLB qod-fleet</text>
+  <text class="t-detail" x="212" y="502">31338, 9494, 22</text>
+  <text class="t-detail" x="212" y="526">checks /health</text>
+  <text class="t-detail" x="212" y="560">internal when</text>
+  <text class="t-code" x="212" y="584">network_mode</text>
+  <text class="t-code" x="212" y="608">= private</text>
+
+  <rect class="card" x="198" y="660" width="192" height="72" rx="10"/>
+  <text class="t-title" x="212" y="689">NAT gateway</text>
+  <text class="t-detail" x="212" y="714">VM egress</text>
+
+  <rect class="card" x="198" y="756" width="192" height="72" rx="10"/>
+  <text class="t-title" x="212" y="785">Internet gateway</text>
+  <text class="t-detail" x="212" y="810">VPC route out</text>
+
+  <!-- ============ private subnets ============ -->
+  <!-- RDS cylinder -->
+  <path class="store" d="M780 226 V322 A84 10 0 0 0 948 322 V226"/>
+  <ellipse class="store-top" cx="864" cy="226" rx="84" ry="10"/>
+  <text class="t-title" x="864" y="264" text-anchor="middle">PostgreSQL 16</text>
+  <text class="t-detail" x="864" y="289" text-anchor="middle">RDS, catalogs</text>
+  <text class="t-detail" x="864" y="312" text-anchor="middle">control plane</text>
+
+  <!-- managers -->
+  <rect class="card" x="466" y="446" width="184" height="196" rx="10"/>
+  <text class="t-title" x="480" y="474">qod-manager x2</text>
+  <text class="t-detail" x="480" y="498">VMs 0 and 1, HA</text>
+  <text class="t-code" x="480" y="522">manager_count</text>
+  <line class="rule" x1="480" y1="538" x2="636" y2="538"/>
+  <text class="t-key" x="480" y="566">31338</text><text class="t-detail" x="542" y="566">Flight SQL</text>
+  <text class="t-key" x="480" y="591">9494</text><text class="t-detail" x="542" y="591">Quack TLS</text>
+  <text class="t-key" x="480" y="621">20900</text><text class="t-detail" x="542" y="621">REST UI</text>
+
+  <!-- workers -->
+  <rect class="card" x="734" y="446" width="184" height="196" rx="10"/>
+  <text class="t-title" x="748" y="474">qod-worker</text>
+  <text class="t-detail" x="748" y="498">one Quack node</text>
+  <text class="t-code" x="748" y="522">worker_count</text>
+  <line class="rule" x1="748" y1="538" x2="904" y2="538"/>
+  <text class="t-key" x="748" y="566">VM 0</text><text class="t-detail" x="810" y="566">10.42.2.10</text>
+  <text class="t-key" x="748" y="591">VM 1</text><text class="t-detail" x="810" y="591">10.42.3.11</text>
+  <text class="t-key" x="748" y="621">VM 2</text><text class="t-detail" x="810" y="621">10.42.2.12</text>
+
+  <!-- every VM -->
+  <rect class="card" x="524" y="700" width="126" height="72" rx="10"/>
+  <text class="t-title" x="538" y="729">journald</text>
+  <text class="t-detail" x="538" y="754">each VM</text>
+
+  <rect class="card" x="734" y="700" width="184" height="96" rx="10"/>
+  <text class="t-title" x="748" y="728">qod-haproxy</text>
+  <text class="t-detail" x="748" y="753">every VM</text>
+  <text class="t-code" x="748" y="778">127.0.0.1:20990</text>
+
+  <!-- ============ AWS services outside the VPC ============ -->
+  <path class="store" d="M996 442 V518 A90 10 0 0 0 1176 518 V442"/>
+  <ellipse class="store-top" cx="1086" cy="442" rx="90" ry="10"/>
+  <text class="t-title" x="1086" y="482" text-anchor="middle">S3 bucket</text>
+  <text class="t-detail" x="1086" y="507" text-anchor="middle">DuckLake data</text>
+
+  <rect class="card" x="452" y="888" width="308" height="120" rx="10"/>
+  <text class="t-title" x="466" y="917">IAM user key</text>
+  <text class="t-code" x="466" y="942">qod-ducklake</text>
+  <text class="t-detail" x="466" y="967">static, in the managers' env,</text>
+  <text class="t-detail" x="466" y="991">sent with node assignments</text>
+
+  <!-- S3 gateway endpoint on the VPC edge -->
+  <rect class="door" x="973" y="466" width="14" height="28" rx="4"/>
+
+  <!-- ============ chips (on top of edges) ============ -->
+  <rect class="chip" x="661" y="506" width="62" height="28" rx="8"/>
+  <text class="t-chip" x="692" y="526" text-anchor="middle">21900</text>
+  <rect class="chip" x="661" y="665" width="62" height="28" rx="8"/>
+  <text class="t-chip" x="692" y="685" text-anchor="middle">20900</text>
+  <rect class="chip" x="774" y="657" width="104" height="28" rx="8"/>
+  <text class="t-chip" x="826" y="677" text-anchor="middle">heartbeats</text>
+  <rect class="chip" x="689" y="250" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="716" y="270" text-anchor="middle">5432</text>
+  <rect class="chip" x="873" y="366" width="54" height="28" rx="8"/>
+  <text class="t-chip" x="900" y="386" text-anchor="middle">5432</text>
+
+  <!-- ============ legend ============ -->
+  <g transform="translate(32 1060)">
+    <path class="e e-req" d="M0 0 H34" marker-end="url(#a-req)"/>
+    <text class="t-legend" x="44" y="6">request path</text>
+    <path class="e e-tel" d="M178 0 H212" marker-end="url(#a-tel)"/>
+    <text class="t-legend" x="222" y="6">telemetry</text>
+    <path class="e e-id" d="M334 0 H368" marker-end="url(#a-id)"/>
+    <text class="t-legend" x="378" y="6">identity</text>
+    <rect class="door" x="478" y="-14" width="14" height="28" rx="4"/>
+    <text class="t-legend" x="502" y="6">S3 gateway endpoint</text>
+  </g>
+  <g transform="translate(32 1098)">
+    <rect class="gate" x="0" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="13" y="6" text-anchor="middle">A</text>
+    <text class="t-legend" x="36" y="6">allow-list <tspan class="mono">flightsql_allowed_cidrs</tspan></text>
+    <rect class="gate" x="392" y="-13" width="26" height="26" rx="7"/>
+    <text class="t-gate" x="405" y="6" text-anchor="middle">B</text>
+    <text class="t-legend" x="428" y="6">allow-list <tspan class="mono">operator_cidr</tspan>: 22 to VM 0, and 20900 with <tspan class="mono">rest_ui_public</tspan></text>
+  </g>
+</svg>
