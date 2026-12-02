@@ -35,6 +35,25 @@ locals {
 
   telemetry_enabled   = var.telemetry_destination != "none"
   telemetry_namespace = var.telemetry_namespace != "" ? var.telemetry_namespace : "${var.namespace}-telemetry"
+
+  # The cloud instance metadata service (AWS, GCP, Azure, OpenStack) hands out
+  # the node's credentials. No egress rule this module renders may reach it:
+  # query pods run user SQL.
+  imds_cidr = "169.254.169.254/32"
+
+  # An entry with no cidrs and no labels would render an empty "to", which a
+  # NetworkPolicy reads as every destination, IMDS included. It becomes every
+  # IPv4 address instead, and the IMDS exception below then applies.
+  extra_egress = [for r in var.extra_egress : merge(r, {
+    cidrs = length(r.cidrs) + length(r.namespace_labels) + length(r.pod_labels) == 0 ? ["0.0.0.0/0"] : r.cidrs
+  })]
+
+  # except list of every IPv4 CIDR this module renders: IMDS whenever the CIDR
+  # holds it (0.0.0.0/0 above all). Only an explicit 169.254.169.254/32 opens it.
+  imds_except = { for c in distinct(concat(var.kube_api.cidrs, flatten(local.extra_egress[*].cidrs))) : c => (
+    !strcontains(c, ":") && tonumber(split("/", c)[1]) < 32 &&
+    cidrhost("169.254.169.254/${split("/", c)[1]}", 0) == cidrhost(c, 0)
+  ) ? [local.imds_cidr] : [] }
 }
 
 resource "kubernetes_namespace_v1" "qod" {
@@ -163,14 +182,15 @@ resource "kubernetes_network_policy_v1" "manager_egress" {
         for_each = var.kube_api.cidrs
         content {
           ip_block {
-            cidr = to.value
+            cidr   = to.value
+            except = local.imds_except[to.value]
           }
         }
       }
     }
 
     dynamic "egress" {
-      for_each = var.extra_egress
+      for_each = local.extra_egress
       content {
         ports {
           port     = tostring(egress.value.port)
@@ -180,7 +200,8 @@ resource "kubernetes_network_policy_v1" "manager_egress" {
           for_each = egress.value.cidrs
           content {
             ip_block {
-              cidr = to.value
+              cidr   = to.value
+              except = local.imds_except[to.value]
             }
           }
         }

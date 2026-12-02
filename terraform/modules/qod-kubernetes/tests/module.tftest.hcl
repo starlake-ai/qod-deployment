@@ -235,6 +235,87 @@ run "manager_egress_shape" {
   }
 }
 
+run "port_only_extra_egress_keeps_imds_closed" {
+  command = plan
+
+  variables {
+    kube_api     = { cidrs = ["192.0.2.10/32"], ports = [6443] }
+    extra_egress = [{ port = 80 }]
+  }
+
+  assert {
+    condition = (
+      length(kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to) == 1 &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].ip_block[0].cidr == "0.0.0.0/0" &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[1].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "a port-only entry opens every IPv4 address but IMDS to the managers, never an empty to (every destination)"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].to == [{ ipBlock = { cidr = "0.0.0.0/0", except = ["169.254.169.254/32"] } }]
+    error_message = "a port-only entry opens every IPv4 address but IMDS to the query pods, never an empty to (every destination)"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].ports == [{ protocol = "TCP", port = 80 }]
+    error_message = "the port-only entry keeps its port"
+  }
+
+  assert {
+    condition     = length(kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].except) == 0
+    error_message = "an API server /32 needs no IMDS exception"
+  }
+}
+
+run "default_kube_api_keeps_imds_closed" {
+  command = plan
+
+  assert {
+    condition = (
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].cidr == "0.0.0.0/0" &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[0].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "the 0.0.0.0/0 API fallback excludes IMDS"
+  }
+}
+
+run "imds_exception_follows_the_cidr" {
+  command = plan
+
+  variables {
+    extra_egress = [
+      { port = 9000, cidrs = ["198.51.100.0/24"] },
+      { port = 80, cidrs = ["169.254.0.0/16"] },
+      { port = 80, cidrs = ["169.254.169.254/32"] },
+      { port = 8333, namespace_labels = { "kubernetes.io/metadata.name" = "qod-data" } },
+    ]
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[0].to == [{ ipBlock = { cidr = "198.51.100.0/24" } }]
+    error_message = "a CIDR without the IMDS address carries no exception"
+  }
+
+  assert {
+    condition = (
+      yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[1].to == [{ ipBlock = { cidr = "169.254.0.0/16", except = ["169.254.169.254/32"] } }] &&
+      kubernetes_network_policy_v1.manager_egress.spec[0].egress[2].to[0].ip_block[0].except == tolist(["169.254.169.254/32"])
+    )
+    error_message = "any wider CIDR holding the IMDS address excludes it, for query pods and managers"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[2].to == [{ ipBlock = { cidr = "169.254.169.254/32" } }]
+    error_message = "only an explicit 169.254.169.254/32 opens IMDS"
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.extraEgress[3].to == [{ namespaceSelector = { matchLabels = { "kubernetes.io/metadata.name" = "qod-data" } } }]
+    error_message = "a selector-only entry gets no ipBlock"
+  }
+}
+
 run "closed_by_default" {
   command = plan
 

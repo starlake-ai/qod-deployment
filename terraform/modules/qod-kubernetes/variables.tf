@@ -233,7 +233,7 @@ variable "query_default_memory" {
 # --- Network policy -----------------------------------------------------------
 
 variable "kube_api" {
-  description = "Where the managers reach the Kubernetes API (they create query pods). Narrow cidrs to the API server addresses when you know them."
+  description = "Where the managers reach the Kubernetes API (they create query pods). Narrow cidrs to the API server addresses when you know them. A CIDR holding 169.254.169.254 (the default 0.0.0.0/0) excludes that instance metadata address."
   type = object({
     cidrs = list(string)
     ports = list(number)
@@ -255,7 +255,7 @@ variable "kube_api" {
 }
 
 variable "extra_egress" {
-  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example). An entry with no cidrs and no labels opens its port to every destination (used for an external S3 endpoint on a non-443 port)."
+  description = "Extra egress opened to managers and query pods, for stores the chart's policies do not cover (a non-443 S3 port, for example). An entry with no cidrs and no labels opens its port to every IPv4 address (0.0.0.0/0) except the instance metadata service 169.254.169.254, which query pods never reach; so does any CIDR holding that address. Only an explicit 169.254.169.254/32 entry opens it."
   type = list(object({
     port             = number
     cidrs            = optional(list(string), [])

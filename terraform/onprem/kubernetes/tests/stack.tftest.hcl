@@ -192,6 +192,30 @@ run "external_services" {
   }
 }
 
+run "external_plain_http_s3_keeps_imds_closed" {
+  command = plan
+
+  variables {
+    object_store_mode      = "external"
+    external_s3            = { endpoint = "http://s3.example.internal", bucket = "lake", use_ssl = false }
+    external_s3_access_key = "AKIATEST"
+    external_s3_secret_key = "secret-for-tests"
+  }
+
+  assert {
+    condition     = length(local.extra_egress) == 1 && local.extra_egress[0].port == 80
+    error_message = "plain HTTP S3 without a port opens 80"
+  }
+
+  # A test cannot read the module's resources: the module's
+  # port_only_extra_egress_keeps_imds_closed run checks that this port-only
+  # entry renders as 0.0.0.0/0 except 169.254.169.254/32.
+  assert {
+    condition     = length(local.extra_egress[0].cidrs) + length(local.extra_egress[0].namespace_labels) + length(local.extra_egress[0].pod_labels) == 0
+    error_message = "external S3 goes to the module as a port-only entry, which the module keeps off IMDS"
+  }
+}
+
 run "external_postgres_needs_coordinates" {
   command = plan
   variables { postgres_mode = "external" }

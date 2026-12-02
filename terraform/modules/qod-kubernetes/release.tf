@@ -15,10 +15,11 @@ locals {
   )
 
   # extra_egress in the chart's raw NetworkPolicy shape, appended to the
-  # query pod policy (networkPolicy.extraEgress).
-  extra_egress_raw = [for r in var.extra_egress : {
+  # query pod policy (networkPolicy.extraEgress). Never an empty "to": see
+  # local.extra_egress.
+  extra_egress_raw = [for r in local.extra_egress : {
     to = concat(
-      [for c in r.cidrs : { ipBlock = { cidr = c } }],
+      [for c in r.cidrs : { ipBlock = merge({ cidr = c }, length(local.imds_except[c]) > 0 ? { except = local.imds_except[c] } : {}) }],
       length(r.namespace_labels) + length(r.pod_labels) > 0 ? [merge(
         length(r.namespace_labels) > 0 ? { namespaceSelector = { matchLabels = r.namespace_labels } } : {},
         length(r.pod_labels) > 0 ? { podSelector = { matchLabels = r.pod_labels } } : {},

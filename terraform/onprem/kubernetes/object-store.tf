@@ -30,6 +30,8 @@ locals {
       namespace_labels = { "kubernetes.io/metadata.name" = var.data_namespace }
       pod_labels       = { "app.kubernetes.io/name" = "seaweedfs", "app.kubernetes.io/component" = "filer" }
     }] : [],
+    # Port-only: the module opens it to every IPv4 address except IMDS
+    # (169.254.169.254), which would otherwise answer on 80.
     !local.bundled_s3 && local.external_s3_port != 443 ? [{
       port             = local.external_s3_port
       cidrs            = []
