@@ -6,6 +6,62 @@ installed in the cluster unless you point at your own, and an OpenTelemetry
 Collector ships metrics and logs to Prometheus, Loki and Grafana in the
 cluster, or to your backend.
 
+## Architecture
+
+Clients reach the managers on 31338 and 9494 through your load balancer,
+which keeps the client IP so the NetworkPolicy can check it against
+`flightsql_allowed_cidrs`. The operator uses `kubectl port-forward` for the
+REST API, the admin UI and Grafana. By default PostgreSQL and the S3 store
+run in `qod-data`; the arrows labeled "or" lead to the external
+alternatives.
+
+```mermaid
+flowchart LR
+  client(["Clients<br/>flightsql_allowed_cidrs"])
+  operator(["Operator<br/>kubectl"])
+  subgraph cluster["Your Kubernetes or k3s cluster"]
+    lb["Load balancer<br/>ServiceLB, MetalLB, kube-vip<br/>or NodePort"]
+    kapi["Kubernetes API"]
+    subgraph nsqod["Namespace qod"]
+      mgr["Managers<br/>2 by default, HA"]
+      qp["Query pods"]
+    end
+    subgraph nsdata["Namespace qod-data, bundled mode"]
+      pg[("CloudNativePG<br/>PostgreSQL 16")]
+      s3[("SeaweedFS S3 :8333<br/>high_performance: volumes<br/>on fast_storage_class")]
+    end
+    cnpg["CloudNativePG operator<br/>cnpg-system"]
+    subgraph nstel["Namespace qod-telemetry"]
+      otel["OTel Collector<br/>DaemonSet"]
+      prom["Prometheus"]
+      loki["Loki"]
+      graf["Grafana"]
+    end
+  end
+  extpg[("External PostgreSQL<br/>postgres_mode = external")]
+  exts3[("External S3<br/>object_store_mode = external")]
+  backend["OTLP or remote write backend"]
+
+  client -->|"31338 Flight SQL<br/>9494 Quack TLS"| lb
+  lb -->|"source ranges + NetworkPolicy"| mgr
+  operator -->|"port-forward 20900<br/>REST and admin UI"| mgr
+  operator -->|"port-forward 3000"| graf
+  mgr -->|"create query pods"| kapi
+  mgr -->|"8080"| qp
+  mgr -->|"5432"| pg
+  qp -->|"5432"| pg
+  qp -->|"8333, static S3 keys"| s3
+  cnpg -->|"manages"| pg
+  mgr -.->|"or"| extpg
+  qp -.->|"or"| exts3
+  otel -.->|"scrape 20900"| mgr
+  otel -.-> prom
+  otel -.-> loki
+  graf -.-> prom
+  graf -.-> loki
+  otel -.->|"otlp or remote_write"| backend
+```
+
 ```
    clients (flightsql_allowed_cidrs)          you (kubectl)
           | 31338 Flight SQL, 9494 quack:          | port-forward 20900, 3000

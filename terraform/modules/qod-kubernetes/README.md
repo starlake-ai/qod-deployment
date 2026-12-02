@@ -7,6 +7,59 @@ creates nothing outside the cluster: the calling stack provides PostgreSQL,
 the object store and, on a cloud, the identities, which it binds to the
 `service_account` and `collector_service_account` outputs.
 
+## Architecture
+
+The module installs everything inside the cluster. The calling stack brings
+the PostgreSQL catalog, the object store and any cloud identity. Clients
+reach the managers through the `qod-client` Service, and each arrow labeled
+"allow" is a NetworkPolicy rule: anything without an arrow is denied. The
+managers start the query pods through the Kubernetes API, and one collector
+per node ships metrics and logs to `telemetry_destination`.
+
+```mermaid
+flowchart LR
+  client(["Clients<br/>flightsql_allowed_cidrs"])
+  incl(["In-cluster clients<br/>label qod.starlake.ai/client=true"])
+  operator(["Operator"])
+  subgraph cluster["Kubernetes cluster"]
+    kapi["Kubernetes API"]
+    subgraph ns["Namespace qod (Pod Security baseline)"]
+      svcc["Service qod-client<br/>LoadBalancer or NodePort"]
+      svca["Service qod-admin-ui<br/>only with rest_ui_public"]
+      mgr["Managers<br/>Helm release qod, manager_replicas"]
+      qp["Query pods<br/>started by the managers"]
+    end
+    subgraph tns["Namespace #lt;ns#gt;-telemetry (default deny)"]
+      otel["qod-otel collector<br/>DaemonSet"]
+      prom["Prometheus :9090"]
+      loki["Loki :3100"]
+      graf["Grafana"]
+    end
+  end
+  pg[("PostgreSQL catalog<br/>from the stack")]
+  obj[("Object store<br/>S3, GCS or Azure Blob")]
+  cloud["Cloud or remote backend<br/>CloudWatch, Google Cloud, Azure Monitor,<br/>OTLP, remote write, Logs Data Platform"]
+
+  client -->|"31338 Flight SQL, 9494 Quack TLS<br/>loadBalancerSourceRanges"| svcc
+  svcc -->|"allow: qod-client-ingress"| mgr
+  operator -->|"20900, operator_cidr"| svca
+  svca -->|"allow: qod-admin-ingress"| mgr
+  operator -->|"20900 kubectl port-forward"| mgr
+  incl -->|"allow: 31338, 9494, 20900<br/>chart policy"| mgr
+  mgr -->|"allow: qod-manager-egress<br/>kube_api, 443 or 6443"| kapi
+  mgr -->|"allow: 8080"| qp
+  mgr -->|"allow: 5432<br/>postgres.cidr"| pg
+  qp -->|"allow: 5432<br/>postgres.cidr"| pg
+  qp -->|"allow: 443<br/>object_store_cidrs"| obj
+  otel -.->|"scrape /metrics 20900"| mgr
+  otel -.->|"kubelet stats, pod logs"| qp
+  otel -.->|"in_cluster, ovh"| prom
+  otel -.->|"in_cluster, ovh without LDP"| loki
+  graf -.-> prom
+  graf -.-> loki
+  otel -.->|"other destinations"| cloud
+```
+
 ## What it creates
 
 | Object | Purpose |
