@@ -142,9 +142,16 @@ SET enable_external_file_cache = true;
 ```
 
 ```bash
+# The qod CLI keeps its session in the pod: log in there first (First use).
+echo "$ADMIN_PASSWORD" | kubectl -n qod exec -i "$POD" -- qod login --url http://127.0.0.1:20900 --password-stdin
 kubectl -n qod exec "$POD" -- qod pool set-init-sql --tenant acme --db acme_lake --pool bi \
   --init-sql 'SET enable_external_file_cache = true;'
 ```
+
+Measured (3 reads of a 3-million-row table): with the setting, on a
+`c3-standard-4-lssd` query node, 1165, 808 and 839 ms and 50 cache entries;
+without it, on an `e2-standard-4` system node, 1498, 1187 and 1089 ms and no
+entry. The machines differ, so take the gap as a rough indication.
 
 - Only a superuser can set it: QoD refuses it in a tenant admin's initSql.
 - It takes effect on the pool's next node spawn.
@@ -294,5 +301,26 @@ with `TIER=high_performance`. Its header lists its inputs.
 
 ## Status
 
-`terraform validate` and `terraform test` (mocked providers) pass. A live run
-of `tests/smoke.sh` is pending.
+`terraform validate` and `terraform test` (mocked providers) pass.
+`tests/smoke.sh` passed on 2026-12-02 in europe-west1-b with
+`TIER=standard` (GKE 1.36.4-gke.2377000, REGULAR channel, Dataplane V2), in
+about 25 minutes from apply to the end of teardown.
+
+| Item | Result |
+| --- | --- |
+| Apply | about 10 minutes: cluster 3m45s, node pools 1m45s, Cloud SQL 4m47s (in parallel), QoD release 51s |
+| Managers' Kubernetes API egress | private endpoint /32 and ClusterIP /32 on 443; the private endpoint was the `kubernetes` endpoint |
+| Query nodes | `c3-standard-4-lssd`, ephemeral storage on local SSD (about 281 GiB allocatable) |
+| Cloud Monitoring, Cloud Logging | QoD series and logs at the first poll; the collector's direct principal IAM was enough |
+| Pool placement | a pool created with the `query_pool_placement` cohort ran on the query node and read from GCS |
+| DuckLake maintenance deletes on GCS | `ducklake_cleanup_old_files` deleted 3 of 3 files through S3 batch delete (DuckDB 2.0.0 on the runner) |
+| Warm reads | see Warm queries on GCS |
+| Failover, allow-list, teardown | queries served with one manager left; a range without the runner refused TLS at once; nothing left after destroy |
+
+`high_performance` was applied once: the Anywhere Cache was created in 15
+minutes and QoD came up, but the run stopped before the cache check on a
+race in the shared smoke library (a write reached a manager that had not
+yet probed the new query pod), so whether XML API
+reads signed with an HMAC key hit the cache is not measured yet. Its destroy
+measured the grace period that sets the 75-minute wait (see
+"`high_performance`: Anywhere Cache").
