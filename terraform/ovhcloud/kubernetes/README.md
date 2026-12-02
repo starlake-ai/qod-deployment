@@ -241,6 +241,9 @@ runs a pool's query pods on the query node pool.
 
 - The database has no public endpoint. It accepts the subnet only
   (`ip_restrictions`), and the pods' PostgreSQL egress is narrowed to it.
+  The OVH API keeps listing that restriction as `CREATING` on a private
+  cluster, long after the cluster is `READY`; the nodes in the subnet connect
+  all the same.
 - The S3 keys belong to a user whose policy covers this bucket only; they
   live in a Kubernetes Secret.
 - Terraform state holds secrets (database password, S3 keys, kubeconfig):
