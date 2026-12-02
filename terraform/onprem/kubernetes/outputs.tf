@@ -8,7 +8,7 @@ output "lb_address" {
 }
 
 output "node_ports" {
-  description = "With NodePort: node port per protocol, on any node's address."
+  description = "With NodePort: node port per protocol, on the nodes running a manager (externalTrafficPolicy Local keeps the client IP for the NetworkPolicy). List them: kubectl -n <namespace> get pod -l app.kubernetes.io/name=quack-on-demand -o wide."
   value       = module.qod.node_ports
 }
 

@@ -15,7 +15,7 @@ output "lb_address" {
 }
 
 output "node_ports" {
-  description = "With lb_service_type = NodePort: the node port of each protocol, on every node's address."
+  description = "With lb_service_type = NodePort: the node port of each protocol, on the nodes running a manager. externalTrafficPolicy is Local so the NetworkPolicy sees the real client IP, and other nodes do not answer. List those nodes: kubectl -n <namespace> get pod -l app.kubernetes.io/name=quack-on-demand -o wide."
   value = local.expose_clients && !local.is_lb ? {
     for p in kubernetes_service_v1.client[0].spec[0].port : p.name => p.node_port
   } : {}
@@ -32,7 +32,7 @@ output "admin_password_command" {
 }
 
 output "tls_cert_pem" {
-  description = "The managers' certificate (public). Self-signed by default: pin its SHA-256 fingerprint in DuckDB (see the README)."
+  description = "The managers' certificate (public). Self-signed by default: pin its SHA-256 fingerprint in DuckDB (see \"TLS fingerprint\" in the module README)."
   value       = nonsensitive(local.tls_cert_pem) # a certificate is public; only the variable carrying it is marked sensitive
 }
 
