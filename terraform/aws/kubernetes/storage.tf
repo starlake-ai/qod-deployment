@@ -89,3 +89,50 @@ resource "aws_vpc_endpoint" "s3express" {
   route_table_ids   = [data.aws_route_table.private[0].id]
   tags              = { Name = "${local.name}-s3express-endpoint" }
 }
+
+# --- QoD's identity: Pod Identity, no keys ------------------------------------------
+# The managers and the query pods share one service account (the chart sets
+# it on every query pod). This role reaches the DuckLake bucket and nothing
+# else: SQL users run in those pods.
+
+resource "aws_iam_role" "qod" {
+  name               = "${local.name}-qod-s3"
+  assume_role_policy = local.pod_identity_trust
+}
+
+resource "aws_iam_role_policy" "qod" {
+  name = "${local.name}-qod-s3"
+  role = aws_iam_role.qod.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = local.express ? [
+      # Directory buckets authorize every zonal operation (GET, PUT, multipart
+      # upload, list, delete) through s3express:CreateSession on the bucket,
+      # also when DuckDB signs with plain SigV4.
+      {
+        Effect   = "Allow"
+        Action   = ["s3express:CreateSession"]
+        Resource = [aws_s3_directory_bucket.ducklake[0].arn]
+      },
+      ] : [
+      {
+        Effect   = "Allow"
+        Action   = ["s3:ListBucket", "s3:GetBucketLocation"]
+        Resource = [aws_s3_bucket.ducklake[0].arn]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
+        Resource = ["${aws_s3_bucket.ducklake[0].arn}/*"]
+      },
+    ]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "qod" {
+  cluster_name    = aws_eks_cluster.this.name
+  namespace       = module.qod.service_account.namespace
+  service_account = module.qod.service_account.name
+  role_arn        = aws_iam_role.qod.arn
+}

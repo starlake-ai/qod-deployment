@@ -290,3 +290,120 @@ run "high_performance_storage" {
     error_message = "zonal traffic goes through the S3 Express gateway endpoint"
   }
 }
+
+override_resource {
+  target          = aws_cloudwatch_log_group.qod
+  override_during = plan
+  values          = { arn = "arn:aws:logs:eu-west-3:123456789012:log-group:/qod/qod" }
+}
+
+run "module_inputs" {
+  command = plan
+
+  assert {
+    condition     = local.kube_api.cidrs == ["172.20.0.1/32"] && local.kube_api.ports == [443]
+    error_message = "the managers reach the API through the kubernetes ClusterIP on 443 only"
+  }
+
+  assert {
+    condition     = length(local.extra_egress) == 1 && local.extra_egress[0].port == 80 && local.extra_egress[0].cidrs == ["169.254.170.23/32"]
+    error_message = "query pods reach the Pod Identity agent, and nothing else on 80"
+  }
+
+  assert {
+    condition     = local.postgres.cidr == "10.42.0.0/16" && local.postgres.database == "qod"
+    error_message = "PostgreSQL egress narrowed to the VPC"
+  }
+
+  assert {
+    condition     = var.lb_annotations["service.beta.kubernetes.io/aws-load-balancer-type"] == "nlb" && length(var.lb_annotations) == 1
+    error_message = "NLB by default: the Classic LB hides the client IP"
+  }
+
+  assert {
+    condition     = aws_eks_pod_identity_association.qod.namespace == "qod" && aws_eks_pod_identity_association.qod.service_account == "qod-quack-on-demand"
+    error_message = "QoD's Pod Identity is bound to the module's service account"
+  }
+}
+
+run "standard_identity" {
+  command = plan
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.qod.policy).Statement == [
+      { Effect = "Allow", Action = ["s3:ListBucket", "s3:GetBucketLocation"], Resource = ["arn:aws:s3:::qod-ducklake-0a1b2c3d"] },
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"], Resource = ["arn:aws:s3:::qod-ducklake-0a1b2c3d/*"] },
+    ]
+    error_message = "the QoD role reaches the DuckLake bucket only"
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.qod.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "123456789012"
+    error_message = "the QoD role trusts EKS Pod Identity in this account"
+  }
+}
+
+run "high_performance_identity" {
+  command = plan
+
+  variables {
+    object_storage_tier = "high_performance"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.qod.policy).Statement == [
+      { Effect = "Allow", Action = ["s3express:CreateSession"], Resource = ["arn:aws:s3express:eu-west-3:123456789012:bucket/qod-ducklake-0a1b2c3d--euw3-az1--x-s3"] },
+    ]
+    error_message = "the QoD role may open sessions on the directory bucket only"
+  }
+}
+
+run "cloudwatch_telemetry_by_default" {
+  command = plan
+
+  assert {
+    condition     = local.telemetry_cloudwatch.region == "eu-west-3" && local.telemetry_cloudwatch.log_group == "/qod/qod" && local.telemetry_cloudwatch.metrics_namespace == "QoD"
+    error_message = "cloudwatch is the default destination"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_group.qod) == 2 && alltrue([for g in aws_cloudwatch_log_group.qod : g.retention_in_days == 30])
+    error_message = "the stack owns the log groups, with a retention"
+  }
+
+  assert {
+    condition     = aws_eks_pod_identity_association.collector[0].namespace == "qod-telemetry" && aws_eks_pod_identity_association.collector[0].service_account == "qod-otel-opentelemetry-collector"
+    error_message = "the collector's Pod Identity is bound to the module's collector service account"
+  }
+
+  assert {
+    condition     = !contains(flatten([for s in jsondecode(aws_iam_role_policy.collector[0].policy).Statement : s.Action]), "logs:CreateLogGroup") && contains(flatten([for s in jsondecode(aws_iam_role_policy.collector[0].policy).Statement : s.Action]), "logs:PutLogEvents")
+    error_message = "the collector writes to the stack's log groups and creates none"
+  }
+}
+
+run "no_telemetry" {
+  command = plan
+
+  variables {
+    telemetry_destination = "none"
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_log_group.qod) == 0 && length(aws_iam_role.collector) == 0 && length(aws_eks_pod_identity_association.collector) == 0 && local.telemetry_cloudwatch == null
+    error_message = "none: no CloudWatch resources"
+  }
+}
+
+run "in_cluster_telemetry" {
+  command = plan
+
+  variables {
+    telemetry_destination = "in_cluster"
+  }
+
+  assert {
+    condition     = local.telemetry_cloudwatch == null && length(aws_iam_role.collector) == 0 && module.qod.grafana_command != null
+    error_message = "in_cluster: Grafana in the cluster, no CloudWatch identity"
+  }
+}
