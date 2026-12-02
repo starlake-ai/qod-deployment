@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
 # End-to-end check of terraform/ovhcloud/kubernetes in a real OVH Public Cloud
 # project. It creates the whole stack (vRack network and gateway, MKS with a
 # system and a query node pool, private managed PostgreSQL, a bucket and its
