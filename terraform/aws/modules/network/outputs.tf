@@ -21,3 +21,9 @@ output "public_subnet_azs" {
 output "private_subnet_azs" {
   value = aws_subnet.private[*].availability_zone
 }
+
+# The private subnets' route table (none without enable_private_subnets): for
+# a gateway endpoint a stack adds on top, such as S3 Express.
+output "private_route_table_ids" {
+  value = aws_route_table.private[*].id
+}
