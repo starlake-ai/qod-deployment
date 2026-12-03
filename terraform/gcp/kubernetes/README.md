@@ -142,9 +142,16 @@ SET enable_external_file_cache = true;
 ```
 
 ```bash
+# The qod CLI keeps its session in the pod: log in there first (First use).
+echo "$ADMIN_PASSWORD" | kubectl -n qod exec -i "$POD" -- qod login --url http://127.0.0.1:20900 --password-stdin
 kubectl -n qod exec "$POD" -- qod pool set-init-sql --tenant acme --db acme_lake --pool bi \
   --init-sql 'SET enable_external_file_cache = true;'
 ```
+
+Measured (3 reads of a 3-million-row table): with the setting, on a
+`c3-standard-4-lssd` query node, 1165, 808 and 839 ms and 50 cache entries;
+without it, on an `e2-standard-4` system node, 1498, 1187 and 1089 ms and no
+entry. The machines differ, so take the gap as a rough indication.
 
 - Only a superuser can set it: QoD refuses it in a tenant admin's initSql.
 - It takes effect on the pool's next node spawn.
@@ -171,14 +178,25 @@ bucket. Before choosing it:
   ```
 
 - **The bucket cannot be deleted while it has a cache**, and a deleted cache
-  lingers, disabled, for an hour. `terraform destroy` therefore waits 65
-  minutes between the cache and the bucket.
+  lingers, disabled, for Google's 1-hour grace period, which ran longer
+  when measured live in europe-west1-b: one cache still blocked the bucket's
+  delete 61m52s after it was disabled and freed it by 65m02s; another still
+  blocked it at 65m00s and was gone between 65m34s and 65m50s; a third was
+  gone between 65m30s and 65m46s. `terraform destroy` therefore waits 75
+  minutes (4500 s) between the cache and the bucket, which was enough in the
+  live run. If the bucket delete still fails with "Error trying to
+  delete bucket ... without `force_destroy` set to true" on an empty bucket,
+  the cache is still there: check with
+  `gcloud storage buckets anywhere-caches list gs://<bucket>` and run
+  `terraform destroy` again once it lists nothing.
 - **Cost:** cache storage (about $0.09 per GiB-month), ingest ($0.0032 per GiB)
-  and operations, on top of the bucket. Within one region the gain is
-  bandwidth and latency, not egress. Check current prices on the
+  and operations, on top of the bucket. Within one region Google's stated
+  gain is bandwidth and latency, not egress. Check current prices on the
   [Cloud Storage pricing](https://cloud.google.com/storage/pricing) page.
 - Google documents the cache as transparent to applications but does not name
-  the XML API or HMAC keys. See Status for what was measured.
+  the XML API or HMAC keys. Measured live: the cache serves QoD's reads
+  (`anywhere_cache_hit=true` on `ReadObject`); no speed-up was measured at the
+  tested size. See Status.
 - Rapid Bucket (zonal buckets) is not offered: it refuses HMAC keys and XML
   multipart uploads, which DuckDB needs.
 
@@ -187,7 +205,11 @@ bucket. Before choosing it:
 With `google_cloud`:
 
 - **Metrics:** Cloud Monitoring, Metrics Explorer, PromQL, starting from the
-  selector `terraform output -raw metrics_query` prints.
+  query `terraform output -raw metrics_query` prints. Managed Service for
+  Prometheus refuses a selector without an exact metric name (`{job="quack-on-demand"}`
+  alone fails with "series selector must specify an exact metric name"):
+  replace `process_uptime_seconds` by the series you want, for example
+  `pool_nodes`, `node_in_flight` or `flightsql_sessions_active`.
 - **Logs:** `eval "$(terraform output -raw logs_command)"`, or Logs Explorer
   with `logName="projects/<project>/logs/qod" AND resource.labels.namespace_name="qod"`.
   The collector writes to the log `qod`; GKE's own events for the namespace
@@ -264,7 +286,7 @@ terraform destroy -var deletion_protection=false
 
 The QoD release and its load balancers go first, then the node pools, the
 cluster, Cloud SQL, the bucket and the network. With `high_performance` the
-destroy waits 65 minutes between the cache and the bucket. Cloud SQL keeps
+destroy waits 75 minutes between the cache and the bucket. Cloud SQL keeps
 the instance name reserved for a week; the random suffix lets you apply again
 at once.
 
@@ -280,10 +302,55 @@ nodes, the collector's IAM, metrics in Cloud Monitoring and logs in Cloud
 Logging, a pool placed on the query nodes, warm reads with and without the
 external file cache, DuckLake maintenance deletes on GCS, and with
 `TIER=high_performance` Anywhere Cache hits), then destroys everything and
-lists what is left. It bills while it runs: about 50 minutes, over 2 hours
-with `TIER=high_performance`. Its header lists its inputs.
+lists what is left. It bills while it runs: about 25 minutes with
+`TIER=standard`, about 85 minutes with `TIER=high_performance` (75 of them
+the destroy's wait for the disabled cache). Its header lists its inputs.
 
 ## Status
 
-`terraform validate` and `terraform test` (mocked providers) pass. A live run
-of `tests/smoke.sh` is pending.
+`terraform validate` and `terraform test` (mocked providers) pass.
+`tests/smoke.sh` passed on 2026-12-02 in europe-west1-b with
+`TIER=standard` (GKE 1.36.4-gke.2377000, REGULAR channel, Dataplane V2), in
+about 25 minutes from apply to the end of teardown.
+
+| Item | Result |
+| --- | --- |
+| Apply | about 10 minutes: cluster 3m45s, node pools 1m45s, Cloud SQL 4m47s (in parallel), QoD release 51s |
+| Managers' Kubernetes API egress | private endpoint /32 and ClusterIP /32 on 443; the private endpoint was the `kubernetes` endpoint |
+| Query nodes | `c3-standard-4-lssd`, ephemeral storage on local SSD (about 281 GiB allocatable) |
+| Cloud Monitoring, Cloud Logging | QoD series and logs at the first poll; the collector's direct principal IAM was enough |
+| Pool placement | a pool created with the `query_pool_placement` cohort ran on the query node and read from GCS |
+| DuckLake maintenance deletes on GCS | `ducklake_cleanup_old_files` deleted 3 of 3 files through S3 batch delete (DuckDB 2.0.0 on the runner) |
+| Warm reads | see Warm queries on GCS |
+| Failover, allow-list, teardown | queries served with one manager left; a range without the runner refused TLS at once; nothing left after destroy |
+
+`high_performance` was applied in two runs on 2026-12-02:
+
+- Run 3 failed in `smoke_flightsql` on a manager readiness race (one
+  manager routed to the new query pod, the next connection reached the other
+  one), a defect of the shared smoke library, now fixed on main. Its Anywhere
+  Cache was created in 15 minutes.
+- Run 4 ran with that fix. Its cache was created in 6 minutes, and it passed
+  every step up to the cache-state check: the GKE checks, managers, API
+  egress, load balancer, Flight SQL, DuckDB over Quack with TLS, the
+  collector's IAM, metrics and logs, the pool on the query nodes and the warm
+  reads. It then failed on that check: gcloud prints the state in lower case
+  (`running`) and the script compared it with `RUNNING` (fixed since). DuckLake
+  maintenance, failover, Pod Security and the allow-list did not run with
+  `high_performance`; they passed in the standard run.
+
+The final Anywhere Cache check of the smoke test (the state compare and the
+hit poll) has not been re-run since the fix. The 150 hits were read from
+Cloud Monitoring by hand: `storage.googleapis.com/anywhere_cache/request_count`
+for run 4's bucket in europe-west1-b counted 150 `ReadObject` hits and 25
+misses, consistent with XML API requests signed with the HMAC key: the
+multipart methods (`CreateMultipartUpload`, `UploadPart`) appear in the same
+series, and QoD has no other credential.
+
+Proven: the cache serves QoD's XML API/HMAC reads (150 hits, 25 misses).
+Speed-up not measured at this size (about 50 small files, where per-request
+latency dominates); a larger dataset is needed to show one.
+
+The destroys measured the grace period that sets the 75-minute wait (see
+"`high_performance`: Anywhere Cache"); with it, run 4's teardown took about
+76 minutes and deleted the bucket at the first attempt.

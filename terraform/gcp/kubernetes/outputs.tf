@@ -92,6 +92,6 @@ output "logs_command" {
 }
 
 output "metrics_query" {
-  description = "PromQL selector of QoD's metrics in Cloud Monitoring's Metrics Explorer (google_cloud only)."
-  value       = local.google_cloud ? "{job=\"quack-on-demand\", cluster=\"${google_container_cluster.this.name}\"}" : null
+  description = "A PromQL query of QoD's metrics in Cloud Monitoring's Metrics Explorer (google_cloud only). Managed Service for Prometheus needs an exact metric name in every selector: swap process_uptime_seconds for any other series QoD exports."
+  value       = local.google_cloud ? "process_uptime_seconds{job=\"quack-on-demand\", cluster=\"${google_container_cluster.this.name}\"}" : null
 }

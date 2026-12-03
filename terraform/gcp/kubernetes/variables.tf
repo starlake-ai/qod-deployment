@@ -194,7 +194,7 @@ variable "bucket_name" {
 }
 
 variable "object_storage_tier" {
-  description = "\"standard\" (the bucket), or \"high_performance\": an Anywhere Cache in the query zone in front of it. See the README before choosing it: creation can wait up to 48 hours for capacity, and destroy waits 65 minutes."
+  description = "\"standard\" (the bucket), or \"high_performance\": an Anywhere Cache in the query zone in front of it. See the README before choosing it: creation can wait up to 48 hours for capacity, and destroy waits 75 minutes."
   type        = string
   default     = "standard"
 

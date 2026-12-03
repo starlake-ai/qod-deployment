@@ -263,8 +263,8 @@ run "high_performance_adds_a_cache_in_the_query_zone" {
   }
 
   assert {
-    condition     = time_sleep.anywhere_cache_grace[0].destroy_duration == "3900s"
-    error_message = "destroy waits out the disabled cache's 1-hour grace period before deleting the bucket"
+    condition     = time_sleep.anywhere_cache_grace[0].destroy_duration == "4500s"
+    error_message = "destroy waits out the disabled cache's grace period (65.5 minutes measured) before deleting the bucket"
   }
 }
 
@@ -378,7 +378,7 @@ run "outputs_for_operators" {
   }
 
   assert {
-    condition     = strcontains(output.logs_command, "resource.labels.namespace_name=\"qod\"") && strcontains(output.logs_command, "logName=\"projects/test-project/logs/qod\" AND resource.type=\"k8s_container\"") && output.metrics_query == "{job=\"quack-on-demand\", cluster=\"qod-gke\"}"
+    condition     = strcontains(output.logs_command, "resource.labels.namespace_name=\"qod\"") && strcontains(output.logs_command, "logName=\"projects/test-project/logs/qod\" AND resource.type=\"k8s_container\"") && output.metrics_query == "process_uptime_seconds{job=\"quack-on-demand\", cluster=\"qod-gke\"}"
     error_message = "where to find QoD's logs and metrics with google_cloud"
   }
 

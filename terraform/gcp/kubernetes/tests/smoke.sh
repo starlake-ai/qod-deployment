@@ -5,8 +5,8 @@
 # TIER=high_performance, an Anywhere Cache), runs the shared cluster checks of
 # terraform/modules/qod-kubernetes/tests/smoke-lib.sh and the Google Cloud
 # checks below, then destroys everything and lists what is left (the run fails
-# unless nothing is). It bills while it runs: about 50 minutes, over 2 hours
-# with TIER=high_performance (the cache's 65-minute destroy wait).
+# unless nothing is). It bills while it runs: about 25 minutes, about 85 minutes
+# with TIER=high_performance (75 of them the destroy's wait for the cache).
 #
 # Needs gcloud (gcloud auth login and gcloud auth application-default login
 # done, gke-gcloud-auth-plugin installed), kubectl, terraform, duckdb (2.0.1,
@@ -159,7 +159,7 @@ gke_teardown() {
     # 2. The bucket is not force_destroy.
     [ -n "$BUCKET" ] || BUCKET="$("${TF[@]}" output -raw ducklake_bucket 2>/dev/null)"
     [ -n "$BUCKET" ] && gcloud storage rm -r "gs://$BUCKET/**" --project "$PROJECT" >/dev/null 2>&1
-    # 3. Everything else. With high_performance, 65 minutes between the cache
+    # 3. Everything else. With high_performance, 75 minutes between the cache
     #    and the bucket.
     if ! "${TF[@]}" destroy -auto-approve -input=false "${VARFILES[@]}" >"$WORK/destroy.log" 2>&1; then
       tail -40 "$WORK/destroy.log"
@@ -271,12 +271,17 @@ echo "collector: $PRINCIPAL"
 step "QoD metrics in Cloud Monitoring, QoD logs in Cloud Logging"
 # Role bindings and the first export take a few minutes: poll for 10.
 metrics=0 logs=0
+# The stack's own metrics_query output: Managed Service for Prometheus refuses
+# a selector without an exact metric name ({job=...} alone is bad_data).
+METRICS_QUERY="$("${TF[@]}" output -raw metrics_query)"
+echo "PromQL: count($METRICS_QUERY)"
 for i in $(seq 1 40); do
   if [ "$metrics" = 0 ]; then
-    curl -fsS --max-time 20 -G -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+    curl -sS --max-time 20 -G -H "Authorization: Bearer $(gcloud auth print-access-token)" \
       "https://monitoring.googleapis.com/v1/projects/$PROJECT/location/global/prometheus/api/v1/query" \
-      --data-urlencode "query=count({job=\"quack-on-demand\",cluster=\"$CLUSTER\"})" 2>/dev/null \
-      | perl -MJSON::PP -e 'exit(@{ decode_json(join "", <STDIN>)->{data}{result} // [] } ? 0 : 1)' && metrics=1 || true
+      --data-urlencode "query=count($METRICS_QUERY)" >"$WORK/metrics.json" 2>&1 || true
+    perl -MJSON::PP -e 'my $j = eval { decode_json(join "", <STDIN>) } // {}; exit(@{ $j->{data}{result} // [] } ? 0 : 1)' \
+      <"$WORK/metrics.json" && metrics=1 || true
   fi
   if [ "$logs" = 0 ]; then
     # The collector's log only: GKE's SYSTEM_COMPONENTS logging also ships
@@ -287,7 +292,7 @@ for i in $(seq 1 40); do
   [ "$metrics$logs" = 11 ] && break
   sleep 15
 done
-[ "$metrics" = 1 ] || fail "no quack-on-demand series of $CLUSTER in Managed Service for Prometheus"
+[ "$metrics" = 1 ] || { head -c 500 "$WORK/metrics.json"; echo; fail "no quack-on-demand series of $CLUSTER in Managed Service for Prometheus"; }
 [ "$logs" = 1 ] || fail "no log of the collector (logs/qod, k8s_container) for $CLUSTER/qod in Cloud Logging"
 echo "metrics and logs found after about $(( (i - 1) * 15 )) s"
 
@@ -329,7 +334,8 @@ echo "pool gke: $QPOD on query node $QNODE, reads t from GCS"
 
 ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
 # cache_entries POOL: rows of DuckDB's external file cache on that pool's node.
-cache_entries() { gqsql "$1" "SELECT 'entries=' || count(*) FROM duckdb_external_file_cache()" | grep -o 'entries=[0-9]*' | cut -d= -f2; }
+# The column header holds "entries=" too: only a match with digits counts.
+cache_entries() { gqsql "$1" "SELECT 'entries=' || count(*) AS e FROM duckdb_external_file_cache()" | grep -o 'entries=[0-9][0-9]*' | cut -d= -f2 | tail -1; }
 if [ "$WARM_CACHE_CHECK" = 1 ] || [ "$TIER" = high_performance ]; then
   gqsql gke "CREATE TABLE w AS SELECT range AS id, md5(range::VARCHAR) AS s FROM range(3000000)" >/dev/null
 fi
@@ -352,7 +358,8 @@ fi
 
 if [ "$TIER" = high_performance ]; then
   step "Anywhere Cache in $ZONE serves the query pods' XML API reads"
-  STATE="$(gcloud storage buckets anywhere-caches describe "$BUCKET/$ZONE" --format='value(state)')"
+  # gcloud prints the state in lower case (creating, running, disabled).
+  STATE="$(gcloud storage buckets anywhere-caches describe "$BUCKET/$ZONE" --format='value(state)' | tr '[:lower:]' '[:upper:]')"
   [ "$STATE" = RUNNING ] || fail "the Anywhere Cache is $STATE, not RUNNING"
   # Pool bi keeps DuckDB's own cache off: every read goes to GCS, so the 2nd
   # and 3rd can only be served by the Anywhere Cache.
@@ -380,7 +387,7 @@ if [ "$TIER" = high_performance ]; then
     [ "${hits:-0}" -gt 0 ] && break
     sleep 20
   done
-  [ "${hits:-0}" -gt 0 ] || fail "no Anywhere Cache hit for XML API reads with an HMAC key: high_performance does not speed up QoD's reads"
+  [ "${hits:-0}" -gt 0 ] || fail "no Anywhere Cache hit recorded for the bucket $BUCKET after QoD's XML API reads with the HMAC key"
   echo "Anywhere Cache hits: $hits"
 fi
 stop_forwards
