@@ -136,6 +136,7 @@ gke_teardown() {
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: the stack stays in $PROJECT (name_prefix $NAME), its state in $WORK"
     echo "  clean up: gcloud storage rm -r 'gs://${BUCKET:-<bucket>}/**'; ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
+    [ "$PASSED" = 1 ] || exit $((status ? status : 1))
     exit "$status"
   fi
   step "teardown"
@@ -177,8 +178,12 @@ gke_teardown() {
   fi
   rm -rf "$WORK"
   echo "teardown: destroy succeeded; no cluster, Cloud SQL instance, bucket, network, firewall rule, forwarding rule, disk, service account or IAM binding of $NAME left"
+  # Only a run that reached PASS succeeds: a bash error (a syntax error while
+  # the script is edited mid-run) can leave $? at 0 in this trap.
+  [ "$PASSED" = 1 ] || exit $((status ? status : 1))
   exit "$status"
 }
+PASSED=0
 trap gke_teardown EXIT
 
 # --- apply ----------------------------------------------------------------------
@@ -419,3 +424,4 @@ smoke_pod_security
 smoke_allow_list
 
 step "PASS"
+PASSED=1

@@ -88,6 +88,7 @@ teardown() {
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: the stack stays on $CONTEXT, its state in $WORK"
     echo "  clean up: ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
+    [ "$PASSED" = 1 ] || exit $((status ? status : 1))
     exit "$status"
   fi
   step "teardown"
@@ -115,8 +116,12 @@ teardown() {
   rm -rf "$WORK"
   if [ -n "$left" ]; then echo "FAIL: left after destroy: $left"; exit 1; fi
   echo "teardown: destroy succeeded; no namespace, LoadBalancer Service, PVC or PV of the stack left"
+  # Only a run that reached PASS succeeds: a bash error (a syntax error while
+  # the script is edited mid-run) can leave $? at 0 in this trap.
+  [ "$PASSED" = 1 ] || exit $((status ? status : 1))
   exit "$status"
 }
+PASSED=0
 trap teardown EXIT
 
 # --- run --------------------------------------------------------------------------
@@ -147,3 +152,4 @@ smoke_pod_security
 smoke_allow_list
 
 step "PASS"
+PASSED=1

@@ -178,6 +178,7 @@ teardown() {
   if [ "${KEEP:-0}" = 1 ]; then
     echo "KEEP=1: the stack stays in project $SERVICE_NAME (billed), its state in $WORK"
     echo "  clean up: TF_VAR_service_name=... ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
+    [ "$PASSED" = 1 ] || exit $((status ? status : 1))
     exit "$status"
   fi
   step "teardown"
@@ -241,8 +242,12 @@ teardown() {
     echo "teardown: destroy succeeded; the OVH API lists nothing this run created (clusters, instances, load balancers, floating IPs, gateways, networks, regional networks, volumes, databases, users, buckets)"
   fi
   rm -rf "$WORK"
+  # Only a run that reached PASS succeeds: a bash error (a syntax error while
+  # the script is edited mid-run) can leave $? at 0 in this trap.
+  [ "$PASSED" = 1 ] || exit $((status ? status : 1))
   exit "$status"
 }
+PASSED=0
 trap teardown EXIT
 
 # --- run --------------------------------------------------------------------------
@@ -464,3 +469,4 @@ else
 fi
 
 step "PASS"
+PASSED=1
