@@ -146,6 +146,7 @@ teardown() {
     [ "$status" = 0 ] && [ "$PASSED" = 1 ] && echo "checks passed; KEEP=1, so no teardown and no proof"
     echo "KEEP=1: the stack $NAME stays in $ACCOUNT/$REGION, its state in $WORK"
     echo "  clean up: ${TF[*]} destroy -auto-approve ${VARFILES[*]}; rm -rf $WORK"
+    [ "$PASSED" = 1 ] || exit $((status ? status : 1))
     exit "$status"
   fi
   if [ -f "$WORK/smoke.tfvars" ]; then
@@ -190,6 +191,9 @@ teardown() {
   echo "teardown: destroy succeeded; no cluster, VPC, RDS, bucket, log group, IAM role, launch template, volume or EIP of $NAME left"
   # PASS only once every check passed and the teardown is proven.
   [ "$status" = 0 ] && [ "$PASSED" = 1 ] && step "PASS"
+  # Only a run that reached PASS succeeds: a bash error (a syntax error while
+  # the script is edited mid-run) can leave $? at 0 in this trap.
+  [ "$PASSED" = 1 ] || exit $((status ? status : 1))
   exit "$status"
 }
 PASSED=0
