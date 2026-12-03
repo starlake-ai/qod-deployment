@@ -303,7 +303,7 @@ Logging, a pool placed on the query nodes, warm reads with and without the
 external file cache, DuckLake maintenance deletes on GCS, and with
 `TIER=high_performance` Anywhere Cache hits), then destroys everything and
 lists what is left. It bills while it runs: about 25 minutes with
-`TIER=standard`, about 85 minutes with `TIER=high_performance` (75 of them
+`TIER=standard`, about 90 minutes with `TIER=high_performance` (75 of them
 the destroy's wait for the disabled cache). Its header lists its inputs.
 
 ## Status
@@ -324,13 +324,13 @@ about 25 minutes from apply to the end of teardown.
 | Warm reads | see Warm queries on GCS |
 | Failover, allow-list, teardown | queries served with one manager left; a range without the runner refused TLS at once; nothing left after destroy |
 
-`high_performance` was applied in two runs on 2026-12-02:
+`high_performance` was applied in three runs:
 
-- Run 3 failed in `smoke_flightsql` on a manager readiness race (one
+- Run 3 (2026-12-02) failed in `smoke_flightsql` on a manager readiness race (one
   manager routed to the new query pod, the next connection reached the other
   one), a defect of the shared smoke library, now fixed on main. Its Anywhere
   Cache was created in 15 minutes.
-- Run 4 ran with that fix. Its cache was created in 6 minutes, and it passed
+- Run 4 (2026-12-02) ran with that fix. Its cache was created in 6 minutes, and it passed
   every step up to the cache-state check: the GKE checks, managers, API
   egress, load balancer, Flight SQL, DuckDB over Quack with TLS, the
   collector's IAM, metrics and logs, the pool on the query nodes and the warm
@@ -338,19 +338,27 @@ about 25 minutes from apply to the end of teardown.
   (`running`) and the script compared it with `RUNNING` (fixed since). DuckLake
   maintenance, failover, Pod Security and the allow-list did not run with
   `high_performance`; they passed in the standard run.
+- Run 5 (2026-12-03) ran with both fixes and passed every step, DuckLake
+  maintenance, failover, Pod Security and the allow-list included. Its cache
+  was created in 6m12s. The smoke test's own cache check read the state
+  `RUNNING`, then found 34 `ReadObject` hits and 63 misses in Cloud
+  Monitoring about 2 minutes after the reads.
 
-The final Anywhere Cache check of the smoke test (the state compare and the
-hit poll) has not been re-run since the fix. The 150 hits were read from
-Cloud Monitoring by hand: `storage.googleapis.com/anywhere_cache/request_count`
+Run 4's hits were read from Cloud Monitoring by hand: `storage.googleapis.com/anywhere_cache/request_count`
 for run 4's bucket in europe-west1-b counted 150 `ReadObject` hits and 25
 misses, consistent with XML API requests signed with the HMAC key: the
 multipart methods (`CreateMultipartUpload`, `UploadPart`) appear in the same
 series, and QoD has no other credential.
 
-Proven: the cache serves QoD's XML API/HMAC reads (150 hits, 25 misses).
+Proven: the cache serves QoD's XML API/HMAC reads (150 hits and 25 misses in
+run 4; 34 hits and 63 misses in run 5's own check).
 Speed-up not measured at this size (about 50 small files, where per-request
-latency dominates); a larger dataset is needed to show one.
+latency dominates); a larger dataset is needed to show one. Run 5's pool
+`bi` (DuckDB's cache off, so every read goes through the Anywhere Cache) took
+1499, 1208 and 1068 ms, against 1498, 1187 and 1089 ms in the standard run
+without the cache.
 
 The destroys measured the grace period that sets the 75-minute wait (see
 "`high_performance`: Anywhere Cache"); with it, run 4's teardown took about
-76 minutes and deleted the bucket at the first attempt.
+76 minutes and deleted the bucket at the first attempt, and so did run 5's.
+Run 5 took about 91 minutes from start to the end of teardown.

@@ -368,8 +368,9 @@ smoke_sql "CREATE TABLE big AS SELECT range AS id FROM range(2000000)"
 # Captured first: grep -q closing the pipe early would fail it under pipefail.
 BIG="$(smoke_sql "SELECT count(*) AS n FROM big")"
 grep -q 2000000 <<<"$BIG" || fail "big does not hold 2000000 rows: $BIG"
-# QoD 0.16.1 ignores the prefix of data_path: the files land under
-# <tenant>_<database>/ at the bucket root, not under qod/. Look for the
+# QoD 0.16.1 places a new database beside data_path, not under it: with
+# s3://<bucket>/qod/ the files land under <tenant>_<database>/ at the bucket
+# root. Look for the
 # database's parquet files anywhere in the bucket (no --prefix: a directory
 # bucket takes only "/"-ended ones). The bucket is this run's and starts
 # empty, so they can only come from the keyless write above.
