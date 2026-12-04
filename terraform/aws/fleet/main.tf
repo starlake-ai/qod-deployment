@@ -135,20 +135,23 @@ locals {
     tls_mode                     = var.tls_mode
     tls_cert_pem                 = local.tls_cert_pem
     tls_key_pem                  = local.tls_key_pem
+    ecr_registry                 = var.ecr_registry
   })]
 }
 
 module "vms" {
-  source         = "../modules/fleet-vm"
-  name           = local.name
-  instance_type  = var.instance_type
-  sg_id          = module.security.vm_sg_id
-  ssh_public_key = var.ssh_public_key
-  vm_count       = var.worker_count
-  manager_count  = local.managers
-  subnet_ids     = [for i in range(var.worker_count) : module.network.private_subnet_ids[i % 2]]
-  private_ips    = local.vm_ips
-  user_data      = local.user_data
+  source               = "../modules/fleet-vm"
+  name                 = local.name
+  instance_type        = var.instance_type
+  sg_id                = module.security.vm_sg_id
+  ssh_public_key       = var.ssh_public_key
+  vm_count             = var.worker_count
+  manager_count        = local.managers
+  subnet_ids           = [for i in range(var.worker_count) : module.network.private_subnet_ids[i % 2]]
+  private_ips          = local.vm_ips
+  user_data            = local.user_data
+  ami_arch             = var.ami_arch
+  iam_instance_profile = aws_iam_instance_profile.vm.name
 
   depends_on = [terraform_data.guards]
 }
@@ -164,4 +167,53 @@ module "nlb" {
   manager_count        = local.managers
   manager_instance_ids = slice(module.vms.instance_ids, 0, local.managers)
   rest_ui_public       = var.rest_ui_public
+}
+
+# Engine benchmark (local branch): the VMs pull the image from a private ECR
+# repository through the instance profile, and a runner VM in private subnet 0
+# drives the benchmark.
+resource "aws_iam_role" "vm" {
+  name = "${local.name}-fleet-vm"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ec2.amazonaws.com" } }]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "vm_ecr" {
+  role       = aws_iam_role.vm.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
+}
+
+resource "aws_iam_instance_profile" "vm" {
+  name = "${local.name}-fleet-vm"
+  role = aws_iam_role.vm.name
+}
+
+resource "aws_instance" "runner" {
+  count                       = var.runner_count
+  ami                         = module.vms.ami_id
+  instance_type               = var.runner_instance_type
+  subnet_id                   = module.network.private_subnet_ids[0]
+  private_ip                  = cidrhost(local.private_subnet_cidrs[0], 200)
+  vpc_security_group_ids      = [module.security.vm_sg_id]
+  key_name                    = module.vms.key_name
+  associate_public_ip_address = false
+
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+
+  root_block_device {
+    volume_size = 60
+    volume_type = "gp3"
+    encrypted   = true
+  }
+
+  tags = {
+    Name = "${local.name}-runner"
+    Role = "runner"
+  }
 }

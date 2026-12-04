@@ -40,3 +40,15 @@ variable "user_data" {
   type        = list(string)
   sensitive   = true
 }
+
+variable "ami_arch" {
+  description = "Ubuntu image architecture: amd64, or arm64 for Graviton instance types"
+  type        = string
+  default     = "amd64"
+}
+
+variable "iam_instance_profile" {
+  description = "Instance profile of the VMs (null: none)"
+  type        = string
+  default     = null
+}

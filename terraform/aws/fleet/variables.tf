@@ -214,3 +214,27 @@ variable "tls_key_pem" {
   default     = ""
   sensitive   = true
 }
+
+variable "ami_arch" {
+  description = "Ubuntu image architecture: amd64, or arm64 for Graviton instance types"
+  type        = string
+  default     = "amd64"
+}
+
+variable "ecr_registry" {
+  description = "Private ECR registry host the VMs log in to before a pull (empty: none)"
+  type        = string
+  default     = ""
+}
+
+variable "runner_count" {
+  description = "Benchmark runner VMs (0 or 1)"
+  type        = number
+  default     = 0
+}
+
+variable "runner_instance_type" {
+  description = "Instance type of the benchmark runner"
+  type        = string
+  default     = "m8g.2xlarge"
+}

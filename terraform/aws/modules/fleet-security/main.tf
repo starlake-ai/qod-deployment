@@ -11,7 +11,7 @@
 #     to node (21900), and ssh -J hops between VMs (22).
 
 locals {
-  intra_ports = toset(["22", "9494", "20900", "20901", "21900", "31338"])
+  intra_ports = toset(["22", "9494", "20900", "20901", "21900", "21901", "31338"])
 
   # The intra rules already open every port above to the VPC CIDR. A client or
   # operator range equal to it would be the same rule twice, which AWS refuses

@@ -9,7 +9,7 @@ data "aws_ami" "ubuntu" {
 
   filter {
     name   = "name"
-    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${var.ami_arch}-server-*"]
   }
   filter {
     name   = "virtualization-type"
@@ -30,6 +30,7 @@ resource "aws_instance" "vm" {
   private_ip                  = var.private_ips[count.index]
   vpc_security_group_ids      = [var.sg_id]
   key_name                    = aws_key_pair.this.key_name
+  iam_instance_profile        = var.iam_instance_profile
   associate_public_ip_address = false
   user_data                   = var.user_data[count.index]
   # cloud-init only runs at first boot: a replaced VM must boot the new script.

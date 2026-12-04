@@ -207,9 +207,18 @@ umask "$${UMASK_SAVED}"
 # --- Helpers ----------------------------------------------------------------
 # Pulls a pinned image only when it is missing, so restarts never depend on
 # the registry. An upgrade changes the tag, which is then pulled once.
+%{ if ecr_registry != "" ~}
+# Pulls from the private ECR registry through the instance profile.
+apt-get install -y --no-install-recommends amazon-ecr-credential-helper
+mkdir -p /etc/qod/docker
+cat > /etc/qod/docker/config.json <<'DCFG'
+{ "credHelpers": { "${ecr_registry}": "ecr-login" } }
+DCFG
+%{ endif ~}
 cat > /usr/local/bin/qod-image-pull <<'PULL'
 #!/usr/bin/env bash
 set -u
+export DOCKER_CONFIG=/etc/qod/docker
 IMG="$1"
 docker image inspect "$IMG" >/dev/null 2>&1 && exit 0
 for attempt in 1 2 3 4 5; do
