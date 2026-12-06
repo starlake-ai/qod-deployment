@@ -7,7 +7,10 @@ locals {
   # its address is fixed before anything exists, so every VM's cloud-init can
   # name every manager (HAProxy backends, QOD_INTERNAL_URL).
   private_subnet_cidrs = [for i in range(2) : cidrsubnet(var.vpc_cidr, 8, 2 + i)]
-  vm_ips               = [for i in range(var.worker_count) : cidrhost(local.private_subnet_cidrs[i % 2], 10 + i)]
+  # Benchmark: with express_enabled every VM sits in private subnet 0 (the
+  # directory bucket's AZ).
+  vm_subnet = [for i in range(var.worker_count) : var.express_enabled ? 0 : i % 2]
+  vm_ips    = [for i in range(var.worker_count) : cidrhost(local.private_subnet_cidrs[local.vm_subnet[i]], 10 + i)]
   # min(): a manager_count above worker_count is reported by the guard below,
   # not by a slice() out-of-range error.
   managers    = min(var.manager_count, var.worker_count)
@@ -147,7 +150,7 @@ module "vms" {
   ssh_public_key       = var.ssh_public_key
   vm_count             = var.worker_count
   manager_count        = local.managers
-  subnet_ids           = [for i in range(var.worker_count) : module.network.private_subnet_ids[i % 2]]
+  subnet_ids           = [for i in range(var.worker_count) : module.network.private_subnet_ids[local.vm_subnet[i]]]
   private_ips          = local.vm_ips
   user_data            = local.user_data
   ami_arch             = var.ami_arch
@@ -199,6 +202,7 @@ resource "aws_instance" "runner" {
   vpc_security_group_ids      = [module.security.vm_sg_id]
   key_name                    = module.vms.key_name
   associate_public_ip_address = false
+  iam_instance_profile        = aws_iam_instance_profile.vm.name
 
   metadata_options {
     http_endpoint               = "enabled"
