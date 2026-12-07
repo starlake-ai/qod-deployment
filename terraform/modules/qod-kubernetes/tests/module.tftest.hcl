@@ -135,7 +135,7 @@ run "release_defaults" {
 
   assert {
     condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.from == 8080 && yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.to == 8080
-    error_message = "managers reach query pods on 8080, the port the Kubernetes backend gives them"
+    error_message = "with a chart before 0.16.2, managers reach query pods on 8080, the port the Kubernetes backend gives them"
   }
 
   assert {
@@ -160,6 +160,39 @@ run "release_defaults" {
   assert {
     condition     = kubernetes_limit_range_v1.query_defaults.spec[0].limit[0].default_request["memory"] == "8Gi"
     error_message = "query pods without requests get the default memory request"
+  }
+}
+
+run "chart_0_16_2_opens_the_node_port_itself" {
+  command = plan
+
+  variables { qod_version = "0.16.2" }
+
+  assert {
+    condition     = !contains(keys(yamldecode(helm_release.qod.values[0]).networkPolicy), "nodePortRange")
+    error_message = "from chart 0.16.2 the module sets no networkPolicy.nodePortRange, which the chart refuses"
+  }
+}
+
+run "later_charts_get_no_port_range" {
+  command = plan
+
+  variables { qod_version = "1.0.0" }
+
+  assert {
+    condition     = !contains(keys(yamldecode(helm_release.qod.values[0]).networkPolicy), "nodePortRange")
+    error_message = "a chart past 0.16.2 gets no networkPolicy.nodePortRange"
+  }
+}
+
+run "chart_0_15_still_gets_the_port_range" {
+  command = plan
+
+  variables { qod_version = "0.15.3" }
+
+  assert {
+    condition     = yamldecode(helm_release.qod.values[0]).networkPolicy.nodePortRange.from == 8080
+    error_message = "a chart before 0.16.2 still gets the range pinned to the query pods' port"
   }
 }
 

@@ -327,9 +327,11 @@ namespace.
 - Quack DETACH: with QoD 0.16.1, each DuckDB Quack DETACH (also run when
   DuckDB exits) waits about 60 s. A short DuckDB script takes over a minute to
   exit.
-- nodePortRange: the module pins the chart's `networkPolicy.nodePortRange` to
-  8080, the port query pods listen on. The chart 0.16.1 default range
-  21900-22500 does not match it.
+- nodePortRange: with `qod_version` before 0.16.2, the module pins the chart's
+  `networkPolicy.nodePortRange` to 8080, the port query pods listen on, as
+  those charts' default range 21900-22500 does not match it. From 0.16.2 the
+  chart opens the query pods' port itself and refuses the value, so the module
+  leaves it out.
 - CloudNativePG readiness: at the first apply the managers may restart once or
   twice while PostgreSQL becomes ready. That is expected. The smoke run saw
   two restarts and the managers ready about 1 minute after start.

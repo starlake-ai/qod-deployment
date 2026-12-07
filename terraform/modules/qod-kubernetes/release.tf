@@ -176,11 +176,12 @@ locals {
         # query pods' PostgreSQL rule; without it the port opens to every address.
         postgres    = merge({ port = var.postgres.port }, var.postgres.cidr != "" ? { cidr = var.postgres.cidr } : {})
         extraEgress = local.extra_egress_raw
-        # The chart opens 21900-22500 between managers and query pods, but its
-        # Kubernetes backend starts query pods on 8080 (QOD_K8S_QUACK_PORT
-        # default), so the manager could never reach them.
-        nodePortRange = { from = local.query_pod_port, to = local.query_pod_port }
       },
+      # Charts before 0.16.2 only: they open 21900-22500 between managers and
+      # query pods, but the Kubernetes backend starts query pods on 8080
+      # (QOD_K8S_QUACK_PORT default), so the manager could never reach them.
+      # Later charts open that port themselves and refuse the value.
+      local.chart_takes_port_range ? { nodePortRange = { from = local.query_pod_port, to = local.query_pod_port } } : {},
       # The query pods' 443 rule; the managers read no data file.
       length(var.object_store_cidrs) > 0 ? { objectStore = { cidrs = var.object_store_cidrs } } : {},
     )
