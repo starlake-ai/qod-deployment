@@ -31,9 +31,10 @@ resource "openstack_networking_secgroup_rule_v2" "egress_v6" {
 }
 
 # 22 SSH (through the load balancer), 9494 DuckDB front door, 20900 REST and
-# heartbeats, 20901 node verdict callbacks, 21900 fleet node, 31338 FlightSQL.
+# heartbeats, 20901 node verdict callbacks, 21900 fleet node, 21901 the nodes'
+# exchange port (distributed queries), 31338 FlightSQL.
 resource "openstack_networking_secgroup_rule_v2" "subnet" {
-  for_each          = toset(["22", "9494", "20900", "20901", "21900", "31338"])
+  for_each          = toset(["22", "9494", "20900", "20901", "21900", "21901", "31338"])
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"

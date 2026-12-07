@@ -8,7 +8,8 @@
 #     operator_cidr;
 #   - everything the fleet uses internally from the VPC CIDR: NLB health
 #     checks, worker heartbeats (20900), node verdict calls (20901), manager
-#     to node (21900), and ssh -J hops between VMs (22).
+#     to node (21900), node to node for distributed queries (21901), and
+#     ssh -J hops between VMs (22).
 
 locals {
   intra_ports = toset(["22", "9494", "20900", "20901", "21900", "21901", "31338"])

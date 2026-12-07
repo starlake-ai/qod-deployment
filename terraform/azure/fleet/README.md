@@ -214,7 +214,8 @@ The VM subnet's NSG opens, from outside the VNet, only:
 
 The load balancer passes the client's source IP through, so these rules filter
 clients directly. Between the VMs, the subnet itself may reach 22, 9494,
-20900, 20901, 21900 and 31338. A `deny-vnet-inbound` rule then overrides
+20900, 20901, 21900, 21901 (the nodes' exchange port, where they stream a
+distributed query's rows to each other) and 31338. A `deny-vnet-inbound` rule then overrides
 Azure's default `AllowVnetInBound`, which would admit every address tagged
 `VirtualNetwork`: peered VNets and VPN or ExpressRoute ranges as well as this
 VNet. The load balancer's health probes still pass

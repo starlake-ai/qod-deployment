@@ -61,7 +61,8 @@ resource "google_compute_firewall" "health_checks" {
 
 # Inside the fleet: worker heartbeats and REST (20900), the managers' internal
 # listener the nodes call for verdicts (20901), the node port the managers
-# dial (21900), and the client ports between VMs.
+# dial (21900), the nodes' exchange port where they stream a distributed
+# query's rows to each other (21901), and the client ports between VMs.
 resource "google_compute_firewall" "internal" {
   name          = "${var.name}-fleet-internal"
   network       = var.network_id
@@ -71,6 +72,6 @@ resource "google_compute_firewall" "internal" {
 
   allow {
     protocol = "tcp"
-    ports    = ["20900", "20901", "21900", "9494", "31338"]
+    ports    = ["20900", "20901", "21900", "21901", "9494", "31338"]
   }
 }
