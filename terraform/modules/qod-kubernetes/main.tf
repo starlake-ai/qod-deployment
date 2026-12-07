@@ -11,6 +11,13 @@ locals {
   query_pod_labels = { "managed-by" = "quack-on-demand" }
   # Port QoD's Kubernetes backend gives every query pod (QOD_K8S_QUACK_PORT default).
   query_pod_port = 8080
+  # Charts before 0.16.2 open networkPolicy.nodePortRange (21900-22500 by
+  # default) between managers and query pods, which listen on 8080, so the
+  # module sets the range to that port. From 0.16.2 the chart opens the query
+  # pods' port itself and refuses the value, so the module leaves it out.
+  qod_version_parts      = [for p in split(".", var.qod_version) : tonumber(p)]
+  qod_version_number     = local.qod_version_parts[0] * 1000000 + local.qod_version_parts[1] * 1000 + local.qod_version_parts[2]
+  chart_takes_port_range = local.qod_version_number < 16002
   # In-cluster clients (a notebook, a BI pod) carry this label to reach the managers.
   client_label = "qod.starlake.ai/client"
 
