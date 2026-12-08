@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/starlake-ai/qod-deployment/actions/workflows/ci.yml/badge.svg)](https://github.com/starlake-ai/qod-deployment/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/xHj9D6Rebp)
+[![Discord](https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/rmNHUsJMxK)
 
 > Just want to try QoD on your laptop? `uvx qod@latest serve --demo` runs the whole gateway locally, no cloud needed. See the [QoD README](https://github.com/starlake-ai/qod#readme). This repository is for running it on your own infrastructure.
 
@@ -100,7 +100,7 @@ CI runs `terraform fmt -check`, `terraform validate` and `terraform test` on eve
 
 ## Contributing
 
-Contributions are welcome, from fixing a typo to adding a new cloud. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. Bugs in the QoD gateway itself belong in the [qod repository](https://github.com/starlake-ai/qod/issues). For questions, join us on [Discord](https://discord.gg/xHj9D6Rebp).
+Contributions are welcome, from fixing a typo to adding a new cloud. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. Bugs in the QoD gateway itself belong in the [qod repository](https://github.com/starlake-ai/qod/issues). For questions, join us on [Discord](https://discord.gg/rmNHUsJMxK).
 
 Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
