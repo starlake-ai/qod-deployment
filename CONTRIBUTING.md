@@ -6,7 +6,7 @@ Thanks for helping make Quack on Demand easier to run. Fixes to a stack, a clear
 
 - **A problem with a deployment** (a stack fails to apply, a resource is misconfigured, a README step is wrong): open an issue here.
 - **A problem with the QoD gateway itself** (a query fails, the admin UI misbehaves): open an issue in [starlake-ai/qod](https://github.com/starlake-ai/qod/issues).
-- **A question**: ask on [Discord](https://discord.gg/xHj9D6Rebp).
+- **A question**: ask on [Discord](https://discord.gg/rmNHUsJMxK).
 - **A security problem**: report it privately, see [SECURITY.md](SECURITY.md).
 
 For larger changes, such as a new cloud or a new topology, open an issue first so we can agree on the shape before you spend time on it.

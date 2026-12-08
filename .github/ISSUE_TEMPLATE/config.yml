@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: "Question or discussion"
-    url: https://discord.gg/xHj9D6Rebp
+    url: https://discord.gg/rmNHUsJMxK
     about: "Ask on Discord. Issues are for bugs and feature requests."
   - name: "Problem with the QoD gateway itself"
     url: https://github.com/starlake-ai/qod/issues
