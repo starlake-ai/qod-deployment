@@ -54,9 +54,12 @@ module "security" {
 }
 
 module "rds" {
-  source              = "../modules/rds"
-  name                = local.name
-  subnet_ids          = module.network.private_subnet_ids
+  source     = "../modules/rds"
+  name       = local.name
+  subnet_ids = module.network.private_subnet_ids
+  # The zone of VM 0, the manager the benchmark calls: planning a query reads the
+  # catalog in many round trips, so a zone picked by AWS changes the times per run.
+  availability_zone   = module.network.private_subnet_azs[0]
   sg_id               = module.security.rds_sg_id
   instance_class      = var.db_instance_class
   username            = var.db_username

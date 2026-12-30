@@ -55,6 +55,10 @@ the nodes; logs stay in journald on each VM.
   manager never strands a worker.
 - **VM addresses are fixed**: VM `i` is host `10 + i` of private subnet `i % 2`,
   so every VM's cloud-init already knows every manager.
+- **RDS is created in VM 0's zone.** Planning a distributed query reads the
+  catalog in many round trips, so a manager in the other zone starts each query
+  a little later. The zone counts at creation only: a database that already
+  exists stays where it is.
 
 ## Variables
 

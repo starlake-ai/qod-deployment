@@ -27,6 +27,7 @@ resource "aws_db_instance" "this" {
   db_subnet_group_name   = aws_db_subnet_group.this.name
   vpc_security_group_ids = [var.sg_id]
   publicly_accessible    = false
+  availability_zone      = var.availability_zone
   multi_az               = false
 
   skip_final_snapshot       = var.skip_final_snapshot
@@ -34,4 +35,10 @@ resource "aws_db_instance" "this" {
   apply_immediately         = true
 
   tags = { Name = "${var.name}-pg" }
+
+  lifecycle {
+    # The zone counts at creation only: RDS cannot move a database to another
+    # zone in place, so a changed value would destroy it and its data.
+    ignore_changes = [availability_zone]
+  }
 }
