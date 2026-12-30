@@ -10,6 +10,12 @@ variable "sg_id" {
   type = string
 }
 
+variable "availability_zone" {
+  description = "Zone of the database, one of the subnets'; null lets AWS pick one. Changing it recreates the database."
+  type        = string
+  default     = null
+}
+
 variable "instance_class" {
   type = string
 }
