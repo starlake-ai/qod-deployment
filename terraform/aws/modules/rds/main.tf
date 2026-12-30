@@ -35,4 +35,10 @@ resource "aws_db_instance" "this" {
   apply_immediately         = true
 
   tags = { Name = "${var.name}-pg" }
+
+  lifecycle {
+    # The zone counts at creation only: RDS cannot move a database to another
+    # zone in place, so a changed value would destroy it and its data.
+    ignore_changes = [availability_zone]
+  }
 }

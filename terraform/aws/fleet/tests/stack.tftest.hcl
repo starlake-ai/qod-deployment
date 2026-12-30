@@ -47,6 +47,11 @@ run "default_fleet_two_managers_of_three_public_lb" {
   }
 
   assert {
+    condition     = module.rds.availability_zone == module.network.private_subnet_azs[0]
+    error_message = "the database must be created in the zone of VM 0, the first manager"
+  }
+
+  assert {
     condition     = output.lb_client_ports == [31338, 9494]
     error_message = "default listeners: FlightSQL and DuckDB quack: only (REST behind a tunnel)"
   }

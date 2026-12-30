@@ -14,3 +14,7 @@ output "password" {
   value     = random_password.db.result
   sensitive = true
 }
+
+output "availability_zone" {
+  value = aws_db_instance.this.availability_zone
+}
